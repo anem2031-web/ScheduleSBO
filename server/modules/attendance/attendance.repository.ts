@@ -1,8 +1,10 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/mysql-core";
 import {
   attendance,
   attendanceCorrections,
   shiftAssignments,
+  workerBiometricLinks,
   workers,
 } from "../../../drizzle/schema";
 import { getDb } from "../../shared/db";
@@ -18,6 +20,30 @@ async function requireDb() {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   return db;
+}
+
+export async function listBiometricWorkerLinks(streamId: string) {
+  const db = await requireDb();
+  const link = workerBiometricLinks;
+  const previousName = "previous_biometric_link";
+  const previous = alias(link, previousName);
+  return db.select({
+    identityId: link.identityId,
+    pin: link.pin,
+    deviceName: link.deviceName,
+    employeeId: workers.employeeId,
+    nameAr: workers.nameAr,
+    nameEn: workers.nameEn,
+    nameUr: workers.nameUr,
+    eventFloorUtc: sql<string | null>`CASE WHEN EXISTS (
+      SELECT 1 FROM ${link} AS ${sql.identifier(previousName)}
+      WHERE ${previous.streamId} = ${link.streamId}
+        AND ${previous.identityId} = ${link.identityId}
+        AND ${previous.workerId} <> ${link.workerId}
+        AND ${previous.revokedAtUtc} IS NOT NULL
+    ) THEN DATE_FORMAT(${link.createdAtUtc}, '%Y-%m-%dT%H:%i:%s.%fZ') END`,
+  }).from(link).innerJoin(workers, eq(workers.id, link.workerId))
+    .where(and(eq(link.streamId, streamId), isNotNull(link.activeIdentityId)));
 }
 
 /**

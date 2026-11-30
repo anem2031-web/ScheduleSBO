@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   BiometricSourceReaderError,
-  readBiometricSourcePage,
+  readBiometricSourcePage as readPage,
   readCurrentBiometricDirectory,
   readCurrentBiometricIdentity,
 } from "./biometric-source-reader";
@@ -9,6 +9,12 @@ import {
 const streamId = "78d31b88-7cc4-4a9d-b8ae-12b621ca7b5f";
 const env = { BIOMETRIC_SOURCE_API_TOKEN: "A".repeat(43), BIOMETRIC_SOURCE_STREAM_ID: streamId };
 const time = "2026-11-30T11:21:13.123456Z";
+const link = { identityId: "1", pin: "1", employeeId: "W10", nameAr: "عامل", nameEn: "Worker",
+  nameUr: null, deviceName: "SpeedFace", eventFloorUtc: null };
+const readBiometricSourcePage = (
+  input: Parameters<typeof readPage>[0],
+  options: Omit<Parameters<typeof readPage>[1], "resolveLinks">,
+) => readPage(input, { ...options, resolveLinks: async () => [link] });
 const punch = (identityId: string | null = "1", overrides: Record<string, unknown> = {}) => ({
   sourceEventId: "a".repeat(64), sourceDeviceId: "7", sourceDeviceUserId: "1", sourceIdentityId: identityId,
   eventType: "check_in", rawState: "0", eventTimeUtc: time, ...overrides,
@@ -45,38 +51,36 @@ describe("read-only biometric source page", () => {
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
-  it("uses fixed HTTPS GET endpoints and exact historical identity, preserving original UTC microseconds", async () => {
-    const fetchFn = fetchPages(page([punch()], "112", true), page([identity()]));
+  it("uses the fixed HTTPS endpoint and the linked worker's name, preserving original UTC microseconds", async () => {
+    const fetchFn = fetchPages(page([punch()], "112", true));
     const result = await readBiometricSourcePage({ afterId: "100" }, { env, fetchFn });
-    expect(result).toEqual({ configured: true, items: [{ id: "a".repeat(64), pin: "1", name: "Old Name",
-      deviceName: "SpeedFace", eventType: "check_in", eventTimeUtc: time }], nextCursor: "112", hasMore: true });
+    expect(result).toEqual({ configured: true, items: [{ id: "a".repeat(64), pin: "1", employeeId: "W10",
+      nameAr: "عامل", nameEn: "Worker", nameUr: null, deviceName: "SpeedFace", eventType: "check_in", eventTimeUtc: time }],
+      nextCursor: "112", hasMore: true });
     const [punchUrl, options] = fetchFn.mock.calls[0];
     expect(String(punchUrl)).toBe("https://fingerprint-production-c9df.up.railway.app/api/v1/source-punches?after_id=100&limit=100");
     expect(options).toMatchObject({ method: "GET", redirect: "error", cache: "no-store",
       headers: { Authorization: `Bearer ${env.BIOMETRIC_SOURCE_API_TOKEN}`, Accept: "application/json" } });
-    expect(String(fetchFn.mock.calls[1][0])).toBe("https://fingerprint-production-c9df.up.railway.app/api/v1/device-identities?after_id=0&limit=500");
+    expect(fetchFn).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(result)).not.toContain(env.BIOMETRIC_SOURCE_API_TOKEN);
-    expect(Object.keys(result.items[0]).sort()).toEqual(["deviceName", "eventTimeUtc", "eventType", "id", "name", "pin"]);
   });
 
   it.each([
-    [null, [identity()]],
-    ["2", [identity("1")]],
-    ["1", [identity("1", { deviceId: "8" })]],
-    ["1", [identity("1", { deviceUserId: "2" })]],
-  ])("never resolves a name by PIN or another enrollment (%s)", async (sourceIdentityId, directory) => {
-    const fetchFn = fetchPages(page([punch(sourceIdentityId)]), page(directory));
+    [null, "1"],
+    ["2", "1"],
+    ["1", "2"],
+  ])("hides unlinked movements and reused PINs (%s, %s)", async (sourceIdentityId, sourceDeviceUserId) => {
+    const fetchFn = fetchPages(page([punch(sourceIdentityId, { sourceDeviceUserId })]));
     const result = await readBiometricSourcePage({}, { env, fetchFn });
-    expect(result.items[0]).toMatchObject({ name: null, deviceName: null, pin: "1" });
-    if (sourceIdentityId === null) expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(result.items).toEqual([]);
   });
 
-  it("follows directory cursors, including historical records after the first page", async () => {
-    const fetchFn = fetchPages(page([punch("2")], "9"), page([identity("1")], "1", true),
-      page([identity("2", { displayName: "Exact Enrollment" })], "2"));
+  it("advances past empty filtered batches without leaving matching movements out of the page", async () => {
+    const fetchFn = fetchPages(page([punch("2")], "9", true), page([punch()], "10"));
     const result = await readBiometricSourcePage({}, { env, fetchFn });
-    expect(result.items[0].name).toBe("Exact Enrollment");
-    expect(String(fetchFn.mock.calls[2][0])).toContain("after_id=1&limit=500");
+    expect(result.items[0].employeeId).toBe("W10");
+    expect(result.nextCursor).toBe("10");
+    expect(String(fetchFn.mock.calls[1][0])).toContain("after_id=9");
   });
 
   it.each([
@@ -87,12 +91,11 @@ describe("read-only biometric source page", () => {
       .rejects.toMatchObject({ code: "SOURCE_RESPONSE_INVALID" });
   });
 
-  it.each([
-    { streamId: "00000000-0000-0000-0000-000000000001" }, { schemaVersion: 2 },
-    { nextCursor: "2" }, { items: [identity(), identity()] },
-  ])("validates the directory independently: %j", async overrides => {
-    await expect(readBiometricSourcePage({}, { env, fetchFn: fetchPages(page([punch()]), page([identity()], "1", false, overrides)) }))
-      .rejects.toMatchObject({ code: "SOURCE_RESPONSE_INVALID" });
+  it("does not show a previous worker's movements after an identity is reassigned", async () => {
+    const floor = "2026-11-30T11:21:13.123457Z";
+    const fetchFn = fetchPages(page([punch(), punch("1", { sourceEventId: "b".repeat(64), eventTimeUtc: floor })], "2"));
+    const result = await readPage({}, { env, fetchFn, resolveLinks: async () => [{ ...link, eventFloorUtc: floor }] });
+    expect(result.items.map(item => item.eventTimeUtc)).toEqual([floor]);
   });
 
   it.each([{ eventType: "break_in", rawState: "0" }, { eventTimeUtc: "2026-02-30T11:00:00Z" },
@@ -104,7 +107,7 @@ describe("read-only biometric source page", () => {
 
   it("accepts the six source states without interpreting or promoting them", async () => {
     const types = ["check_in", "check_out", "break_out", "break_in", "overtime_in", "overtime_out"];
-    const events = types.map((eventType, index) => punch(null, { sourceEventId: String(index).repeat(64), eventType, rawState: String(index) }));
+    const events = types.map((eventType, index) => punch("1", { sourceEventId: String(index).repeat(64), eventType, rawState: String(index) }));
     const result = await readBiometricSourcePage({}, { env, fetchFn: fetchPages(page(events, "6")) });
     expect(result.items.map(item => item.eventType)).toEqual(types);
   });
@@ -134,11 +137,22 @@ describe("read-only biometric source page", () => {
     await expect(readBiometricSourcePage({}, { env, fetchFn })).rejects.toMatchObject({ code: "SOURCE_LIMIT_EXCEEDED" });
   });
 
-  it("limits the directory walk rather than returning incomplete metadata as successful", async () => {
-    const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(json(page([punch("99999")])));
-    for (let index = 1; index <= 20; index++) fetchFn.mockResolvedValueOnce(json(page([identity(String(index))], String(index), true)));
-    await expect(readBiometricSourcePage({}, { env, fetchFn })).rejects.toMatchObject({ code: "SOURCE_LIMIT_EXCEEDED" });
-    expect(fetchFn).toHaveBeenCalledTimes(21);
+  it("returns a resumable cursor when all scanned movements are unlinked", async () => {
+    const fetchFn = fetchPages(...Array.from({ length: 40 }, (_, index) => page([punch(null)], String(index + 1), true)));
+    await expect(readBiometricSourcePage({}, { env, fetchFn })).resolves.toEqual({
+      configured: true, items: [], nextCursor: "40", hasMore: true,
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(40);
+  });
+
+  it("does not request source movements when no workers are linked", async () => {
+    const fetchFn = vi.fn<typeof fetch>();
+    const resolveLinks = vi.fn().mockResolvedValue([]);
+    await expect(readPage({}, { env, fetchFn, resolveLinks })).resolves.toEqual({
+      configured: true, items: [], nextCursor: "0", hasMore: false,
+    });
+    expect(resolveLinks).toHaveBeenCalledWith(streamId);
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it("aborts stalled source requests and response bodies within the overall deadline", async () => {

@@ -25,7 +25,7 @@ describe("biometric source page authorization", () => {
     expect(readBiometricSourcePage).not.toHaveBeenCalled();
     await caller("admin").biometricSourcePage({ afterId: "25" });
     expect(readBiometricSourcePage).toHaveBeenCalledTimes(1);
-    expect(readBiometricSourcePage).toHaveBeenCalledWith({ afterId: "25" });
+    expect(readBiometricSourcePage).toHaveBeenCalledWith({ afterId: "25" }, { resolveLinks: expect.any(Function) });
   });
 
   it("rejects URL, limit and malformed cursor input before any source access", async () => {

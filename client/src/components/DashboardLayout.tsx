@@ -1,9 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import {
   CalendarDays,
   CheckSquare,
   Clock3,
+  Fingerprint,
   Timer,
   LogOut,
   MessageCircle,
@@ -38,6 +39,7 @@ import { permissionLabel } from "@/lib/permission-labels";
 const icons = {
   today: Clock3,
   workers: Users,
+  biometricAttendance: Fingerprint,
   schedule: CalendarDays,
   whatsappDelivery: MessageCircle,
   overtime: Timer,
@@ -59,6 +61,7 @@ const roleLabels: Record<string, Record<Language, string>> = {
 const navigationLabels: Record<string, Record<Language, string>> = {
   today: { ar: "اليوم", en: "Today", ur: "آج" },
   workers: { ar: "العمال", en: "Workers", ur: "کارکنان" },
+  biometricAttendance: { ar: "حركات البصمة", en: "Biometric movements", ur: "بایومیٹرک اندراجات" },
   schedule: { ar: "الجدول الأسبوعي", en: "Weekly schedule", ur: "ہفتہ وار شیڈول" },
   whatsappDelivery: { ar: "متابعة رسائل واتساب", en: "WhatsApp delivery", ur: "واٹس ایپ پیغامات" },
   overtime: { ar: "العمل الإضافي", en: "Overtime", ur: "اضافی کام" },
@@ -107,6 +110,8 @@ function WorkspaceLayout({
   user: { name?: string | null; role: string; permissions?: string[]; accessScope?: { costCenterIds: number[] } | null };
 }) {
   const [location, navigate] = useLocation();
+  const search = useSearch();
+  const navigationLocation = search ? `${location}?${search}` : location;
   const { state, isMobile, setOpenMobile } = useSidebar();
   const { logout } = useAuth();
   const { language } = useLanguage();
@@ -117,7 +122,7 @@ function WorkspaceLayout({
     : navigationLabels[key]?.[language] ?? fallback;
   const expanded = state !== "collapsed" || isMobile;
   const items = navigationForUser(user);
-  const active = items.find((item) => isNavigationActive(location, item.path));
+  const active = items.find((item) => isNavigationActive(navigationLocation, item.path));
   const go = (path: string) => {
     navigate(path);
     if (isMobile) setOpenMobile(false);
@@ -157,7 +162,7 @@ function WorkspaceLayout({
           <SidebarMenu className="gap-2">
             {items.map((item) => {
               const Icon = icons[item.key];
-              const selected = isNavigationActive(location, item.path);
+              const selected = isNavigationActive(navigationLocation, item.path);
               return (
                 <SidebarMenuItem key={item.key}>
                   <SidebarMenuButton

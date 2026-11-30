@@ -67,10 +67,20 @@ export const attendanceRouter = router({
     .input(z.object({ afterId: z.string().refine(isBiometricCursor).optional() }).strict())
     .query(async ({ input }) => {
       try {
-        return await readBiometricSourcePage(input);
+        return await readBiometricSourcePage(input, {
+          resolveLinks: async streamId => {
+            try {
+              return await repo.listBiometricWorkerLinks(streamId);
+            } catch {
+              throw new BiometricSourceReaderError("LINKS_UNAVAILABLE");
+            }
+          },
+        });
       } catch (error) {
         if (error instanceof BiometricSourceReaderError) {
-          throw new TRPCError({ code: error.code === "CONFIG_INVALID" ? "PRECONDITION_FAILED" : "BAD_GATEWAY", message: error.message });
+          const code = error.code === "CONFIG_INVALID" ? "PRECONDITION_FAILED"
+            : error.code === "LINKS_UNAVAILABLE" ? "INTERNAL_SERVER_ERROR" : "BAD_GATEWAY";
+          throw new TRPCError({ code, message: error.message });
         }
         throw new TRPCError({ code: "BAD_GATEWAY", message: "تعذر قراءة برنامج البصمة. أعد المحاولة لاحقًا." });
       }

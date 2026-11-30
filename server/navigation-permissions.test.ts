@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { navigationForUser } from "../shared/navigation";
+import { biometricAttendancePath, isNavigationActive, navigationForUser } from "../shared/navigation";
 describe("Navigation uses account grants", () => {
-  it("retains all admin tasks", () => expect(navigationForUser({ role: "admin", permissions: ["*"] })).toHaveLength(6));
+  it("retains all admin tasks, including the existing attendance biometric tab", () => {
+    expect(navigationForUser({ role: "admin", permissions: ["*"] }).map(item => item.key))
+      .toEqual(["today", "workers", "biometricAttendance", "schedule", "whatsappDelivery", "overtime", "reviews", "setup"]);
+    expect(isNavigationActive(biometricAttendancePath, biometricAttendancePath)).toBe(true);
+    expect(isNavigationActive(biometricAttendancePath, "/dashboard")).toBe(false);
+    expect(isNavigationActive("/attendance", "/dashboard")).toBe(true);
+    expect(navigationForUser({ role: "hr_admin", permissions: ["*"] }).some(item => item.key === "biometricAttendance")).toBe(false);
+  });
   it("hides task links after revoking all HR permissions", () => expect(navigationForUser({ role: "hr_admin", permissions: [] }).map(item => item.key)).toEqual(["today"]));
   it("allows independent absence review without schedule access", () => expect(navigationForUser({ role: "hr_admin", permissions: ["leave:read"] }).map(item => item.key)).toEqual(["today", "reviews"]));
   it("routes overtime-only readers to the independent overtime page", () => expect(navigationForUser({ role: "hr_admin", permissions: ["overtime:read"] }).map(item => item.path)).toEqual(["/dashboard", "/overtime"]));

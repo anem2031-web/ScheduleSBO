@@ -2,6 +2,7 @@ import { z } from "zod";
 
 const SOURCE_ORIGIN = "https://fingerprint-production-c9df.up.railway.app";
 const PAGE_SIZE = 100;
+const MAX_PUNCH_PAGES = 40;
 const DIRECTORY_PAGE_SIZE = 500;
 const MAX_DIRECTORY_PAGES = 20;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -15,13 +16,27 @@ export interface BiometricSourcePage {
   items: Array<{
     id: string;
     pin: string;
-    name: string | null;
-    deviceName: string | null;
+    employeeId: string;
+    nameAr: string;
+    nameEn: string | null;
+    nameUr: string | null;
+    deviceName: string;
     eventType: typeof eventTypes[number];
     eventTimeUtc: string;
   }>;
   nextCursor: string;
   hasMore: boolean;
+}
+
+interface BiometricWorkerLink {
+  identityId: string;
+  pin: string;
+  employeeId: string;
+  nameAr: string;
+  nameEn: string | null;
+  nameUr: string | null;
+  deviceName: string;
+  eventFloorUtc: string | null;
 }
 
 export interface CurrentBiometricIdentity {
@@ -48,8 +63,9 @@ interface BiometricSourceSession {
 }
 
 export class BiometricSourceReaderError extends Error {
-  constructor(readonly code: "CONFIG_INVALID" | "SOURCE_UNAVAILABLE" | "SOURCE_AUTH_FAILED" | "SOURCE_RESPONSE_INVALID" | "SOURCE_LIMIT_EXCEEDED") {
+  constructor(readonly code: "CONFIG_INVALID" | "SOURCE_UNAVAILABLE" | "SOURCE_AUTH_FAILED" | "SOURCE_RESPONSE_INVALID" | "SOURCE_LIMIT_EXCEEDED" | "LINKS_UNAVAILABLE") {
     super(code === "CONFIG_INVALID" ? "إعداد اتصال برنامج البصمة غير مكتمل أو غير صالح."
+      : code === "LINKS_UNAVAILABLE" ? "تعذر قراءة روابط العمال بالبصمة."
       : code === "SOURCE_AUTH_FAILED" ? "تعذر التحقق من مفتاح اتصال برنامج البصمة."
         : code === "SOURCE_LIMIT_EXCEEDED" ? "تجاوز دليل البصمة حد القراءة المسموح لهذه الصفحة."
           : code === "SOURCE_RESPONSE_INVALID" ? "استجابة برنامج البصمة غير صالحة."
@@ -275,45 +291,43 @@ export async function readCurrentBiometricIdentity(
 }
 
 export async function readBiometricSourcePage(
-  { afterId = "0" }: { afterId?: string } = {},
-  options: BiometricSourceOptions = {},
+  { afterId = "0" }: { afterId?: string },
+  options: BiometricSourceOptions & { resolveLinks: (streamId: string) => Promise<BiometricWorkerLink[]> },
 ): Promise<BiometricSourcePage> {
   if (!isBiometricCursor(afterId)) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
-  const result = await withBiometricSource(options, async session => {
-    const { read, streamId } = session;
-    const punchResult = punchesSchema.safeParse(await read("/api/v1/source-punches", afterId, PAGE_SIZE));
-    if (!punchResult.success) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
-    const page = punchResult.data;
-    assertPage(page, streamId, afterId);
-    const seen = new Set<string>();
-    for (const punch of page.items) {
-      if (seen.has(punch.sourceEventId) || eventTypes.indexOf(punch.eventType) !== Number(punch.rawState)) {
-        throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
-      }
-      seen.add(punch.sourceEventId);
-    }
-    const wanted = new Set(page.items.flatMap(item => item.sourceIdentityId === null ? [] : [item.sourceIdentityId]));
-    const identities = new Map<string, DirectoryPage["items"][number]>();
-    if (wanted.size > 0) {
-      await visitDirectory(session, items => {
-        for (const identity of items) {
-          if (wanted.has(identity.identityId)) identities.set(identity.identityId, identity);
+  const result = await withBiometricSource(options, async ({ read, streamId }): Promise<BiometricSourcePage> => {
+    const stopScanningAt = Date.now() + 7_000;
+    const links = new Map((await options.resolveLinks(streamId)).map(link => [link.identityId, link]));
+    let nextCursor = afterId;
+    let hasMore = links.size > 0;
+    const items: BiometricSourcePage["items"] = [];
+    for (let scan = 0; hasMore && scan < MAX_PUNCH_PAGES; scan++) {
+      const punchResult = punchesSchema.safeParse(await read("/api/v1/source-punches", nextCursor, PAGE_SIZE));
+      if (!punchResult.success) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
+      const page = punchResult.data;
+      assertPage(page, streamId, nextCursor);
+      const seen = new Set<string>();
+      for (const punch of page.items) {
+        if (seen.has(punch.sourceEventId) || eventTypes.indexOf(punch.eventType) !== Number(punch.rawState)) {
+          throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
         }
-        return identities.size === wanted.size;
-      });
+        seen.add(punch.sourceEventId);
+        const link = punch.sourceIdentityId === null ? undefined : links.get(punch.sourceIdentityId);
+        if (!link || link.pin !== punch.sourceDeviceUserId) continue;
+        // Older punches on a reassigned enrollment must not appear under its new worker.
+        const eventUtc = punch.eventTimeUtc.replace(/(?:\.(\d+))?Z$/, (_, fraction = "") => `.${fraction.padEnd(6, "0")}Z`);
+        if (link.eventFloorUtc && eventUtc < link.eventFloorUtc) continue;
+        items.push({
+          id: punch.sourceEventId, pin: link.pin, deviceName: link.deviceName,
+          employeeId: link.employeeId, nameAr: link.nameAr, nameEn: link.nameEn, nameUr: link.nameUr,
+          eventType: punch.eventType, eventTimeUtc: punch.eventTimeUtc,
+        });
+      }
+      nextCursor = page.nextCursor;
+      hasMore = page.hasMore;
+      if (items.length || Date.now() >= stopScanningAt) break;
     }
-    return {
-      configured: true,
-      items: page.items.map(punch => {
-        const identity = punch.sourceIdentityId === null ? undefined : identities.get(punch.sourceIdentityId);
-        const matches = identity?.deviceId === punch.sourceDeviceId && identity.deviceUserId === punch.sourceDeviceUserId;
-        return { id: punch.sourceEventId, pin: punch.sourceDeviceUserId,
-          name: matches ? identity.displayName : null, deviceName: matches ? identity.deviceName : null,
-          eventType: punch.eventType, eventTimeUtc: punch.eventTimeUtc };
-      }),
-      nextCursor: page.nextCursor,
-      hasMore: page.hasMore,
-    };
+    return { configured: true, items, nextCursor, hasMore };
   });
   return result ?? { configured: false, items: [], nextCursor: afterId, hasMore: false };
 }

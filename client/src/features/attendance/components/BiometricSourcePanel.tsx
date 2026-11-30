@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useLanguage } from "@/lib/i18n";
+import { localizedName } from "@/lib/localized-data";
 import { trpc } from "@/lib/trpc";
 
 /** Mounted only by the admin's selected biometric tab. This panel has no write actions. */
@@ -13,12 +14,12 @@ function BiometricSourcePanel() {
   const [previousCursors, setPreviousCursors] = useState<string[]>([]);
   const query = trpc.attendance.biometricSourcePage.useQuery(
     { afterId },
-    { retry: false, refetchOnWindowFocus: false, staleTime: 30_000 },
+    { retry: false },
   );
   const items = query.data?.items ?? [];
   const nextCursor = query.data?.nextCursor;
   const canGoNext = Boolean(
-    query.data?.configured && query.data.hasMore && items.length &&
+    query.data?.configured && query.data.hasMore &&
     typeof nextCursor === "string" && /^[1-9]\d{0,19}$/.test(nextCursor) && nextCursor !== afterId,
   );
   const movementLabels = {
@@ -78,7 +79,8 @@ function BiometricSourcePanel() {
               <TableHeader>
                 <TableRow>
                   <TableHead className="text-start">{text("رقم البصمة", "Biometric ID", "بایومیٹرک نمبر")}</TableHead>
-                  <TableHead className="text-start">{text("الاسم", "Name", "نام")}</TableHead>
+                  <TableHead className="text-start">{text("اسم العامل", "Worker name", "کارکن کا نام")}</TableHead>
+                  <TableHead className="text-start">{text("الرقم الوظيفي", "Employee ID", "ملازم نمبر")}</TableHead>
                   <TableHead className="text-start">{text("الجهاز", "Device", "آلہ")}</TableHead>
                   <TableHead className="text-start">{text("الحركة", "Movement", "اندراج")}</TableHead>
                   <TableHead className="text-start">{text("التاريخ والوقت (الرياض)", "Date and time (Riyadh)", "تاریخ اور وقت (ریاض)")}</TableHead>
@@ -88,15 +90,18 @@ function BiometricSourcePanel() {
                 {items.length ? items.map(item => (
                   <TableRow key={item.id}>
                     <TableCell><bdi>{item.pin}</bdi></TableCell>
-                    <TableCell className="whitespace-normal">{item.name || "—"}</TableCell>
+                    <TableCell className="whitespace-normal">{localizedName(item, language) || "—"}</TableCell>
+                    <TableCell><bdi>{item.employeeId}</bdi></TableCell>
                     <TableCell className="whitespace-normal">{item.deviceName || "—"}</TableCell>
                     <TableCell>{movementLabels[item.eventType]}</TableCell>
                     <TableCell><time dateTime={item.eventTimeUtc}>{formatTime(item.eventTimeUtc)}</time></TableCell>
                   </TableRow>
                 )) : (
                   <TableRow>
-                    <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                      {text("لا توجد حركات", "No movements", "کوئی اندراج موجود نہیں")}
+                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                      {canGoNext
+                        ? text("لا توجد حركات مطابقة هنا. اضغط التالي للمتابعة.", "No matching movements here. Select Next to continue.", "یہاں کوئی مماثل اندراج نہیں۔ جاری رکھنے کے لیے اگلا منتخب کریں۔")
+                        : text("لا توجد حركات لعمال مرتبطين", "No movements for linked workers", "منسلک کارکنوں کا کوئی اندراج نہیں")}
                     </TableCell>
                   </TableRow>
                 )}

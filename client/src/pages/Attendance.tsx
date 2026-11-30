@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import { useLocation, useSearch } from "wouter";
+import { biometricAttendancePath, isBiometricAttendanceSearch } from "@shared/navigation";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -32,6 +34,18 @@ import BiometricSourcePanel from "@/features/attendance/components/BiometricSour
  */
 export default function Attendance() {
   const { user } = useAuth();
+  const [, navigate] = useLocation();
+  const search = useSearch();
+  const [attendanceTab, setAttendanceTab] = useState("today");
+  const biometricTabSelected = user?.role === "admin" && isBiometricAttendanceSearch(search);
+  const changeAttendanceTab = (value: string) => {
+    if (value === "biometric") {
+      navigate(biometricAttendancePath);
+      return;
+    }
+    setAttendanceTab(value);
+    if (biometricTabSelected) navigate("/attendance");
+  };
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split("T")[0]);
@@ -236,7 +250,7 @@ export default function Attendance() {
         </div>
 
         {/* التبويبات */}
-        <Tabs defaultValue="today" className="w-full">
+        <Tabs value={biometricTabSelected ? "biometric" : attendanceTab} onValueChange={changeAttendanceTab} className="w-full">
           <TabsList className="max-w-full overflow-x-auto">
             <TabsTrigger value="today">{text("اليوم", "Today", "آج")}</TabsTrigger>
             <TabsTrigger value="week">{text("هذا الأسبوع", "This week", "اس ہفتے")}</TabsTrigger>

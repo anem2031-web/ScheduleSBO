@@ -104,6 +104,7 @@ export function WorkerBiometricLink({ workerId }: { workerId: number }) {
   const refreshLinks = () => Promise.all([
     utils.workers.biometric.links.invalidate(),
     utils.workers.biometric.directory.invalidate(),
+    utils.attendance.biometricSourcePage.invalidate(),
   ]);
   const save = trpc.workers.biometric.link.useMutation({
     onSuccess: async () => {
