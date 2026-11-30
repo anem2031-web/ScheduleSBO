@@ -1,11 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { protectedProcedure, router } from "../../_core/trpc";
+import { adminProcedure, protectedProcedure, router } from "../../_core/trpc";
 import * as rbac from "../../shared/rbac";
 import * as service from "./attendance.service";
 import { AttendanceError } from "./attendance.service";
 import { assertWorkerInScope, getScopedWorkerIds } from "../../shared/worker-scope";
 import * as repo from "./attendance.repository";
+import { BiometricSourceReaderError, isBiometricCursor, readBiometricSourcePage } from "./biometric-source-reader";
 
 /**
  * ============================================================================
@@ -61,6 +62,20 @@ function toTrpcError(error: unknown, fallbackMessage: string): never {
 }
 
 export const attendanceRouter = router({
+  /** عرض الحركات الأصلية من برنامج البصمة؛ لا يسجل حضورًا أو يغير بياناته. */
+  biometricSourcePage: adminProcedure
+    .input(z.object({ afterId: z.string().refine(isBiometricCursor).optional() }).strict())
+    .query(async ({ input }) => {
+      try {
+        return await readBiometricSourcePage(input);
+      } catch (error) {
+        if (error instanceof BiometricSourceReaderError) {
+          throw new TRPCError({ code: error.code === "CONFIG_INVALID" ? "PRECONDITION_FAILED" : "BAD_GATEWAY", message: error.message });
+        }
+        throw new TRPCError({ code: "BAD_GATEWAY", message: "تعذر قراءة برنامج البصمة. أعد المحاولة لاحقًا." });
+      }
+    }),
+
   /** تسجيل الحضور (الدخول) */
   recordCheckIn: protectedProcedure
     .input(

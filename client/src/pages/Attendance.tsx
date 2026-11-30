@@ -24,6 +24,7 @@ import { useLanguage } from "@/lib/i18n";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { localizedName } from "@/lib/localized-data";
+import BiometricSourcePanel from "@/features/attendance/components/BiometricSourcePanel";
 
 /**
  * صفحة الحضور والانصراف
@@ -236,10 +237,13 @@ export default function Attendance() {
 
         {/* التبويبات */}
         <Tabs defaultValue="today" className="w-full">
-          <TabsList>
+          <TabsList className="max-w-full overflow-x-auto">
             <TabsTrigger value="today">{text("اليوم", "Today", "آج")}</TabsTrigger>
             <TabsTrigger value="week">{text("هذا الأسبوع", "This week", "اس ہفتے")}</TabsTrigger>
             <TabsTrigger value="month">{text("هذا الشهر", "This month", "اس ماہ")}</TabsTrigger>
+            {user?.role === "admin" && (
+              <TabsTrigger value="biometric">{text("حركات البصمة", "Biometric movements", "بایومیٹرک اندراجات")}</TabsTrigger>
+            )}
           </TabsList>
 
           <TabsContent value="today" className="space-y-6">
@@ -493,6 +497,11 @@ export default function Attendance() {
               </Card>
             )}
           </TabsContent>
+          {user?.role === "admin" && (
+            <TabsContent value="biometric">
+              <BiometricSourcePanel />
+            </TabsContent>
+          )}
         </Tabs>
 
         <Dialog open={!!editingRecord} onOpenChange={(open) => !open && closeCorrectionDialog()}>
