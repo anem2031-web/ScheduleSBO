@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { BiometricSourceReaderError, readBiometricSourcePage } from "./biometric-source-reader";
+import {
+  BiometricSourceReaderError,
+  readBiometricSourcePage,
+  readCurrentBiometricDirectory,
+  readCurrentBiometricIdentity,
+} from "./biometric-source-reader";
 
 const streamId = "78d31b88-7cc4-4a9d-b8ae-12b621ca7b5f";
 const env = { BIOMETRIC_SOURCE_API_TOKEN: "A".repeat(43), BIOMETRIC_SOURCE_STREAM_ID: streamId };
@@ -157,5 +162,55 @@ describe("read-only biometric source page", () => {
     }
     const fetchFn = vi.fn<typeof fetch>().mockRejectedValue(new Error(`network ${env.BIOMETRIC_SOURCE_API_TOKEN}`));
     await expect(readBiometricSourcePage({}, { env, fetchFn })).rejects.toMatchObject({ code: "SOURCE_UNAVAILABLE" });
+  });
+});
+
+describe("current biometric identities for worker linking", () => {
+  it("reads each directory page and omits a historical enrollment with the same PIN", async () => {
+    const fetchFn = fetchPages(
+      page([identity()], "1", true),
+      page([identity("5", { status: "current", displayName: "New Name", identityEndedAtUtc: null })], "5"),
+    );
+    await expect(readCurrentBiometricDirectory({ env, fetchFn })).resolves.toEqual({
+      configured: true,
+      items: [{ streamId, identityId: "5", name: "New Name", pin: "1", deviceName: "SpeedFace" }],
+    });
+    expect(fetchFn.mock.calls.map(([url]) => new URL(String(url)).search)).toEqual([
+      "?after_id=0&limit=500",
+      "?after_id=1&limit=500",
+    ]);
+  });
+
+  it("revalidates the exact current identity using a lossless cursor", async () => {
+    const identityId = "18446744073709551615";
+    const fetchFn = fetchPages(page([identity(identityId, { status: "current", identityEndedAtUtc: null })], identityId));
+    await expect(readCurrentBiometricIdentity({ streamId: streamId.toUpperCase(), identityId }, { env, fetchFn }))
+      .resolves.toMatchObject({ streamId, identityId, pin: "1" });
+    expect(String(fetchFn.mock.calls[0][0])).toContain("?after_id=18446744073709551614&limit=1");
+  });
+
+  it.each([
+    page([identity("1")], "1"),
+    page([identity("2", { status: "current", identityEndedAtUtc: null })], "2"),
+    page([], "0"),
+  ])("rejects a historical, different or missing identity", async directoryPage => {
+    const fetchFn = fetchPages(directoryPage);
+    await expect(readCurrentBiometricIdentity({ streamId, identityId: "1" }, { env, fetchFn })).resolves.toBeNull();
+  });
+
+  it("does not read the upstream directory for an unconfigured or different stream", async () => {
+    const fetchFn = vi.fn<typeof fetch>();
+    await expect(readCurrentBiometricDirectory({ env: {}, fetchFn })).resolves.toEqual({ configured: false, items: [] });
+    await expect(readCurrentBiometricIdentity({ streamId, identityId: "1" }, { env: {}, fetchFn })).resolves.toBeNull();
+    await expect(readCurrentBiometricIdentity(
+      { streamId: "00000000-0000-0000-0000-000000000001", identityId: "1" }, { env, fetchFn },
+    )).resolves.toBeNull();
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("rejects a directory that returns more than the requested identity", async () => {
+    const fetchFn = fetchPages(page([identity("1"), identity("2")], "2"));
+    await expect(readCurrentBiometricIdentity({ streamId, identityId: "1" }, { env, fetchFn }))
+      .rejects.toMatchObject({ code: "SOURCE_RESPONSE_INVALID" });
   });
 });

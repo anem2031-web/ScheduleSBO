@@ -24,6 +24,29 @@ export interface BiometricSourcePage {
   hasMore: boolean;
 }
 
+export interface CurrentBiometricIdentity {
+  streamId: string;
+  identityId: string;
+  pin: string;
+  name: string | null;
+  deviceName: string;
+}
+
+interface BiometricSourceOptions {
+  env?: Record<string, string | undefined>;
+  fetchFn?: typeof fetch;
+  timeoutMs?: number;
+}
+
+interface BiometricSourceSession {
+  streamId: string;
+  read(
+    path: "/api/v1/source-punches" | "/api/v1/device-identities",
+    afterId: string,
+    limit: number,
+  ): Promise<unknown>;
+}
+
 export class BiometricSourceReaderError extends Error {
   constructor(readonly code: "CONFIG_INVALID" | "SOURCE_UNAVAILABLE" | "SOURCE_AUTH_FAILED" | "SOURCE_RESPONSE_INVALID" | "SOURCE_LIMIT_EXCEEDED") {
     super(code === "CONFIG_INVALID" ? "إعداد اتصال برنامج البصمة غير مكتمل أو غير صالح."
@@ -86,6 +109,7 @@ const identitiesSchema = z.object({ ...pageShape, items: z.array(z.object({
   identityStartedAtUtc: utc.nullable(),
   identityEndedAtUtc: utc.nullable(),
 }).strict()).max(DIRECTORY_PAGE_SIZE) }).strict();
+type DirectoryPage = z.infer<typeof identitiesSchema>;
 
 function assertPage(page: { streamId: string; nextCursor: string; hasMore: boolean; items: unknown[] }, streamId: string, afterId: string) {
   const next = BigInt(page.nextCursor);
@@ -105,21 +129,14 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** Server-only GET proxy. No database, persistence, attendance processing or source writes. */
-export async function readBiometricSourcePage(
-  { afterId = "0" }: { afterId?: string } = {},
-  { env = process.env, fetchFn = fetch, timeoutMs = 10_000 }: {
-    env?: Record<string, string | undefined>;
-    fetchFn?: typeof fetch;
-    timeoutMs?: number;
-  } = {},
-): Promise<BiometricSourcePage> {
-  if (!isBiometricCursor(afterId)) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
+/** Server-only GET proxy. All reads in a session share a deadline and byte limit. */
+async function withBiometricSource<T>(
+  { env = process.env, fetchFn = fetch, timeoutMs = 10_000 }: BiometricSourceOptions,
+  action: (session: BiometricSourceSession) => Promise<T>,
+): Promise<T | undefined> {
   const token = env.BIOMETRIC_SOURCE_API_TOKEN;
   const configuredStream = env.BIOMETRIC_SOURCE_STREAM_ID;
-  if (token === undefined && configuredStream === undefined) {
-    return { configured: false, items: [], nextCursor: afterId, hasMore: false };
-  }
+  if (token === undefined && configuredStream === undefined) return undefined;
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token) || !configuredStream || !UUID.test(configuredStream)
     || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 10_000) {
     throw new BiometricSourceReaderError("CONFIG_INVALID");
@@ -128,7 +145,7 @@ export async function readBiometricSourcePage(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let totalBytes = 0;
-  const read = async (path: "/api/v1/source-punches" | "/api/v1/device-identities", after: string, limit: number) => {
+  const read: BiometricSourceSession["read"] = async (path, after, limit) => {
     const url = new URL(path, SOURCE_ORIGIN);
     url.searchParams.set("after_id", after);
     url.searchParams.set("limit", String(limit));
@@ -170,6 +187,100 @@ export async function readBiometricSourcePage(
   };
 
   try {
+    return await action({ streamId, read });
+  } catch (error) {
+    if (error instanceof BiometricSourceReaderError) throw error;
+    throw new BiometricSourceReaderError("SOURCE_UNAVAILABLE");
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
+async function readDirectoryPage(
+  { streamId, read }: BiometricSourceSession,
+  afterId: string,
+  limit: number,
+): Promise<DirectoryPage> {
+  const result = identitiesSchema.safeParse(await read("/api/v1/device-identities", afterId, limit));
+  if (!result.success || result.data.items.length > limit) {
+    throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
+  }
+  const page = result.data;
+  assertPage(page, streamId, afterId);
+  let previous = BigInt(afterId);
+  for (const identity of page.items) {
+    const identityId = BigInt(identity.identityId);
+    if (identityId <= previous) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
+    previous = identityId;
+  }
+  if (page.nextCursor !== previous.toString()) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
+  return page;
+}
+
+async function visitDirectory(
+  session: BiometricSourceSession,
+  visit: (items: DirectoryPage["items"]) => boolean | void,
+): Promise<void> {
+  let afterId = "0";
+  for (let index = 0; index < MAX_DIRECTORY_PAGES; index++) {
+    const page = await readDirectoryPage(session, afterId, DIRECTORY_PAGE_SIZE);
+    if (visit(page.items) || !page.hasMore) return;
+    afterId = page.nextCursor;
+  }
+  throw new BiometricSourceReaderError("SOURCE_LIMIT_EXCEEDED");
+}
+
+function directoryIdentity(streamId: string, identity: DirectoryPage["items"][number]): CurrentBiometricIdentity {
+  return {
+    streamId,
+    identityId: identity.identityId,
+    pin: identity.deviceUserId,
+    name: identity.displayName,
+    deviceName: identity.deviceName,
+  };
+}
+
+export async function readCurrentBiometricDirectory(
+  options: BiometricSourceOptions = {},
+): Promise<{ configured: boolean; items: CurrentBiometricIdentity[] }> {
+  const result = await withBiometricSource(options, async session => {
+    const items: CurrentBiometricIdentity[] = [];
+    await visitDirectory(session, page => {
+      for (const identity of page) {
+        if (identity.status === "current") items.push(directoryIdentity(session.streamId, identity));
+      }
+    });
+    return { configured: true, items };
+  });
+  return result ?? { configured: false, items: [] };
+}
+
+export async function readCurrentBiometricIdentity(
+  { streamId, identityId }: Pick<CurrentBiometricIdentity, "streamId" | "identityId">,
+  options: BiometricSourceOptions = {},
+): Promise<CurrentBiometricIdentity | null> {
+  if (!UUID.test(streamId) || !isBiometricCursor(identityId) || identityId === "0") {
+    throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
+  }
+  const result = await withBiometricSource(options, async session => {
+    if (session.streamId !== streamId.toLowerCase()) return null;
+    // IDs can have gaps, so the row after this cursor must still match exactly.
+    const afterId = (BigInt(identityId) - BigInt(1)).toString();
+    const { items: [identity] } = await readDirectoryPage(session, afterId, 1);
+    if (!identity || identity.identityId !== identityId || identity.status !== "current") return null;
+    return directoryIdentity(session.streamId, identity);
+  });
+  return result ?? null;
+}
+
+export async function readBiometricSourcePage(
+  { afterId = "0" }: { afterId?: string } = {},
+  options: BiometricSourceOptions = {},
+): Promise<BiometricSourcePage> {
+  if (!isBiometricCursor(afterId)) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
+  const result = await withBiometricSource(options, async session => {
+    const { read, streamId } = session;
     const punchResult = punchesSchema.safeParse(await read("/api/v1/source-punches", afterId, PAGE_SIZE));
     if (!punchResult.success) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
     const page = punchResult.data;
@@ -182,25 +293,14 @@ export async function readBiometricSourcePage(
       seen.add(punch.sourceEventId);
     }
     const wanted = new Set(page.items.flatMap(item => item.sourceIdentityId === null ? [] : [item.sourceIdentityId]));
-    const identities = new Map<string, z.infer<typeof identitiesSchema>["items"][number]>();
+    const identities = new Map<string, DirectoryPage["items"][number]>();
     if (wanted.size > 0) {
-      let directoryCursor = "0";
-      for (let index = 0; index < MAX_DIRECTORY_PAGES; index++) {
-        const result = identitiesSchema.safeParse(await read("/api/v1/device-identities", directoryCursor, DIRECTORY_PAGE_SIZE));
-        if (!result.success) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
-        const directory = result.data;
-        assertPage(directory, streamId, directoryCursor);
-        let previous = BigInt(directoryCursor);
-        for (const identity of directory.items) {
-          if (BigInt(identity.identityId) <= previous) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
-          previous = BigInt(identity.identityId);
+      await visitDirectory(session, items => {
+        for (const identity of items) {
           if (wanted.has(identity.identityId)) identities.set(identity.identityId, identity);
         }
-        if (directory.items.length && directory.nextCursor !== previous.toString()) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
-        if (!directory.hasMore || identities.size === wanted.size) break;
-        if (index === MAX_DIRECTORY_PAGES - 1) throw new BiometricSourceReaderError("SOURCE_LIMIT_EXCEEDED");
-        directoryCursor = directory.nextCursor;
-      }
+        return identities.size === wanted.size;
+      });
     }
     return {
       configured: true,
@@ -214,11 +314,6 @@ export async function readBiometricSourcePage(
       nextCursor: page.nextCursor,
       hasMore: page.hasMore,
     };
-  } catch (error) {
-    if (error instanceof BiometricSourceReaderError) throw error;
-    throw new BiometricSourceReaderError("SOURCE_UNAVAILABLE");
-  } finally {
-    clearTimeout(timer);
-    controller.abort();
-  }
+  });
+  return result ?? { configured: false, items: [], nextCursor: afterId, hasMore: false };
 }

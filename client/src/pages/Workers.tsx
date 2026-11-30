@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { WorkerBatchTools } from "@/components/workers/WorkerBatchTools";
 import { WorkerArchiveAction } from "@/components/workers/WorkerArchiveAction";
+import { WorkerBiometricLink, WorkerBiometricStatus } from "@/components/workers/WorkerBiometricLink";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   CheckCircle2,
@@ -163,6 +164,7 @@ export default function Workers() {
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   const statusLabel = (status: WorkerStatus) => language === "ar" ? statusLabels[status] : statusTranslated[status]?.[language] ?? status;
   const canManage = user?.role === "admin" || permits(user?.permissions ?? [], "workers:update");
+  const canLinkBiometric = user?.role === "admin";
   const canCreate = user?.role === "admin" || permits(user?.permissions ?? [], "workers:create");
   const canDelete = user?.role === "admin" || permits(user?.permissions ?? [], "workers:delete");
   const isSetup =
@@ -308,6 +310,15 @@ export default function Workers() {
   });
 
   const workers = workersQuery.data?.items ?? [];
+  const biometricLinksQuery = trpc.workers.biometric.links.useQuery(
+    { workerIds: workers.map(worker => worker.id) },
+    { enabled: canLinkBiometric && workers.length > 0, retry: false },
+  );
+  const biometricLinks = new Map(
+    biometricLinksQuery.data?.links.map(link => [link.workerId, link]),
+  );
+  const biometricCheck = biometricLinksQuery.isError ? "unavailable"
+    : biometricLinksQuery.isPending ? "loading" : "ready";
 
   const departments = referenceQuery.data?.departments ?? [];
 
@@ -678,7 +689,9 @@ export default function Workers() {
                 <Input
                   value={searchTerm}
                   onChange={(event) => setSearchTerm(event.target.value)}
-                  placeholder={text("ابحث بالاسم أو الرقم الوظيفي أو رقم البصمة", "Search by name, employee or fingerprint ID", "نام، ملازم نمبر یا فنگر پرنٹ نمبر سے تلاش کریں")}
+                  placeholder={canLinkBiometric
+                    ? text("ابحث بالاسم أو الرقم الوظيفي أو رقم البصمة اليدوي", "Search by name, employee ID or manual fingerprint ID", "نام، ملازم نمبر یا دستی فنگر پرنٹ نمبر سے تلاش کریں")
+                    : text("ابحث بالاسم أو الرقم الوظيفي أو رقم البصمة", "Search by name, employee or fingerprint ID", "نام، ملازم نمبر یا فنگر پرنٹ نمبر سے تلاش کریں")}
                   className={`${fieldClassName} pr-10`}
                 />
               </div>
@@ -781,7 +794,11 @@ export default function Workers() {
 
                       <TableHead className="text-start">{text("اسم العامل", "Worker name", "کارکن کا نام")}</TableHead>
 
-                      <TableHead className="text-start">{text("رقم البصمة", "Fingerprint ID", "فنگر پرنٹ نمبر")}</TableHead>
+                      <TableHead className="text-start">
+                        {canLinkBiometric
+                          ? text("ربط البصمة", "Biometric link", "بایومیٹرک ربط")
+                          : text("رقم البصمة", "Fingerprint ID", "فنگر پرنٹ نمبر")}
+                      </TableHead>
 
                       <TableHead className="text-start">{text("القسم", "Department", "شعبہ")}</TableHead>
 
@@ -837,7 +854,13 @@ export default function Workers() {
                         </TableCell>
 
                         <TableCell>
-                          {worker.fingerprintId ? (
+                          {canLinkBiometric ? (
+                            <WorkerBiometricStatus
+                              check={biometricCheck}
+                              linkedPin={biometricLinks.get(worker.id)?.pin}
+                              legacyPin={worker.fingerprintId}
+                            />
+                          ) : worker.fingerprintId ? (
                             <span className="font-numeric text-[#C8D1DE]">
                               {normalizeDigits(worker.fingerprintId)}
                             </span>
@@ -1013,6 +1036,10 @@ export default function Workers() {
             </div>
           </DialogHeader>
 
+          {dialogOpen && canLinkBiometric && editingId !== null && (
+            <WorkerBiometricLink key={editingId} workerId={editingId} />
+          )}
+
           <form onSubmit={submit} className="grid gap-5 pt-2 md:grid-cols-2">
             <Field label={text("الرقم الوظيفي", "Employee ID", "ملازم نمبر")} required>
               <Input
@@ -1030,7 +1057,9 @@ export default function Workers() {
               />
             </Field>
 
-            <Field label={text("رقم البصمة", "Fingerprint ID", "فنگر پرنٹ نمبر")}>
+            <Field label={canLinkBiometric
+              ? text("رقم البصمة اليدوي", "Manual fingerprint ID", "دستی فنگر پرنٹ نمبر")
+              : text("رقم البصمة", "Fingerprint ID", "فنگر پرنٹ نمبر")}>
               <Input
                 value={form.fingerprintId}
                 placeholder={text("اختياري", "Optional", "اختیاری")}

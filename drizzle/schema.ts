@@ -1,4 +1,7 @@
+import { sql } from "drizzle-orm";
 import {
+  char,
+  datetime,
   int,
   mysqlEnum,
   mysqlTable,
@@ -312,6 +315,36 @@ export const workers = mysqlTable(
 
 export type Worker = typeof workers.$inferSelect;
 export type InsertWorker = typeof workers.$inferInsert;
+
+export const workerBiometricLinks = mysqlTable(
+  "worker_biometric_links",
+  {
+    id: char("id", { length: 36 }).primaryKey(),
+    workerId: int("worker_id").notNull(),
+    streamId: char("stream_id", { length: 36 }).notNull(),
+    identityId: varchar("identity_id", { length: 20 }).notNull(),
+    pin: varchar("device_user_id", { length: 128 }).notNull(),
+    name: varchar("display_name", { length: 255 }),
+    deviceName: varchar("device_name", { length: 255 }).notNull(),
+    createdBy: int("created_by").notNull(),
+    createdAtUtc: datetime("created_at_utc", { fsp: 6, mode: "string" }).notNull(),
+    revokedBy: int("revoked_by"),
+    revokedAtUtc: datetime("revoked_at_utc", { fsp: 6, mode: "string" }),
+    activeWorkerId: int("active_worker_id").generatedAlwaysAs(
+      sql`CASE WHEN revoked_at_utc IS NULL THEN worker_id END`,
+      { mode: "virtual" },
+    ),
+    activeIdentityId: varchar("active_identity_id", { length: 20 }).generatedAlwaysAs(
+      sql`CASE WHEN revoked_at_utc IS NULL THEN identity_id END`,
+      { mode: "virtual" },
+    ),
+  },
+  (table) => ({
+    activeWorker: uniqueIndex("uq_worker_biometric_active_worker").on(table.activeWorkerId),
+    activeIdentity: uniqueIndex("uq_worker_biometric_active_identity").on(table.streamId, table.activeIdentityId),
+    workerHistory: index("idx_worker_biometric_history").on(table.workerId, table.createdAtUtc),
+  }),
+);
 
 /** Identity documents are isolated from worker DTOs and supervisor-facing queries. */
 export const workerPrivateIdentifiers = mysqlTable("worker_private_identifiers", {

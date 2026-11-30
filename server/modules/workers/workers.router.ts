@@ -5,6 +5,7 @@ import { protectedProcedure, router } from "../../_core/trpc";
 import { createAuditLog } from "../../shared/audit";
 import * as rbac from "../../shared/rbac";
 import * as db from "./workers.repository";
+import { workerBiometricRouter } from "./worker-biometric.router";
 import { revisedDailyLimit } from "./work-budget";
 import { getNameTranslationAttempt, getNameTranslationConfiguration, scheduleWorkerNameTranslation } from "../translations/worker-name-translation";
 import { assertWorkerInScope, assertCostCenterScope, getScopedWorkerIds } from "../../shared/worker-scope";
@@ -128,6 +129,7 @@ async function validateReferences(input: {
 }
 
 export const workersRouter = router({
+  biometric: workerBiometricRouter,
   nameTranslationStatus: protectedProcedure
     .input(z.object({ workerId: z.number().int().positive().optional() }).optional())
     .query(async ({ ctx, input }) => {
