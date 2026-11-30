@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>وردية · اعتماد الدوام الإضافي</title>
+<style>
+:root {color-scheme:light;--foreground:#192b40;--muted:#edf1f5;--viz-series-1:#39875c;--viz-series-2:#5689cb;--viz-series-3:#c36738;}
+*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#192b40;font:14px/1.7 'Segoe UI',Tahoma,Arial,sans-serif;padding:16px}main{max-width:1600px;margin-inline:auto}button,input,select,textarea{font:inherit}button{cursor:pointer}[hidden]{display:none!important}:focus-visible{outline:3px solid #39875c;outline-offset:3px}
+.text-small{font-size:13px;color:#627286}.viz-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.viz-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.btn{border:1px solid #d7e0e8;background:#fff;color:#192b40;border-radius:8px;padding:10px 16px;min-height:42px}.btn[aria-pressed=true]{background:#e7f3ec;border-color:#39875c;color:#23613f}.card{background:#fff;border:1px solid #dfe6ed;border-radius:12px;padding:20px}.viz-stat-value{font-size:30px;font-weight:600;margin-top:8px}.tabular-nums{font-variant-numeric:tabular-nums}
+#worker-shared-hours{max-width:1000px;margin:24px auto;background:#fff;border:1px solid #dfe6ed;border-radius:14px;padding:26px}#worker-shared-hours h3{font-size:22px}#worker-shared-hours .wh-result{padding:12px 15px;border-radius:8px;background:#edf3f8;font-weight:600}#weekly-schedule-concept .ws-brand svg,#weekly-schedule-concept .ws-current svg{width:20px;height:20px;flex-shrink:0}
+@media(max-width:600px){body{padding:8px}.viz-grid{grid-template-columns:1fr}.card{padding:14px}.viz-stat-value{font-size:25px}#worker-shared-hours{padding:16px;margin:0}#worker-shared-hours h3{font-size:19px}}
+</style>
+</head>
+<body><main><div id="overtime-approvals-preview" dir="rtl" lang="ar">
+  <style>
+    #overtime-approvals-preview{--ot-bg:light-dark(#f5f7f9,#12191e);--ot-panel:light-dark(#fff,#1a242c);--ot-text:light-dark(#182933,#e9f0f4);--ot-soft:light-dark(#60717e,#a6b5bf);--ot-line:light-dark(#dde5e9,#34444e);--ot-tint:light-dark(#edf3f4,#23333b);--ot-green:light-dark(#146751,#75d5b6);--ot-green-bg:light-dark(#e5f3ed,#1e3b33);--ot-warn:light-dark(#8c5a12,#f0c179);--ot-warn-bg:light-dark(#fff3da,#413520);--ot-red:light-dark(#ac3d40,#f0a1a3);--ot-red-bg:light-dark(#fff0f0,#422a30);--ot-blue:light-dark(#285a9b,#98bffa);--ot-blue-bg:light-dark(#eaf1fc,#24364f);font:14px/1.6 Tahoma,"Segoe UI",sans-serif;color:var(--ot-text);color-scheme:light dark;background:var(--ot-bg);border:1px solid var(--ot-line);border-radius:16px;overflow:hidden;min-width:0;isolation:isolate}
+    #overtime-approvals-preview *{box-sizing:border-box}
+    #overtime-approvals-preview button,#overtime-approvals-preview input,#overtime-approvals-preview select,#overtime-approvals-preview textarea{font:inherit;color:inherit}
+    #overtime-approvals-preview button:disabled{cursor:default;opacity:.5}
+    #overtime-approvals-preview .ot-chrome{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:18px 24px;background:var(--ot-panel);border-bottom:1px solid var(--ot-line)}
+    #overtime-approvals-preview .ot-brand{display:flex;align-items:center;gap:10px;font-weight:600;white-space:nowrap}
+    #overtime-approvals-preview .ot-brandmark{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:var(--ot-green-bg);color:var(--ot-green)}
+    #overtime-approvals-preview .ot-nav{display:flex;align-items:center;gap:22px;color:var(--ot-soft);font-size:13px}
+    #overtime-approvals-preview .ot-nav .ot-current{color:var(--ot-green);font-weight:600}
+    #overtime-approvals-preview .ot-preview{padding:4px 10px;border-radius:6px;color:var(--ot-blue);background:var(--ot-blue-bg);font-size:12px;white-space:nowrap}
+    #overtime-approvals-preview .ot-main{padding:24px;min-width:0}
+    #overtime-approvals-preview .ot-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:22px}
+    #overtime-approvals-preview h1{font-size:24px;line-height:1.5;margin:0 0 5px;font-weight:600}
+    #overtime-approvals-preview p{margin:0}
+    #overtime-approvals-preview .ot-sub{color:var(--ot-soft);font-size:12px}
+    #overtime-approvals-preview .ot-role{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    #overtime-approvals-preview .ot-role label{color:var(--ot-soft);font-size:12px}
+    #overtime-approvals-preview select,#overtime-approvals-preview input{background:var(--ot-panel);border:1px solid var(--ot-line);border-radius:8px;min-height:38px;padding:7px 10px;max-width:100%}
+    #overtime-approvals-preview .ot-tools{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+    #overtime-approvals-preview .ot-tabs{display:flex;gap:6px;flex-wrap:wrap}
+    #overtime-approvals-preview .ot-tab{border:0;border-radius:8px;background:transparent;padding:9px 13px;color:var(--ot-soft)}
+    #overtime-approvals-preview .ot-tab[aria-pressed=true]{color:var(--ot-green);background:var(--ot-green-bg)}
+    #overtime-approvals-preview .ot-count{display:inline-flex;justify-content:center;min-width:22px;margin-right:5px;font-variant-numeric:tabular-nums;opacity:.8}
+    #overtime-approvals-preview .ot-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    #overtime-approvals-preview .ot-search{width:170px}
+    #overtime-approvals-preview .ot-grid-wrap{overflow-x:auto;border:1px solid var(--ot-line);border-radius:11px;background:var(--ot-panel)}
+    #overtime-approvals-preview table{border-collapse:separate;border-spacing:0;width:100%;min-width:1110px;table-layout:fixed;font-size:12px}
+    #overtime-approvals-preview th,#overtime-approvals-preview td{border-bottom:1px solid var(--ot-line);border-left:1px solid var(--ot-line);padding:11px 9px;vertical-align:middle;text-align:right}
+    #overtime-approvals-preview th:last-child,#overtime-approvals-preview td:last-child{border-left:0}
+    #overtime-approvals-preview thead th{font-weight:500;background:var(--ot-tint);color:var(--ot-soft);padding:8px}
+    #overtime-approvals-preview thead th.ot-center{text-align:center;color:var(--ot-text)}
+    #overtime-approvals-preview tr:last-child td{border-bottom:0}
+    #overtime-approvals-preview tbody tr[data-selected=true] td{background:var(--ot-green-bg)}
+    #overtime-approvals-preview .ot-worker-cell{position:sticky;right:0;z-index:2;background:var(--ot-panel);box-shadow:-3px 0 5px light-dark(#20333b08,#00000020)}
+    #overtime-approvals-preview th.ot-worker-cell{z-index:3;background:var(--ot-tint)}
+    #overtime-approvals-preview .ot-action-cell{position:sticky;left:0;z-index:2;background:var(--ot-panel);border-right:1px solid var(--ot-line)}
+    #overtime-approvals-preview th.ot-action-cell{z-index:3;background:var(--ot-tint)}
+    #overtime-approvals-preview .ot-name{font-weight:600;font-size:13px;margin-bottom:2px}
+    #overtime-approvals-preview .ot-mini{font-size:11px;color:var(--ot-soft)}
+    #overtime-approvals-preview .ot-clock{direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums;font-family:"Segoe UI",Tahoma,sans-serif}
+    #overtime-approvals-preview .ot-num{text-align:center;font-variant-numeric:tabular-nums;font-size:14px;font-weight:500}
+    #overtime-approvals-preview .ot-empty-number{color:var(--ot-soft);font-weight:400}
+    #overtime-approvals-preview .ot-badge{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:3px 7px;border-radius:6px;font-size:11px;white-space:normal}
+    #overtime-approvals-preview .ot-badge:before{content:"";width:5px;height:5px;border-radius:100%;background:currentColor;flex-shrink:0}
+    #overtime-approvals-preview .ot-pending{color:var(--ot-warn);background:var(--ot-warn-bg)}
+    #overtime-approvals-preview .ot-approved{color:var(--ot-green);background:var(--ot-green-bg)}
+    #overtime-approvals-preview .ot-rejected{color:var(--ot-red);background:var(--ot-red-bg)}
+    #overtime-approvals-preview .ot-reopened{color:var(--ot-blue);background:var(--ot-blue-bg)}
+    #overtime-approvals-preview .ot-person{display:block;margin-top:4px;color:var(--ot-soft);font-size:11px}
+    #overtime-approvals-preview .ot-button{border:1px solid var(--ot-line);border-radius:7px;background:var(--ot-panel);padding:7px 10px;font-size:12px;white-space:nowrap}
+    #overtime-approvals-preview .ot-primary{border-color:var(--ot-green);background:var(--ot-green);color:light-dark(#fff,#13251e)}
+    #overtime-approvals-preview .ot-danger{border-color:var(--ot-red);color:var(--ot-red)}
+    #overtime-approvals-preview .ot-link{border:0;background:transparent;color:var(--ot-green);padding:0;text-align:right}
+    #overtime-approvals-preview .ot-grid-note{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--ot-soft);font-size:11px;margin-top:9px}
+    #overtime-approvals-preview .ot-scope{font-size:12px;color:var(--ot-soft);margin-bottom:10px}
+    #overtime-approvals-preview .ot-detail{background:var(--ot-panel);border:1px solid var(--ot-line);border-radius:12px;margin-top:20px;padding:20px}
+    #overtime-approvals-preview .ot-detail[hidden]{display:none}
+    #overtime-approvals-preview .ot-detail-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:15px}
+    #overtime-approvals-preview h2{font-size:17px;font-weight:600;margin:0 0 3px}
+    #overtime-approvals-preview .ot-detail-head button{background:transparent;border:0;color:var(--ot-soft);padding:3px 8px;font-size:18px}
+    #overtime-approvals-preview .ot-flow{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap;padding-bottom:17px;border-bottom:1px solid var(--ot-line);margin-bottom:18px}
+    #overtime-approvals-preview .ot-flow-item{flex:1;min-width:140px;background:var(--ot-tint);border-radius:8px;padding:10px 12px;display:flex;align-items:center;gap:9px;font-size:12px}
+    #overtime-approvals-preview .ot-flow-item[data-state=done]{color:var(--ot-green);background:var(--ot-green-bg)}
+    #overtime-approvals-preview .ot-flow-item[data-state=current]{color:var(--ot-warn);background:var(--ot-warn-bg)}
+    #overtime-approvals-preview .ot-flow-item[data-state=rejected]{color:var(--ot-red);background:var(--ot-red-bg)}
+    #overtime-approvals-preview .ot-flow-number{display:grid;place-items:center;width:25px;height:25px;border:1px solid currentColor;border-radius:100%;flex-shrink:0;font-variant-numeric:tabular-nums}
+    #overtime-approvals-preview .ot-detail-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+    #overtime-approvals-preview .ot-facts{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:12px;margin:0 0 16px}
+    #overtime-approvals-preview dt{color:var(--ot-soft)}
+    #overtime-approvals-preview dd{margin:0;overflow-wrap:anywhere}
+    #overtime-approvals-preview .ot-form label{display:block;font-size:12px;margin-bottom:6px}
+    #overtime-approvals-preview textarea{display:block;width:100%;min-height:86px;resize:vertical;padding:10px;border:1px solid var(--ot-line);border-radius:8px;background:var(--ot-bg)}
+    #overtime-approvals-preview .ot-decision-buttons{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:12px}
+    #overtime-approvals-preview .ot-error{color:var(--ot-red);font-size:12px;min-height:20px;margin-top:4px}
+    #overtime-approvals-preview .ot-info{background:var(--ot-tint);border-radius:8px;padding:12px;font-size:12px}
+    #overtime-approvals-preview .ot-history-title{font-size:13px;font-weight:600;margin-bottom:12px}
+    #overtime-approvals-preview .ot-history{list-style:none;padding:0;margin:0}
+    #overtime-approvals-preview .ot-history li{position:relative;padding:0 20px 16px 0;border-right:1px solid var(--ot-line);margin-right:5px;font-size:12px}
+    #overtime-approvals-preview .ot-history li:last-child{padding-bottom:0}
+    #overtime-approvals-preview .ot-history li:before{content:"";position:absolute;right:-4px;top:6px;width:7px;height:7px;border-radius:50%;background:var(--ot-green)}
+    #overtime-approvals-preview .ot-history-note{margin-top:5px;color:var(--ot-soft);overflow-wrap:anywhere}
+    #overtime-approvals-preview .ot-history-meta{color:var(--ot-soft);font-size:11px;margin-top:4px;font-variant-numeric:tabular-nums}
+    #overtime-approvals-preview .ot-feedback{min-height:24px;margin-top:13px;font-size:12px;color:var(--ot-green)}
+    #overtime-approvals-preview .ot-footer{padding:12px 24px;border-top:1px solid var(--ot-line);color:var(--ot-soft);background:var(--ot-panel);font-size:11px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+    #overtime-approvals-preview[data-density=compact] td{padding-top:7px;padding-bottom:7px}
+    @media(max-width:680px){#overtime-approvals-preview .ot-main{padding:16px}#overtime-approvals-preview .ot-chrome{padding:14px 16px}#overtime-approvals-preview .ot-nav{order:3;width:100%;gap:18px}#overtime-approvals-preview .ot-detail-grid{grid-template-columns:1fr;gap:20px}#overtime-approvals-preview .ot-detail{padding:15px}#overtime-approvals-preview .ot-role{width:100%}#overtime-approvals-preview .ot-role select{flex:1;min-width:0}#overtime-approvals-preview .ot-filters{width:100%}#overtime-approvals-preview .ot-search{flex:1;width:100px;min-width:0}#overtime-approvals-preview h1{font-size:21px}#overtime-approvals-preview .ot-action-cell{position:static}#overtime-approvals-preview button,#overtime-approvals-preview input,#overtime-approvals-preview select{min-height:42px}#overtime-approvals-preview .ot-flow-item{min-width:100%;flex:1}#overtime-approvals-preview .ot-footer{padding:12px 16px}}
+  </style>
+  <header class="ot-chrome">
+    <div class="ot-brand"><span class="ot-brandmark" aria-hidden="true"><i data-lucide="calendar-clock"></i></span><span>إدارة القوى العاملة</span></div>
+    <nav class="ot-nav" aria-label="أقسام البرنامج"><span>الجداول</span><span>العاملون</span><span class="ot-current" aria-current="page">الدوام الإضافي</span></nav>
+    <span class="ot-preview">معاينة · بيانات توضيحية</span>
+  </header>
+  <main class="ot-main">
+    <div class="ot-heading">
+      <div><h1>الدوام الإضافي</h1><p class="ot-sub">مراجعة الزيادات واعتمادها حسب الفترة ومركز التكلفة</p></div>
+      <div class="ot-role"><label for="ot-role">تجربة الدور</label><select id="ot-role"><option value="supervisor">المشرف · خالد منصور</option><option value="hr" selected>الشؤون الإدارية · نورة أحمد</option><option value="admin">الأدمن · ADMIN</option></select></div>
+    </div>
+    <div class="ot-tools">
+      <div class="ot-tabs" aria-label="عرض الطلبات"><button type="button" class="ot-tab" id="ot-all" aria-pressed="true">جميع الطلبات <span id="ot-count-all" class="ot-count">7</span></button><button type="button" class="ot-tab" id="ot-mine" aria-pressed="false">تحتاج قرارك <span id="ot-count-mine" class="ot-count">2</span></button></div>
+      <div class="ot-filters"><input id="ot-search" class="ot-search" type="search" placeholder="اسم العامل أو رقمه" aria-label="البحث باسم العامل أو رقمه"><select id="ot-center" aria-label="مركز التكلفة"><option value="all">جميع المراكز</option><option value="malqa">الملقا</option><option value="tolan">تولان</option></select></div>
+    </div>
+    <p id="ot-scope" class="ot-scope"></p>
+    <div class="ot-grid-wrap" aria-label="جدول طلبات الدوام الإضافي">
+      <table aria-label="الزيادات موزعة على مراكز التكلفة بالساعات والدقائق">
+        <colgroup><col style="width:132px"><col style="width:91px"><col style="width:91px"><col style="width:148px"><col style="width:40px"><col style="width:40px"><col style="width:40px"><col style="width:40px"><col style="width:113px"><col style="width:137px"><col style="width:138px"></colgroup>
+        <thead><tr><th rowspan="2" scope="col" class="ot-worker-cell">العامل</th><th rowspan="2" scope="col">اليوم والتاريخ</th><th rowspan="2" scope="col">الفترة الأصلية</th><th rowspan="2" scope="col">الزيادة وسببها</th><th colspan="2" scope="colgroup" class="ot-center">الملقا</th><th colspan="2" scope="colgroup" class="ot-center">تولان</th><th rowspan="2" scope="col">قرار المشرف</th><th rowspan="2" scope="col">الشؤون الإدارية</th><th rowspan="2" scope="col" class="ot-action-cell">الإجراء</th></tr><tr><th scope="col" class="ot-center">ساعة</th><th scope="col" class="ot-center">دقيقة</th><th scope="col" class="ot-center">ساعة</th><th scope="col" class="ot-center">دقيقة</th></tr></thead>
+        <tbody id="ot-rows"></tbody>
+      </table>
+    </div>
+    <div class="ot-grid-note"><span id="ot-shown"></span><span>ساعة 1 ودقيقة 30 = مدة 01:30 · (+1) اليوم التالي</span></div>
+    <div id="ot-feedback" class="ot-feedback" role="status" aria-live="polite"></div>
+    <section id="ot-detail" class="ot-detail" aria-label="تفاصيل الطلب واتخاذ القرار" hidden></section>
+  </main>
+  <footer class="ot-footer"><span>الفترة تحدد مركز تكلفة الزيادة · قبول المشرف مبدئي</span><span>الأسبوع: الأحد 2026-10-18 — السبت 2026-10-24</span></footer>
+  <script>
+  (function(){
+    const root=document.getElementById('overtime-approvals-preview');
+    const $=s=>root.querySelector(s);
+    const people={supervisor:'خالد منصور',hr:'نورة أحمد',admin:'ADMIN'};
+    const centers={malqa:'الملقا',tolan:'تولان'};
+    const event=(actor,role,title,note,stamp)=>({actor,role,title,note,stamp});
+    const seeds=[
+      {id:1001,employee:'W-0142',name:'أحمد عمران',date:'2026-10-18',day:'الأحد',period:'صباحية',schedule:'06:00–10:00',kind:'فعلية',start:'10:00',end:'11:30',minutes:90,center:'malqa',supervisor:'سالم علي',status:'supervisor',reason:'استكمال صيانة المضخة قبل تشغيل الحديقة',review:null,final:null,history:[event('سالم علي','مشرف الصيانة','رصد زيادة فعلية','سجل الحضور أظهر تجاوز نهاية الفترة.', '2026-10-18 · 11:32')]},
+      {id:1002,employee:'W-0142',name:'أحمد عمران',date:'2026-10-18',day:'الأحد',period:'مسائية',schedule:'16:00–01:00 (+1)',kind:'فعلية',start:'01:00 (+1)',end:'01:45 (+1)',minutes:45,center:'tolan',supervisor:'خالد منصور',status:'supervisor',reason:'إغلاق المطعم وتسليم العهدة',review:null,final:null,history:[event('خالد منصور','مشرف الفترة','رصد زيادة فعلية','انصراف العامل عند 01:45 من اليوم التالي.', '2026-10-19 · 01:47')]},
+      {id:1003,employee:'W-0087',name:'سيف الإسلام',date:'2026-10-18',day:'الأحد',period:'مسائية',schedule:'16:00–01:00 (+1)',kind:'مخططة',start:'01:00 (+1)',end:'02:00 (+1)',minutes:60,center:'malqa',supervisor:'خالد منصور',status:'hr',reason:'تغطية إغلاق المطعم خلال فعالية خاصة',review:{approved:true,actor:'خالد منصور',note:'الاحتياج التشغيلي مؤكد؛ أطلب اعتماد التمديد.'},final:null,history:[event('خالد منصور','مشرف الفترة','إنشاء طلب زيادة مخططة','تغطية إغلاق المطعم خلال فعالية خاصة.', '2026-10-18 · 12:05'),event('خالد منصور','مشرف الفترة','قبول مبدئي','الاحتياج التشغيلي مؤكد؛ أطلب اعتماد التمديد.', '2026-10-18 · 12:06')]},
+      {id:1004,employee:'W-0206',name:'نور علام',date:'2026-10-19',day:'الاثنين',period:'صباحية',schedule:'05:00–10:00',kind:'فعلية',start:'10:00',end:'11:15',minutes:75,center:'tolan',supervisor:'سالم علي',status:'hr',reason:'معالجة عطل في لوحة الكهرباء',review:{approved:true,actor:'سالم علي',note:'تم تكليفه بالبقاء حتى معالجة العطل.'},final:null,history:[event('سالم علي','مشرف الصيانة','قبول مبدئي','تم تكليفه بالبقاء حتى معالجة العطل.', '2026-10-19 · 11:20')]},
+      {id:1005,employee:'W-0027',name:'كوكن',date:'2026-10-18',day:'الأحد',period:'صباحية',schedule:'07:00–14:00',kind:'فعلية',start:'14:00',end:'14:30',minutes:30,center:'malqa',supervisor:'سالم علي',status:'approved',reason:'خدمة اجتماع الإدارة',review:{approved:true,actor:'سالم علي',note:'الاجتماع استمر بعد نهاية فترة البوفيه.'},final:{approved:true,actor:'نورة أحمد',note:'اعتماد نصف ساعة وفق التكليف المسجل.'},history:[event('سالم علي','مشرف الفترة','قبول مبدئي','الاجتماع استمر بعد نهاية فترة البوفيه.', '2026-10-18 · 14:40'),event('نورة أحمد','الشؤون الإدارية','اعتماد نهائي','اعتماد نصف ساعة وفق التكليف المسجل.', '2026-10-18 · 15:10')]},
+      {id:1006,employee:'W-0116',name:'روبل ميا',date:'2026-10-18',day:'الأحد',period:'مسائية',schedule:'16:00–01:30 (+1)',kind:'فعلية',start:'01:30 (+1)',end:'02:00 (+1)',minutes:30,center:'tolan',supervisor:'خالد منصور',status:'rejected_hr',reason:'المساعدة في ترتيب منطقة الخدمة',review:{approved:true,actor:'خالد منصور',note:'قبول مبدئي لحين مراجعة التكليف.'},final:{approved:false,actor:'نورة أحمد',note:'لم يثبت وجود تكليف بالبقاء بعد نهاية الدوام.'},history:[event('خالد منصور','مشرف الفترة','قبول مبدئي','قبول مبدئي لحين مراجعة التكليف.', '2026-10-19 · 02:10'),event('نورة أحمد','الشؤون الإدارية','رفض نهائي','لم يثبت وجود تكليف بالبقاء بعد نهاية الدوام.', '2026-10-19 · 09:15')]},
+      {id:1007,employee:'W-0301',name:'محمد رحيم',date:'2026-10-19',day:'الاثنين',period:'مسائية',schedule:'16:00–01:00 (+1)',kind:'مخططة',start:'01:00 (+1)',end:'01:30 (+1)',minutes:30,center:'malqa',supervisor:'خالد منصور',status:'rejected_supervisor',reason:'طلب تمديد لإغلاق منطقة التحضير',review:{approved:false,actor:'خالد منصور',note:'الفترة المعتمدة تكفي لإغلاق منطقة التحضير.'},final:null,history:[event('خالد منصور','مشرف الفترة','رفض الزيادة','الفترة المعتمدة تكفي لإغلاق منطقة التحضير.', '2026-10-19 · 13:10')]}
+    ];
+    const clone=x=>JSON.parse(JSON.stringify(x));
+    let state={version:1,role:'hr',view:'all',search:'',center:'all',selected:null,rows:clone(seeds)};
+    const appearance={density:'comfortable'};
+    function restore(snapshot){const saved=snapshot&&snapshot.privateContent;if(saved&&saved.version===1&&Array.isArray(saved.rows)&&saved.rows.length===7&&['hr','admin','supervisor'].includes(saved.role)){state=clone(saved);if(!['all','mine'].includes(state.view))state.view='all';if(!['all','malqa','tolan'].includes(state.center))state.center='all';state.search=String(state.search||'');}}
+    restore(window.openai&&window.openai.widgetState);
+    const esc=value=>String(value==null?'':value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    const badge=(label,style)=>'<span class="ot-badge ot-'+style+'">'+esc(label)+'</span>';
+    const terminal=r=>['approved','rejected_hr'].includes(r.status);
+    const visible=r=>state.role!=='supervisor'||r.supervisor===people.supervisor;
+    function action(r){if(state.role==='supervisor'&&r.supervisor===people.supervisor&&r.status==='supervisor')return'review';if(state.role==='hr'&&['hr','reopened'].includes(r.status))return'final';if(state.role==='admin'&&terminal(r))return'reopen';return'detail';}
+    const actions={review:'مراجعة',final:'اتخاذ القرار',reopen:'إعادة فتح القرار',detail:'عرض التفاصيل'};
+    function save(){if(window.openai&&typeof window.openai.setWidgetState==='function'){const result=window.openai.setWidgetState({modelContent:{preview:'overtime-approvals',role:state.role,selectedRequest:state.selected,requests:state.rows.map(r=>({id:r.id,worker:r.name,center:centers[r.center],status:r.status}))},privateContent:clone(state)});if(result&&result.catch)result.catch(()=>{});}}
+    function reviewCell(r){if(!r.review)return badge('بانتظار المراجعة','pending')+'<span class="ot-person">'+esc(r.supervisor)+'</span>';return badge(r.review.approved?'قبول مبدئي':'رفض الزيادة',r.review.approved?'approved':'rejected')+'<span class="ot-person">'+esc(r.review.actor)+'</span>';}
+    function finalCell(r){if(r.status==='reopened')return badge('بانتظار إعادة القرار','reopened')+'<span class="ot-person">أعاد فتحه ADMIN</span>';if(r.final)return badge(r.final.approved?'معتمد نهائيًا':'مرفوض نهائيًا',r.final.approved?'approved':'rejected')+'<span class="ot-person">'+esc(r.final.actor)+'</span>';if(r.status==='rejected_supervisor')return'<span class="ot-mini">انتهى برفض المشرف</span>';return badge(r.status==='supervisor'?'لم يصل للشؤون':'بانتظار القرار',r.status==='supervisor'?'reopened':'pending');}
+    function amountCells(r,center){return r.center===center?'<td class="ot-num">'+Math.floor(r.minutes/60)+'</td><td class="ot-num">'+r.minutes%60+'</td>':'<td class="ot-num ot-empty-number">—</td><td class="ot-num ot-empty-number">—</td>';}
+    function render(){
+      $('#ot-role').value=state.role;$('#ot-center').value=state.center;if($('#ot-search').value!==state.search)$('#ot-search').value=state.search;
+      const scoped=state.rows.filter(visible);const actionable=scoped.filter(r=>action(r)!=='detail');
+      $('#ot-count-all').textContent=String(scoped.length);$('#ot-count-mine').textContent=String(actionable.length);
+      $('#ot-all').setAttribute('aria-pressed',String(state.view==='all'));$('#ot-mine').setAttribute('aria-pressed',String(state.view==='mine'));
+      $('#ot-mine').firstChild.textContent=state.role==='admin'?'قرارات قابلة لإعادة الفتح ':'تحتاج قرارك ';
+      $('#ot-scope').textContent=state.role==='supervisor'?'تظهر فترات العمال المرتبطة بالمشرف خالد منصور فقط.':state.role==='hr'?'قبول المشرف مبدئي؛ قرار الشؤون الإدارية هو القرار النهائي.':'إعادة الفتح تعيد الطلب للشؤون الإدارية مع الاحتفاظ بجميع القرارات السابقة.';
+      const needle=state.search.trim().toLowerCase();
+      const rows=scoped.filter(r=>(state.view!=='mine'||action(r)!=='detail')&&(state.center==='all'||state.center===r.center)&&(!needle||(r.name+' '+r.employee).toLowerCase().includes(needle)));
+      $('#ot-rows').innerHTML=rows.map(r=>'<tr data-selected="'+String(r.id===state.selected)+'"><td class="ot-worker-cell"><button type="button" class="ot-link" data-open="'+r.id+'"><span class="ot-name">'+esc(r.name)+'</span></button><div class="ot-mini ot-clock">'+esc(r.employee)+' · #'+r.id+'</div></td><td>'+esc(r.day)+'<div class="ot-clock ot-mini">'+r.date+'</div></td><td>'+esc(r.period)+'<div class="ot-clock ot-mini">'+esc(r.schedule)+'</div><div class="ot-mini">'+centers[r.center]+'</div></td><td><span class="ot-clock">'+esc(r.start)+' — '+esc(r.end)+'</span><div class="ot-mini">'+esc(r.kind)+' · '+esc(r.reason)+'</div></td>'+amountCells(r,'malqa')+amountCells(r,'tolan')+'<td>'+reviewCell(r)+'</td><td>'+finalCell(r)+'</td><td class="ot-action-cell"><button type="button" class="ot-button '+(action(r)==='detail'?'':'ot-primary')+'" data-open="'+r.id+'">'+actions[action(r)]+'</button></td></tr>').join('')||'<tr><td colspan="11" style="padding:36px;text-align:center">لا توجد طلبات مطابقة.</td></tr>';
+      $('#ot-shown').textContent='عرض '+rows.length+' من '+scoped.length+' طلبًا · كل صف لفترة واحدة';
+      renderDetail();root.dataset.density=appearance.density;root.querySelectorAll('button').forEach(button=>button.classList.add('cursor-interaction'));
+    }
+    function renderDetail(){
+      const panel=$('#ot-detail');const r=state.rows.find(r=>r.id===state.selected&&visible(r));if(!r){panel.hidden=true;return;}panel.hidden=false;
+      const mode=action(r),reviewState=r.review?(r.review.approved?'done':'rejected'):'current';
+      const finalState=r.status==='approved'?'done':r.status==='rejected_hr'?'rejected':['hr','reopened'].includes(r.status)?'current':'waiting';
+      const finalTitle=r.status==='reopened'?'إعادة قرار الشؤون الإدارية':r.status==='approved'?'اعتماد نهائي':r.status==='rejected_hr'?'رفض نهائي':'الشؤون الإدارية';
+      let form='';
+      if(mode==='detail'){let message=state.role==='hr'&&r.status==='supervisor'?'بانتظار مراجعة المشرف؛ لا يمكن إصدار القرار النهائي قبل قبول المشرف.':state.role==='supervisor'?'انتهت مرحلة المشرف؛ يمكنك الاطلاع على القرار وأسبابه.':'هذا الطلب متاح للاطلاع في دورك الحالي.';if(r.status==='reopened')message='أعاد الأدمن فتح القرار. المطلوب الآن قرار جديد من الشؤون الإدارية.';form='<div class="ot-info">'+message+'</div>';}
+      else{const label=mode==='reopen'?'سبب إعادة فتح القرار':mode==='review'?'سبب قبول المشرف أو رفضه':'سبب القرار النهائي';form='<form class="ot-form" id="ot-decision-form"><label for="ot-note">'+label+' <span class="ot-mini">(إلزامي)</span></label><textarea id="ot-note" placeholder="اكتب السبب بوضوح…" minlength="3" aria-describedby="ot-error"></textarea><p id="ot-error" class="ot-error" role="alert"></p><div class="ot-decision-buttons">'+(mode==='reopen'?'<button type="button" class="ot-button ot-primary" data-decision="reopen">إعادة الفتح وإرجاعه للشؤون</button>':'<button type="button" class="ot-button ot-primary" data-decision="approve">'+(mode==='review'?'قبول مبدئي وإرسال للشؤون':'اعتماد نهائي')+'</button><button type="button" class="ot-button ot-danger" data-decision="reject">'+(mode==='review'?'رفض الزيادة':'رفض نهائي')+'</button>')+'</div></form>';}
+      panel.innerHTML='<div class="ot-detail-head"><div><h2>'+esc(r.name)+' <span class="ot-mini">· طلب #'+r.id+'</span></h2><p class="ot-sub">'+esc(r.day)+' '+r.date+' · '+esc(r.period)+' · '+centers[r.center]+'</p></div><button type="button" id="ot-close" aria-label="إغلاق تفاصيل الطلب">×</button></div><div class="ot-flow" aria-label="مراحل الطلب"><div class="ot-flow-item" data-state="done"><span class="ot-flow-number">1</span><span>طلب الزيادة<br><span class="ot-mini">'+r.kind+'</span></span></div><div class="ot-flow-item" data-state="'+reviewState+'"><span class="ot-flow-number">2</span><span>مراجعة المشرف<br><span class="ot-mini">'+esc(r.supervisor)+'</span></span></div><div class="ot-flow-item" data-state="'+finalState+'"><span class="ot-flow-number">3</span><span>'+finalTitle+'<br><span class="ot-mini">'+(r.status==='reopened'?'عاد للشؤون دون إعادة مراجعة المشرف':'قرار نهائي حسب الصلاحية')+'</span></span></div></div><div class="ot-detail-grid"><div><dl class="ot-facts"><dt>الدوام الأصلي</dt><dd><bdi class="ot-clock">'+esc(r.schedule)+'</bdi></dd><dt>فترة الزيادة</dt><dd><bdi class="ot-clock">'+esc(r.start)+' — '+esc(r.end)+'</bdi></dd><dt>مدة الزيادة</dt><dd>'+Math.floor(r.minutes/60)+' ساعة و'+r.minutes%60+' دقيقة</dd><dt>مركز تكلفة الزيادة</dt><dd>'+centers[r.center]+' · '+esc(r.period)+'</dd><dt>سبب الزيادة</dt><dd>'+esc(r.reason)+'</dd></dl>'+form+'</div><div><div class="ot-history-title">سجل القرارات والإجراءات</div><ol class="ot-history">'+r.history.slice().reverse().map(h=>'<li><div>'+esc(h.title)+'</div><p class="ot-history-note">'+esc(h.note)+'</p><div class="ot-history-meta">'+esc(h.actor)+' · '+esc(h.role)+'<br><bdi>'+esc(h.stamp)+'</bdi></div></li>').join('')+'</ol></div></div>';
+    }
+    function decide(kind){
+      const r=state.rows.find(row=>row.id===state.selected);if(!r)return;const mode=action(r);if(mode==='detail')return;
+      const note=$('#ot-note').value.trim();if(note.length<3){$('#ot-error').textContent='اكتب سببًا واضحًا من 3 خانات على الأقل قبل حفظ القرار.';$('#ot-note').focus();return;}
+      if(!['approve','reject','reopen'].includes(kind)||(mode==='reopen')!==(kind==='reopen'))return;
+      const now=new Date();const stamp=now.toLocaleString('en-GB',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});let title='';
+      if(mode==='review'){const approved=kind==='approve';r.review={approved,actor:people.supervisor,note};r.status=approved?'hr':'rejected_supervisor';title=approved?'قبول مبدئي وإرسال للشؤون الإدارية':'رفض الزيادة من المشرف';}
+      if(mode==='final'){const approved=kind==='approve';r.final={approved,actor:people.hr,note};r.status=approved?'approved':'rejected_hr';title=approved?'اعتماد نهائي من الشؤون الإدارية':'رفض نهائي من الشؤون الإدارية';}
+      if(mode==='reopen'){r.status='reopened';r.final=null;title='إعادة فتح القرار وإرجاعه للشؤون الإدارية';}
+      r.history.push(event(people[state.role],state.role==='hr'?'الشؤون الإدارية':state.role==='admin'?'الأدمن':'مشرف الفترة',title,note,stamp));
+      render();$('#ot-feedback').textContent='تم '+title+' للطلب #'+r.id+'.';save();
+    }
+    $('#ot-role').addEventListener('change',e=>{state.role=e.target.value;state.view='all';$('#ot-feedback').textContent='';render();save();});
+    $('#ot-center').addEventListener('change',e=>{state.center=e.target.value;render();save();});
+    $('#ot-search').addEventListener('input',e=>{state.search=e.target.value;render();save();});
+    $('#ot-all').addEventListener('click',()=>{state.view='all';render();save();});
+    $('#ot-mine').addEventListener('click',()=>{state.view='mine';render();save();});
+    root.addEventListener('click',e=>{const open=e.target.closest('[data-open]');if(open){state.selected=Number(open.dataset.open);render();$('#ot-detail').scrollIntoView({block:'nearest',behavior:'instant'});save();return;}if(e.target.closest('#ot-close')){state.selected=null;render();save();return;}const decision=e.target.closest('[data-decision]');if(decision)decide(decision.dataset.decision);});
+    root.addEventListener('submit',e=>{e.preventDefault();});
+    window.addEventListener('openai:set_globals',e=>{if(e.detail&&e.detail.globals&&e.detail.globals.widgetState){restore(e.detail.globals.widgetState);render();}});
+    render();
+    if(globalThis.Tweak){const tweak=new Tweak({container:root,onChange:()=>{root.dataset.density=appearance.density;}});tweak.addSelect(appearance,'density',{label:'كثافة الصفوف',options:[{label:'مريحة',value:'comfortable'},{label:'مضغوطة',value:'compact'}]});}
+  })();
+  </script>
+</div>
+</main></body>
+</html>

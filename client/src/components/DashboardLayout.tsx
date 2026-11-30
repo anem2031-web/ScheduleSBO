@@ -3,6 +3,7 @@ import { useLocation, useSearch } from "wouter";
 import {
   CalendarDays,
   CheckSquare,
+  ClipboardCheck,
   Clock3,
   Fingerprint,
   Timer,
@@ -39,6 +40,7 @@ import { permissionLabel } from "@/lib/permission-labels";
 const icons = {
   today: Clock3,
   workers: Users,
+  attendance: ClipboardCheck,
   biometricAttendance: Fingerprint,
   schedule: CalendarDays,
   whatsappDelivery: MessageCircle,
@@ -61,6 +63,7 @@ const roleLabels: Record<string, Record<Language, string>> = {
 const navigationLabels: Record<string, Record<Language, string>> = {
   today: { ar: "اليوم", en: "Today", ur: "آج" },
   workers: { ar: "العمال", en: "Workers", ur: "کارکنان" },
+  attendance: { ar: "الحضور والانصراف", en: "Attendance", ur: "حاضری اور روانگی" },
   biometricAttendance: { ar: "حركات البصمة", en: "Biometric movements", ur: "بایومیٹرک اندراجات" },
   schedule: { ar: "الجدول الأسبوعي", en: "Weekly schedule", ur: "ہفتہ وار شیڈول" },
   whatsappDelivery: { ar: "متابعة رسائل واتساب", en: "WhatsApp delivery", ur: "واٹس ایپ پیغامات" },

@@ -195,15 +195,16 @@ describe("daily hours have explicit meanings", () => {
 
 describe("simplified navigation", () => {
   it("includes the independent overtime task and keeps setup away from supervisors", () => {
-    expect(navigationForRole("admin")).toHaveLength(6);
+    expect(navigationForRole("admin").map(row => row.path)).toContain("/attendance");
     expect(
       navigationForRole("supervisor").map((row) => row.path),
     ).not.toContain("/settings");
     expect(navigationForRole("unknown")).toEqual([]);
   });
-  it("keeps worker details and legacy attendance paths under their primary task", () => {
+  it("keeps worker details and attendance paths under their matching sidebar tasks", () => {
     expect(isNavigationActive("/workers/12?tab=duty", "/workers")).toBe(true);
-    expect(isNavigationActive("/attendance", "/dashboard")).toBe(true);
+    expect(isNavigationActive("/attendance", "/attendance")).toBe(true);
+    expect(isNavigationActive("/attendance", "/dashboard")).toBe(false);
     expect(isNavigationActive("/supervisor-dashboard", "/dashboard")).toBe(
       true,
     );

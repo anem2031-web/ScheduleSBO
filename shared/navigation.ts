@@ -1,4 +1,5 @@
 import { permits } from "./access-control";
+const attendancePermissions = ["attendance:read", "attendance:record", "attendance:correct", "attendance:approve"];
 export const biometricAttendancePath = "/attendance?tab=biometric";
 export function isBiometricAttendanceSearch(search: string) {
   return new URLSearchParams(search).get("tab") === "biometric";
@@ -26,6 +27,12 @@ export const primaryNavigation = [
     label: "العمال",
     path: "/workers",
     roles: ["admin", "hr_admin", "supervisor"],
+  },
+  {
+    key: "attendance",
+    label: "الحضور والانصراف",
+    path: "/attendance",
+    roles: ["admin", "hr_admin", "supervisor", "guard", "modifier"],
   },
   {
     key: "biometricAttendance",
@@ -72,7 +79,9 @@ export function navigationForRole(role: string) {
 export function navigationForUser(user: { role: string; permissions?: string[]; accessScope?: { costCenterIds: number[] } | null }) {
   const candidates = primaryNavigation.filter((item) =>
     (item.roles as readonly string[]).includes(user.role) ||
-    (item.key === "overtime" && user.permissions !== undefined && permits(user.permissions, "overtime:read")),
+    (item.key === "overtime" && user.permissions !== undefined && permits(user.permissions, "overtime:read")) ||
+    (item.key === "attendance" && user.permissions !== undefined
+      && attendancePermissions.some(code => permits(user.permissions ?? [], code))),
   );
   if (user.role === "admin" || user.permissions === undefined) return candidates;
   const any = (...codes: string[]) => codes.some(code => permits(user.permissions ?? [], code));
@@ -80,6 +89,7 @@ export function navigationForUser(user: { role: string; permissions?: string[]; 
     switch (item.key) {
       case "today": return true;
       case "workers": return any("workers:read");
+      case "attendance": return any(...attendancePermissions);
       case "biometricAttendance": return false;
       case "schedule": return any("schedule:read");
       case "whatsappDelivery": return user.role === "hr_admin" && user.accessScope == null && any("schedule:approve");
@@ -93,11 +103,11 @@ export function isNavigationActive(currentPath: string, target: string) {
   const [path, search = ""] = currentPath.split("#")[0].split("?");
   const biometric = path === "/attendance" && isBiometricAttendanceSearch(search);
   if (target === biometricAttendancePath) return biometric;
+  if (target === "/attendance") return path === "/attendance" && !biometric;
   if (target === "/dashboard")
     return (
       path === "/dashboard" ||
       path.endsWith("-dashboard") ||
-      (path === "/attendance" && !biometric) ||
       path === "/payroll" ||
       path === "/reports"
     );

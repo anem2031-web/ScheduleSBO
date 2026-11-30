@@ -36,6 +36,19 @@ describe("biometric source page authorization", () => {
     expect(readBiometricSourcePage).not.toHaveBeenCalled();
   });
 
+  it("accepts validated custom calendar dates and rejects incomplete, impossible or reversed date ranges", async () => {
+    const input = { afterId: "25", dateRange: { fromDate: "2026-11-30", toDate: "2026-12-02" } };
+    await caller("admin").biometricSourcePage(input);
+    expect(readBiometricSourcePage).toHaveBeenCalledWith(input, { resolveLinks: expect.any(Function) });
+    vi.mocked(readBiometricSourcePage).mockClear();
+    for (const dateRange of [
+      { fromDate: "2026-11-30" },
+      { fromDate: "2026-02-30", toDate: "2026-03-01" },
+      { fromDate: "2026-12-01", toDate: "2026-11-30" },
+    ]) await expect(caller("admin").biometricSourcePage({ dateRange } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(readBiometricSourcePage).not.toHaveBeenCalled();
+  });
+
   it("returns safe errors without logging or forwarding source secrets", async () => {
     const logger = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {

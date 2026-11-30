@@ -3,10 +3,12 @@ import { biometricAttendancePath, isNavigationActive, navigationForUser } from "
 describe("Navigation uses account grants", () => {
   it("retains all admin tasks, including the existing attendance biometric tab", () => {
     expect(navigationForUser({ role: "admin", permissions: ["*"] }).map(item => item.key))
-      .toEqual(["today", "workers", "biometricAttendance", "schedule", "whatsappDelivery", "overtime", "reviews", "setup"]);
+      .toEqual(["today", "workers", "attendance", "biometricAttendance", "schedule", "whatsappDelivery", "overtime", "reviews", "setup"]);
     expect(isNavigationActive(biometricAttendancePath, biometricAttendancePath)).toBe(true);
     expect(isNavigationActive(biometricAttendancePath, "/dashboard")).toBe(false);
-    expect(isNavigationActive("/attendance", "/dashboard")).toBe(true);
+    expect(isNavigationActive("/attendance", "/dashboard")).toBe(false);
+    expect(isNavigationActive("/attendance", "/attendance")).toBe(true);
+    expect(isNavigationActive(biometricAttendancePath, "/attendance")).toBe(false);
     expect(navigationForUser({ role: "hr_admin", permissions: ["*"] }).some(item => item.key === "biometricAttendance")).toBe(false);
   });
   it("hides task links after revoking all HR permissions", () => expect(navigationForUser({ role: "hr_admin", permissions: [] }).map(item => item.key)).toEqual(["today"]));
@@ -14,4 +16,15 @@ describe("Navigation uses account grants", () => {
   it("routes overtime-only readers to the independent overtime page", () => expect(navigationForUser({ role: "hr_admin", permissions: ["overtime:read"] }).map(item => item.path)).toEqual(["/dashboard", "/overtime"]));
   it("honors an explicit overtime grant independently of the role template", () => expect(navigationForUser({ role: "financial_reviewer", permissions: ["overtime:read"] }).map(item => item.key)).toEqual(["today", "overtime"]));
   it("preserves worker self-service without links to all workers", () => expect(navigationForUser({ role: "worker", permissions: ["workers:read:self"] }).map(item => item.key)).toEqual(["today"]));
+  it("shows attendance according to existing account permissions and hides it when those grants are revoked", () => {
+    const visible = (role: string, permissions: string[]) =>
+      navigationForUser({ role, permissions }).some(item => item.key === "attendance");
+    expect(visible("guard", ["attendance:record"])).toBe(true);
+    expect(visible("modifier", ["attendance:correct"])).toBe(true);
+    expect(visible("financial_reviewer", ["attendance:read"])).toBe(true);
+    expect(visible("hr_admin", [])).toBe(false);
+    expect(visible("worker", ["attendance:read:self"])).toBe(false);
+    expect(isNavigationActive("/attendance?tab=today", "/attendance")).toBe(true);
+    expect(isNavigationActive("/attendance?tab=biometric", "/attendance")).toBe(false);
+  });
 });

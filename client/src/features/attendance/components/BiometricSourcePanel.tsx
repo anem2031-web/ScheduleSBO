@@ -1,20 +1,102 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useLanguage } from "@/lib/i18n";
 import { localizedName } from "@/lib/localized-data";
 import { trpc } from "@/lib/trpc";
+import { operationalDate } from "@shared/operational-day";
+import { addCalendarDays, isCalendarDate } from "@shared/weekly-schedule";
+
+type Period = "today" | "yesterday" | "custom";
+type DateRange = { fromDate: string; toDate: string };
 
 /** Mounted only by the admin's selected biometric tab. This panel has no write actions. */
 function BiometricSourcePanel() {
+  const { language } = useLanguage();
+  const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
+  const [period, setPeriod] = useState<Period>("today");
+  const [today, setToday] = useState(() => operationalDate());
+  const [customFrom, setCustomFrom] = useState(today);
+  const [customTo, setCustomTo] = useState(today);
+  const fromInputId = useId();
+  const toInputId = useId();
+  const validationId = useId();
+
+  useEffect(() => {
+    const updateDay = () => setToday(operationalDate());
+    const timer = window.setInterval(updateDay, 15_000);
+    window.addEventListener("focus", updateDay);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", updateDay);
+    };
+  }, []);
+
+  const dateRange = period === "custom"
+    ? { fromDate: customFrom, toDate: customTo }
+    : { fromDate: period === "today" ? today : addCalendarDays(today, -1),
+        toDate: period === "today" ? today : addCalendarDays(today, -1) };
+  const fromValid = isCalendarDate(dateRange.fromDate);
+  const toValid = isCalendarDate(dateRange.toDate);
+  const rangeValid = fromValid && toValid && dateRange.fromDate <= dateRange.toDate;
+
+  return (
+    <Card dir={language === "en" ? "ltr" : "rtl"}>
+      <CardContent className="space-y-4 pt-6">
+        <Tabs value={period} onValueChange={value => setPeriod(value as Period)}
+          dir={language === "en" ? "ltr" : "rtl"}>
+          <TabsList className="grid h-11 w-full grid-cols-3 sm:max-w-md">
+            <TabsTrigger value="today">{text("اليوم", "Today", "آج")}</TabsTrigger>
+            <TabsTrigger value="yesterday">{text("أمس", "Yesterday", "کل")}</TabsTrigger>
+            <TabsTrigger value="custom">{text("مخصص", "Custom", "مخصوص")}</TabsTrigger>
+          </TabsList>
+          <TabsContent value={period} className="space-y-4 pt-3">
+            {period === "custom" && (
+              <div className="grid max-w-lg gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor={fromInputId}>{text("من", "From", "سے")}</Label>
+                  <Input id={fromInputId} type="date" value={customFrom}
+                    aria-invalid={!fromValid}
+                    aria-describedby={rangeValid ? undefined : validationId}
+                    onChange={event => setCustomFrom(event.target.value)} />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor={toInputId}>{text("إلى", "To", "تک")}</Label>
+                  <Input id={toInputId} type="date" value={customTo} min={fromValid ? customFrom : undefined}
+                    aria-invalid={!toValid || (fromValid && customFrom > customTo)}
+                    aria-describedby={rangeValid ? undefined : validationId}
+                    onChange={event => setCustomTo(event.target.value)} />
+                </div>
+              </div>
+            )}
+            {rangeValid ? (
+              <BiometricMovementList key={`${dateRange.fromDate}:${dateRange.toDate}`} dateRange={dateRange} />
+            ) : (
+              <p id={validationId} role="alert" className="py-4 text-sm text-destructive">
+                {fromValid && toValid
+                  ? text("تاريخ النهاية يجب أن يساوي تاريخ البداية أو يأتي بعده.", "The end date must be on or after the start date.", "آخری تاریخ آغاز کی تاریخ یا اس کے بعد ہونی چاہیے۔")
+                  : text("اختر تاريخًا صحيحًا في خانتَي من وإلى.", "Choose valid From and To dates.", "سے اور تک کے لیے درست تاریخیں منتخب کریں۔")}
+              </p>
+            )}
+          </TabsContent>
+        </Tabs>
+      </CardContent>
+    </Card>
+  );
+}
+
+function BiometricMovementList({ dateRange }: { dateRange: DateRange }) {
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   const [afterId, setAfterId] = useState("0");
   const [previousCursors, setPreviousCursors] = useState<string[]>([]);
   const utils = trpc.useUtils();
   const query = trpc.attendance.biometricSourcePage.useQuery(
-    { afterId },
+    { afterId, dateRange },
     {
       retry: false,
       staleTime: 1_000,
@@ -36,15 +118,15 @@ function BiometricSourcePanel() {
     const resume = data.items.length ? data.pageStartCursor : data.hasMore ? data.nextCursor : undefined;
     if (!resume || !/^[1-9]\d{0,19}$/.test(resume) || BigInt(resume) <= BigInt(afterId)) return;
     // Keep refreshes at the matching source batch instead of rescanning all older movements.
-    if (data.items.length) utils.attendance.biometricSourcePage.setData({ afterId: resume }, data);
+    if (data.items.length) utils.attendance.biometricSourcePage.setData({ afterId: resume, dateRange }, data);
     setAfterId(resume);
-  }, [query.isSuccess, query.isFetching, query.data, afterId, utils]);
+  }, [query.isSuccess, query.isFetching, query.data, afterId, dateRange, utils]);
   const refresh = () => {
     setPreviousCursors([]);
     if (afterId === "0") {
       void query.refetch();
     } else {
-      void utils.attendance.biometricSourcePage.invalidate({ afterId: "0" });
+      void utils.attendance.biometricSourcePage.invalidate({ afterId: "0", dateRange });
       setAfterId("0");
     }
   };
@@ -79,9 +161,14 @@ function BiometricSourcePanel() {
   };
 
   return (
-    <Card dir={language === "en" ? "ltr" : "rtl"}>
-      <CardContent className="space-y-4 pt-6">
-        <div className="flex items-center justify-end">
+    <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span dir="ltr" className="text-sm text-muted-foreground">
+            <time dateTime={dateRange.fromDate}>{dateRange.fromDate}</time>
+            {dateRange.fromDate !== dateRange.toDate && (
+              <> — <time dateTime={dateRange.toDate}>{dateRange.toDate}</time></>
+            )}
+          </span>
           <Button variant="outline" disabled={query.isFetching || scanning} onClick={refresh}>
             {query.isFetching ? text("جارٍ التحديث…", "Refreshing…", "تازہ ہو رہا ہے…") : text("تحديث", "Refresh", "تازہ کریں")}
           </Button>
@@ -148,8 +235,7 @@ function BiometricSourcePanel() {
             </div>
           </>
         )}
-      </CardContent>
-    </Card>
+    </div>
   );
 }
 

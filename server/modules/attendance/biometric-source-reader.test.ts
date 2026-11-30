@@ -113,6 +113,59 @@ describe("read-only biometric source page", () => {
     expect(result.items.map(item => item.eventType)).toEqual(types);
   });
 
+  it("filters the complete Riyadh operational day including after-midnight movements and exact microseconds", async () => {
+    const eventTimes = [
+      "2026-11-30T01:29:59.999999Z",
+      "2026-11-30T01:30:00Z",
+      "2026-11-30T21:00:00Z",
+      "2026-12-01T01:29:59.999999Z",
+      "2026-12-01T01:30:00Z",
+    ];
+    const fetchFn = fetchPages(page(eventTimes.map((eventTimeUtc, index) =>
+      punch("1", { sourceEventId: String(index).repeat(64), eventTimeUtc })), "5"));
+    const result = await readBiometricSourcePage({
+      dateRange: { fromDate: "2026-11-30", toDate: "2026-11-30" },
+    }, { env, fetchFn });
+    expect(result.items.map(item => item.eventTimeUtc)).toEqual(eventTimes.slice(1, 4));
+    expect(result.pageStartCursor).toBe("0");
+  });
+
+  it("includes all six movement types through the final selected operational date", async () => {
+    const types = ["check_in", "check_out", "break_out", "break_in", "overtime_in", "overtime_out"];
+    const events = types.map((eventType, index) => punch("1", {
+      sourceEventId: String(index).repeat(64), eventType, rawState: String(index),
+      eventTimeUtc: index === 0 ? "2026-11-30T01:30:00.000001Z" : "2026-12-03T01:29:59.999999Z",
+    }));
+    const result = await readBiometricSourcePage({
+      dateRange: { fromDate: "2026-11-30", toDate: "2026-12-02" },
+    }, { env, fetchFn: fetchPages(page(events, "6")) });
+    expect(result.items.map(item => item.eventType)).toEqual(types);
+  });
+
+  it("keeps scanning when an earlier event arrives after a movement outside the selected dates", async () => {
+    const fetchFn = fetchPages(
+      page([punch("1", { eventTimeUtc: "2026-12-05T14:00:00Z" })], "8", true),
+      page([punch("1", { eventTimeUtc: "2026-11-30T21:00:00Z" })], "9"),
+    );
+    const result = await readBiometricSourcePage({
+      dateRange: { fromDate: "2026-11-30", toDate: "2026-11-30" },
+    }, { env, fetchFn });
+    expect(result.items.map(item => item.eventTimeUtc)).toEqual(["2026-11-30T21:00:00Z"]);
+    expect(result.nextCursor).toBe("9");
+    expect(result.pageStartCursor).toBe("8");
+  });
+
+  it("retains the re-assignment cutoff alongside the selected operational dates", async () => {
+    const fetchFn = fetchPages(page([
+      punch("1", { eventTimeUtc: "2026-11-30T10:00:00Z" }),
+      punch("1", { eventTimeUtc: "2026-11-30T13:00:00Z", sourceEventId: "b".repeat(64) }),
+    ], "2"));
+    const result = await readPage({
+      dateRange: { fromDate: "2026-11-30", toDate: "2026-11-30" },
+    }, { env, fetchFn, resolveLinks: async () => [{ ...link, eventFloorUtc: "2026-11-30T12:00:00.000000Z" }] });
+    expect(result.items.map(item => item.eventTimeUtc)).toEqual(["2026-11-30T13:00:00Z"]);
+  });
+
   it("returns an empty final page without requesting a directory", async () => {
     const fetchFn = fetchPages(page([], "123"));
     await expect(readBiometricSourcePage({ afterId: "123" }, { env, fetchFn })).resolves.toEqual({
@@ -129,6 +182,19 @@ describe("read-only biometric source page", () => {
     expect(fetchFn).not.toHaveBeenCalled();
     await expect(readBiometricSourcePage({}, { env, fetchFn: fetchPages(page(Array.from({ length: 101 }, () => punch()))) }))
       .rejects.toMatchObject({ code: "SOURCE_RESPONSE_INVALID" });
+  });
+
+  it.each([
+    { fromDate: "2026-11-30" },
+    { fromDate: "2026-02-30", toDate: "2026-03-01" },
+    { fromDate: "2025-02-29", toDate: "2025-03-01" },
+    { fromDate: "2026-12-01", toDate: "2026-11-30" },
+    { fromDate: "", toDate: "" },
+  ])("rejects invalid date ranges before accessing the source (%j)", async dateRange => {
+    const fetchFn = vi.fn<typeof fetch>();
+    await expect(readBiometricSourcePage({ dateRange } as never, { env, fetchFn }))
+      .rejects.toMatchObject({ code: "SOURCE_RESPONSE_INVALID" });
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it("bounds a streamed body even when no content length is declared", async () => {

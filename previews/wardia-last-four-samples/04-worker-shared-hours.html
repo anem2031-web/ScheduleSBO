@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>وردية · رصيد ساعات العامل</title>
+<style>
+:root {color-scheme:light;--foreground:#192b40;--muted:#edf1f5;--viz-series-1:#39875c;--viz-series-2:#5689cb;--viz-series-3:#c36738;}
+*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#192b40;font:14px/1.7 'Segoe UI',Tahoma,Arial,sans-serif;padding:16px}main{max-width:1600px;margin-inline:auto}button,input,select,textarea{font:inherit}button{cursor:pointer}[hidden]{display:none!important}:focus-visible{outline:3px solid #39875c;outline-offset:3px}
+.text-small{font-size:13px;color:#627286}.viz-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.viz-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.btn{border:1px solid #d7e0e8;background:#fff;color:#192b40;border-radius:8px;padding:10px 16px;min-height:42px}.btn[aria-pressed=true]{background:#e7f3ec;border-color:#39875c;color:#23613f}.card{background:#fff;border:1px solid #dfe6ed;border-radius:12px;padding:20px}.viz-stat-value{font-size:30px;font-weight:600;margin-top:8px}.tabular-nums{font-variant-numeric:tabular-nums}
+#worker-shared-hours{max-width:1000px;margin:24px auto;background:#fff;border:1px solid #dfe6ed;border-radius:14px;padding:26px}#worker-shared-hours h3{font-size:22px}#worker-shared-hours .wh-result{padding:12px 15px;border-radius:8px;background:#edf3f8;font-weight:600}#weekly-schedule-concept .ws-brand svg,#weekly-schedule-concept .ws-current svg{width:20px;height:20px;flex-shrink:0}
+@media(max-width:600px){body{padding:8px}.viz-grid{grid-template-columns:1fr}.card{padding:14px}.viz-stat-value{font-size:25px}#worker-shared-hours{padding:16px;margin:0}#worker-shared-hours h3{font-size:19px}}
+</style>
+</head>
+<body><main><div id="worker-shared-hours" dir="rtl">
+  <h3>رصيد عامل واحد · مثال بعد الفترة الصباحية</h3>
+  <div class="text-small">جدول أسبوعي: السبت إلى الجمعة · مثال: 9 ساعات عمل + نصف ساعة استراحة</div>
+  <div class="viz-row wh-choices" role="group" aria-label="ساعات العمل المنفذة صباحًا">
+    <button class="btn" type="button" data-morning="5" aria-pressed="true">الصباح: 5 ساعات</button>
+    <button class="btn" type="button" data-morning="7" aria-pressed="false">الصباح: 7 ساعات</button>
+  </div>
+  <div class="viz-grid wh-metrics" aria-live="polite">
+    <div class="card viz-stat">
+      <div>نُفّذ صباحًا</div>
+      <div class="viz-stat-value tabular-nums" id="wh-actual">5 س</div>
+    </div>
+    <div class="card viz-stat">
+      <div>المتبقي للعمل اليوم</div>
+      <div class="viz-stat-value tabular-nums" id="wh-remaining">4 س</div>
+    </div>
+    <div class="card viz-stat">
+      <div>المجدول مساءً</div>
+      <div class="viz-stat-value tabular-nums">4 س</div>
+    </div>
+  </div>
+  <div class="wh-chart-heading">ساعات العمل المتراكمة · المثال يبدأ بالصباح</div>
+  <div id="wh-plot"></div>
+  <div class="viz-row wh-key">
+    <span><span class="wh-swatch wh-actual-color"></span>صباح منفذ</span>
+    <span><span class="wh-swatch wh-evening-color"></span>مساء ضمن الرصيد</span>
+    <span><span class="wh-swatch wh-excess-color"></span>احتياج مساء يتجاوز المتبقي</span>
+  </div>
+  <div class="wh-result" id="wh-result" aria-live="polite"></div>
+  <div class="text-small wh-break">الاستراحة: 30 دقيقة منفصلة عن رصيد العمل في هذا المثال</div>
+</div>
+<style>
+  #worker-shared-hours { color: var(--foreground); }
+  #worker-shared-hours h3 { margin: 0 0 8px; }
+  #worker-shared-hours .wh-choices { margin-block: 16px; }
+  #worker-shared-hours .wh-metrics { margin-block: 12px 20px; }
+  #worker-shared-hours .wh-chart-heading { margin-block: 12px 4px; }
+  #worker-shared-hours #wh-plot { width: 100%; min-width: 0; }
+  #worker-shared-hours .wh-chart { width: 100%; display: block; overflow: visible; }
+  #worker-shared-hours .wh-chart text { fill: var(--foreground); font-size: 12px; font-weight: 400; }
+  #worker-shared-hours .wh-track { fill: var(--muted); }
+  #worker-shared-hours .wh-actual-color { background: var(--viz-series-1); }
+  #worker-shared-hours .wh-evening-color { background: var(--viz-series-2); }
+  #worker-shared-hours .wh-excess-color { background: var(--viz-series-3); }
+  #worker-shared-hours .wh-key { margin-block: 4px 12px; gap: 8px 18px; }
+  #worker-shared-hours .wh-key > span { display: inline-flex; align-items: center; gap: 6px; }
+  #worker-shared-hours .wh-swatch { display: inline-block; width: 12px; height: 12px; flex: 0 0 auto; }
+  #worker-shared-hours .wh-result { margin-block: 12px 8px; }
+  #worker-shared-hours .wh-break { margin-block: 8px; }
+  @media (prefers-reduced-motion: no-preference) {
+    #worker-shared-hours .wh-chart rect { transition: width 180ms ease, x 180ms ease; }
+  }
+</style>
+<script>
+{
+  const root = document.getElementById("worker-shared-hours");
+  const plot = root.querySelector("#wh-plot");
+  const actual = root.querySelector("#wh-actual");
+  const remaining = root.querySelector("#wh-remaining");
+  const result = root.querySelector("#wh-result");
+  const choices = Array.from(root.querySelectorAll("[data-morning]"));
+  const NS = "http://www.w3.org/2000/svg";
+  const allowed = 9;
+  const evening = 4;
+  let morning = 5;
+  const saved = window.openai && window.openai.widgetState;
+  if (saved && saved.modelContent && [5, 7].includes(saved.modelContent.morningHours)) {
+    morning = saved.modelContent.morningHours;
+  }
+  const svg = document.createElementNS(NS, "svg");
+  svg.classList.add("wh-chart");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("direction", "ltr");
+  plot.appendChild(svg);
+  function element(tag, attributes, text) {
+    const node = document.createElementNS(NS, tag);
+    Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, String(value)));
+    if (text !== undefined) node.textContent = text;
+    svg.appendChild(node);
+    return node;
+  }
+  function draw() {
+    const width = Math.max(280, plot.getBoundingClientRect().width || 680);
+    const left = 14;
+    const right = width - 14;
+    const x = hours => left + (right - left) * hours / 11;
+    const rest = Math.max(0, allowed - morning);
+    const fits = Math.min(evening, rest);
+    const deficit = evening - fits;
+    actual.textContent = morning + " س";
+    remaining.textContent = rest + " س";
+    choices.forEach(button => button.setAttribute("aria-pressed", String(Number(button.dataset.morning) === morning)));
+    result.textContent = deficit > 0
+      ? "عجز ساعتين في خطة المساء · يلزم تعديل الجدول والتنسيق بين المشرفين"
+      : "الخطة متوازنة · المتبقي يغطي ساعات المساء";
+    svg.setAttribute("viewBox", "0 0 " + width + " 132");
+    svg.setAttribute("aria-label", "ساعات العمل: " + morning + " منفذة صباحًا، " + rest + " متبقية، و4 ساعات مجدولة مساءً. العجز " + deficit + " ساعة.");
+    svg.replaceChildren();
+    element("title", {}, "توزيع الرصيد اليومي بعد الصباح");
+    element("desc", {}, "المحور يمثل ساعات عمل متراكمة وليس وقت الساعة. الاستراحة منفصلة. يظهر أثر تمديد الصباح على المتاح للمساء.");
+    element("rect", { x: left, y: 48, width: right - left, height: 28, rx: 3, class: "wh-track" });
+    element("rect", { x: x(0), y: 48, width: x(morning) - x(0), height: 28, fill: "var(--viz-series-1)" });
+    element("rect", { x: x(morning), y: 48, width: x(morning + fits) - x(morning), height: 28, fill: "var(--viz-series-2)" });
+    if (deficit > 0) {
+      element("rect", { x: x(allowed), y: 48, width: x(morning + evening) - x(allowed), height: 28, fill: "var(--viz-series-3)" });
+    }
+    element("line", { x1: x(allowed), x2: x(allowed), y1: 30, y2: 84, stroke: "var(--foreground)", "stroke-width": 1 });
+    element("text", { x: x(allowed), y: 21, "text-anchor": "end", direction: "rtl" }, "رصيد اليوم: 9 س");
+    const ticks = width < 440 ? [0, 5, 9, 11] : [0, 3, 5, 7, 9, 11];
+    ticks.forEach((value, index) => {
+      element("text", { x: x(value), y: 101, "text-anchor": index === 0 ? "start" : index === ticks.length - 1 ? "end" : "middle" }, String(value));
+    });
+    element("text", { x: (left + right) / 2, y: 124, "text-anchor": "middle", direction: "rtl" }, "ساعات عمل متراكمة");
+  }
+  choices.forEach(button => button.addEventListener("click", () => {
+    morning = Number(button.dataset.morning);
+    draw();
+    if (window.openai && window.openai.setWidgetState) {
+      window.openai.setWidgetState({
+        modelContent: { morningHours: morning, eveningScheduledHours: evening, dailyWorkHours: allowed, breakMinutes: 30 },
+        privateContent: null
+      }).catch(() => {});
+    }
+  }));
+  window.addEventListener("openai:set_globals", event => {
+    const incoming = event.detail && event.detail.globals && event.detail.globals.widgetState;
+    if (incoming && incoming.modelContent && [5, 7].includes(incoming.modelContent.morningHours)) {
+      morning = incoming.modelContent.morningHours;
+      draw();
+    }
+  });
+  draw();
+  new ResizeObserver(draw).observe(plot);
+}
+</script>
+</main></body>
+</html>

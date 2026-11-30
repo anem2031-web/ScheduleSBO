@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { operationalDayBounds } from "../../../shared/operational-day";
+import { isCalendarDate } from "../../../shared/weekly-schedule";
 
 const SOURCE_ORIGIN = "https://fingerprint-production-c9df.up.railway.app";
 const PAGE_SIZE = 100;
@@ -78,6 +80,15 @@ export class BiometricSourceReaderError extends Error {
 export function isBiometricCursor(value: unknown): value is string {
   return typeof value === "string" && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= MAX_UINT64;
 }
+
+const calendarDate = z.string().refine(isCalendarDate, "أدخل تاريخًا صحيحًا");
+export const biometricSourcePageInput = z.object({
+  afterId: z.string().refine(isBiometricCursor).optional(),
+  dateRange: z.object({
+    fromDate: calendarDate,
+    toDate: calendarDate,
+  }).strict().refine(range => range.fromDate <= range.toDate, "تاريخ النهاية يسبق البداية").optional(),
+}).strict();
 
 function validUtc(value: string): boolean {
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/.exec(value);
@@ -292,10 +303,16 @@ export async function readCurrentBiometricIdentity(
 }
 
 export async function readBiometricSourcePage(
-  { afterId = "0" }: { afterId?: string },
+  input: z.infer<typeof biometricSourcePageInput>,
   options: BiometricSourceOptions & { resolveLinks: (streamId: string) => Promise<BiometricWorkerLink[]> },
 ): Promise<BiometricSourcePage> {
-  if (!isBiometricCursor(afterId)) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
+  const parsed = biometricSourcePageInput.safeParse(input);
+  if (!parsed.success) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
+  const { afterId = "0", dateRange } = parsed.data;
+  const bounds = dateRange && {
+    start: operationalDayBounds(dateRange.fromDate).start.toISOString().replace(".000Z", ".000000Z"),
+    endExclusive: operationalDayBounds(dateRange.toDate).endExclusive.toISOString().replace(".000Z", ".000000Z"),
+  };
   const result = await withBiometricSource(options, async ({ read, streamId }): Promise<BiometricSourcePage> => {
     const stopScanningAt = Date.now() + 7_000;
     const links = new Map((await options.resolveLinks(streamId)).map(link => [link.identityId, link]));
@@ -319,6 +336,7 @@ export async function readBiometricSourcePage(
         // Older punches on a reassigned enrollment must not appear under its new worker.
         const eventUtc = punch.eventTimeUtc.replace(/(?:\.(\d+))?Z$/, (_, fraction = "") => `.${fraction.padEnd(6, "0")}Z`);
         if (link.eventFloorUtc && eventUtc < link.eventFloorUtc) continue;
+        if (bounds && (eventUtc < bounds.start || eventUtc >= bounds.endExclusive)) continue;
         pageStartCursor ??= nextCursor;
         items.push({
           id: punch.sourceEventId, pin: link.pin, deviceName: link.deviceName,

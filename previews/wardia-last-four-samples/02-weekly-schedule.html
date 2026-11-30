@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>وردية · التخطيط الأسبوعي</title>
+<style>
+:root {color-scheme:light;--foreground:#192b40;--muted:#edf1f5;--viz-series-1:#39875c;--viz-series-2:#5689cb;--viz-series-3:#c36738;}
+*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#192b40;font:14px/1.7 'Segoe UI',Tahoma,Arial,sans-serif;padding:16px}main{max-width:1600px;margin-inline:auto}button,input,select,textarea{font:inherit}button{cursor:pointer}[hidden]{display:none!important}:focus-visible{outline:3px solid #39875c;outline-offset:3px}
+.text-small{font-size:13px;color:#627286}.viz-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.viz-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.btn{border:1px solid #d7e0e8;background:#fff;color:#192b40;border-radius:8px;padding:10px 16px;min-height:42px}.btn[aria-pressed=true]{background:#e7f3ec;border-color:#39875c;color:#23613f}.card{background:#fff;border:1px solid #dfe6ed;border-radius:12px;padding:20px}.viz-stat-value{font-size:30px;font-weight:600;margin-top:8px}.tabular-nums{font-variant-numeric:tabular-nums}
+#worker-shared-hours{max-width:1000px;margin:24px auto;background:#fff;border:1px solid #dfe6ed;border-radius:14px;padding:26px}#worker-shared-hours h3{font-size:22px}#worker-shared-hours .wh-result{padding:12px 15px;border-radius:8px;background:#edf3f8;font-weight:600}#weekly-schedule-concept .ws-brand svg,#weekly-schedule-concept .ws-current svg{width:20px;height:20px;flex-shrink:0}
+@media(max-width:600px){body{padding:8px}.viz-grid{grid-template-columns:1fr}.card{padding:14px}.viz-stat-value{font-size:25px}#worker-shared-hours{padding:16px;margin:0}#worker-shared-hours h3{font-size:19px}}
+</style>
+</head>
+<body><main><div id="weekly-schedule-concept" dir="rtl" lang="ar">
+  <header class="ws-top">
+    <div class="ws-brand"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 4h3m3 0h3m-9 4h3"/></svg><span>إدارة القوى العاملة</span></div>
+    <span class="ws-demo">تصور للنقاش · بيانات مثال</span>
+  </header>
+  <div class="ws-shell">
+    <aside class="ws-nav" aria-label="مساحة المشرف">
+      <div class="ws-person">المشرف أحمد<span>الصيانة الصباحية</span></div>
+      <div class="ws-current"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 4h3m3 0h3m-9 4h3"/></svg>الجدول الأسبوعي</div>
+      <div class="ws-nav-note">العمال المرتبطون بك</div>
+    </aside>
+    <main class="ws-main">
+      <div class="ws-heading">
+        <div><div class="ws-crumb">مركز تكلفة الحديقة / موقع تولان / الصيانة</div><h2>إعداد جدول الأسبوع</h2></div>
+        <span id="ws-status" class="ws-status" aria-live="polite">مسودة</span>
+      </div>
+      <div class="ws-toolbar">
+        <label class="ws-field">بداية الأسبوع · السبت<input id="ws-week" type="date" value="2026-10-24"></label>
+        <div class="ws-week-end" id="ws-range">حتى الجمعة 30 أكتوبر 2026</div>
+        <button class="ws-button cursor-interaction" type="button" id="ws-copy">نسخ أوقاتي من الأسبوع السابق</button>
+        <button class="ws-button ws-primary cursor-interaction" type="button" id="ws-save">حفظ المسودة</button>
+      </div>
+      <div class="ws-key">
+        <span><b class="ws-dot ws-own-dot"></b>فتراتك · قابلة للتعديل</span>
+        <span><b class="ws-dot ws-other-dot"></b>فترات مشرف آخر · للعرض</span>
+        <span>الراحة من بطاقة العامل</span>
+      </div>
+      <div id="ws-message" class="ws-message" role="status" aria-live="polite"></div>
+      <div class="ws-table-host">
+        <table class="ws-table" aria-label="جدول العمال من السبت إلى الجمعة">
+          <thead id="ws-head"></thead>
+          <tbody id="ws-body"></tbody>
+        </table>
+      </div>
+      <div class="ws-sample-note">الأرصدة في هذا المثال مبنية على 9 ساعات عمل يوميًا. الاستراحة موضحة داخل كل فترة.</div>
+      <section class="ws-editor" aria-label="تعديل فترة العامل">
+        <div class="ws-editor-heading">
+          <div><h3 id="ws-selected-name"></h3><span id="ws-selected-day" class="ws-sub"></span></div>
+          <div class="ws-totals" id="ws-day-totals" aria-live="polite"></div>
+        </div>
+        <div class="ws-editor-columns">
+          <div class="ws-edit-main">
+            <div class="ws-section-label">فتراتك لهذا اليوم</div>
+            <div id="ws-intervals"></div>
+            <button class="ws-button ws-quiet cursor-interaction" type="button" id="ws-add">+ إضافة فترة أخرى</button>
+            <div id="ws-other-periods" class="ws-other-periods"></div>
+            <label id="ws-reason-wrap" class="ws-field ws-reason" hidden>سبب تجاوز الساعات اليومية<textarea id="ws-reason" rows="2" placeholder="اكتب سبب الزيادة"></textarea></label>
+            <div class="ws-edit-actions">
+              <label class="ws-field">تطبيق الأوقات على<select id="ws-apply-scope"><option value="day">هذا اليوم فقط</option><option value="week">أيام عمل هذا العامل في الأسبوع</option></select></label>
+              <button class="ws-button ws-primary cursor-interaction" type="button" id="ws-apply">تطبيق على المسودة</button>
+            </div>
+            <div id="ws-error" class="ws-error" role="alert"></div>
+          </div>
+          <div class="ws-rest-panel">
+            <div class="ws-section-label">راحة العامل لهذا الأسبوع</div>
+            <label class="ws-field">يوم الراحة<select id="ws-rest-day"></select></label>
+            <button class="ws-button cursor-interaction" type="button" id="ws-rest-review">مراجعة نقل الراحة</button>
+            <div id="ws-rest-preview" class="ws-rest-preview" hidden>
+              <div id="ws-rest-description"></div>
+              <div class="ws-rest-actions">
+                <button class="ws-button cursor-interaction" id="ws-rest-confirm" type="button">تأكيد التغيير في المسودة</button>
+                <button class="ws-text-button cursor-interaction" id="ws-rest-cancel" type="button">إلغاء</button>
+              </div>
+            </div>
+            <div class="ws-sub ws-rest-note">التغيير هنا لهذا الأسبوع فقط؛ يوم الراحة المعتاد يبقى محفوظًا في البطاقة.</div>
+          </div>
+        </div>
+      </section>
+      <footer class="ws-footer">كل عامل يظهر بجميع فتراته، حتى لو كان له أكثر من مشرف.</footer>
+    </main>
+  </div>
+</div>
+<style>
+  #weekly-schedule-concept {
+    --ws-bg: light-dark(#f4f6f9, #0b1422);
+    --ws-surface: light-dark(#ffffff, #121e2f);
+    --ws-soft: light-dark(#e9eef5, #1c2a3d);
+    --ws-ink: light-dark(#182335, #f1f4f8);
+    --ws-sub: light-dark(#516079, #adbbce);
+    --ws-line: light-dark(#d5deea, #2b3b52);
+    --ws-gold: light-dark(#715414, #e0bc71);
+    --ws-gold-bg: light-dark(#f6eacb, #342c1d);
+    --ws-own-bg: light-dark(#e7f2f8, #153347);
+    --ws-own-ink: light-dark(#174c69, #a7d8f0);
+    --ws-other-bg: light-dark(#eeeaf8, #2b2540);
+    --ws-other-ink: light-dark(#514071, #d3c4ed);
+    --ws-danger: light-dark(#972f29, #f2aaa3);
+    --ws-danger-bg: light-dark(#fff0ed, #392426);
+    --ws-good: light-dark(#265d46, #9bcdb4);
+    background: var(--ws-bg); color: var(--ws-ink); border: 1px solid var(--ws-line); border-radius: 14px;
+    font: 14px/1.6 "Segoe UI", Tahoma, Arial, sans-serif; overflow: clip;
+  }
+  #weekly-schedule-concept * { box-sizing: border-box; }
+  #weekly-schedule-concept button, #weekly-schedule-concept input, #weekly-schedule-concept select, #weekly-schedule-concept textarea { font: inherit; }
+  #weekly-schedule-concept h2 { font-size: 20px; font-weight: 500; margin: 2px 0 0; }
+  #weekly-schedule-concept h3 { font-size: 16px; font-weight: 500; margin: 0; }
+  #weekly-schedule-concept .ws-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px; padding-inline-start: 100px; background: var(--ws-surface); border-bottom: 1px solid var(--ws-line); }
+  #weekly-schedule-concept .ws-brand { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+  #weekly-schedule-concept .ws-brand i { color: var(--ws-gold); }
+  #weekly-schedule-concept .ws-demo { font-size: 12px; color: var(--ws-sub); }
+  #weekly-schedule-concept .ws-shell { display: grid; grid-template-columns: 138px minmax(0,1fr); }
+  #weekly-schedule-concept .ws-nav { padding: 24px 12px; background: var(--ws-surface); border-inline-end: 1px solid var(--ws-line); }
+  #weekly-schedule-concept .ws-person { margin-bottom: 25px; font-weight: 500; }
+  #weekly-schedule-concept .ws-person span { display: block; font-size: 12px; color: var(--ws-sub); font-weight: 400; margin-top: 4px; }
+  #weekly-schedule-concept .ws-current { padding: 10px 8px; border-radius: 7px; background: var(--ws-gold-bg); color: var(--ws-gold); display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  #weekly-schedule-concept .ws-nav-note { font-size: 12px; color: var(--ws-sub); padding: 12px 8px; }
+  #weekly-schedule-concept .ws-main { padding: 20px 16px; min-width: 0; }
+  #weekly-schedule-concept .ws-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+  #weekly-schedule-concept .ws-crumb, #weekly-schedule-concept .ws-sub { font-size: 12px; color: var(--ws-sub); }
+  #weekly-schedule-concept .ws-status { font-size: 12px; border-radius: 6px; background: var(--ws-soft); padding: 4px 10px; white-space: nowrap; }
+  #weekly-schedule-concept .ws-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 16px; }
+  #weekly-schedule-concept .ws-week-end { color: var(--ws-sub); font-size: 12px; padding-block: 9px; flex: 1 1 130px; }
+  #weekly-schedule-concept .ws-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; min-width: 0; }
+  #weekly-schedule-concept input, #weekly-schedule-concept select, #weekly-schedule-concept textarea { min-width: 0; max-width: 100%; border: 1px solid var(--ws-line); border-radius: 6px; padding: 7px 8px; color: var(--ws-ink); background: var(--ws-surface); }
+  #weekly-schedule-concept input[type="time"], #weekly-schedule-concept input[type="date"] { direction: ltr; font-variant-numeric: tabular-nums; }
+  #weekly-schedule-concept .ws-button { border: 1px solid var(--ws-line); border-radius: 6px; background: var(--ws-surface); color: var(--ws-ink); padding: 8px 11px; font-size: 12px; }
+  #weekly-schedule-concept .ws-primary { border-color: var(--ws-gold); background: var(--ws-gold-bg); color: var(--ws-gold); font-weight: 500; }
+  #weekly-schedule-concept .ws-quiet { background: transparent; margin-top: 8px; }
+  #weekly-schedule-concept .ws-button:disabled { opacity: .5; }
+  #weekly-schedule-concept .ws-text-button { background: transparent; border: 0; color: var(--ws-sub); padding: 8px; font-size: 12px; }
+  #weekly-schedule-concept .ws-key { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--ws-sub); font-size: 12px; margin-block: 8px 12px; }
+  #weekly-schedule-concept .ws-key span { display: inline-flex; align-items: center; gap: 6px; }
+  #weekly-schedule-concept .ws-dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+  #weekly-schedule-concept .ws-own-dot { background: var(--ws-own-ink); }
+  #weekly-schedule-concept .ws-other-dot { background: var(--ws-other-ink); }
+  #weekly-schedule-concept .ws-message { font-size: 12px; margin-block: 8px; min-height: 20px; color: var(--ws-good); }
+  #weekly-schedule-concept .ws-message.ws-bad { color: var(--ws-danger); }
+  #weekly-schedule-concept .ws-table-host { border: 1px solid var(--ws-line); border-radius: 8px; background: var(--ws-surface); }
+  #weekly-schedule-concept .ws-table { width: 100%; table-layout: fixed; border-spacing: 0; border-collapse: separate; font-size: 12px; }
+  #weekly-schedule-concept .ws-table th { text-align: right; font-weight: 500; padding: 10px 5px; background: var(--ws-soft); }
+  #weekly-schedule-concept .ws-table th:first-child { width: 112px; }
+  #weekly-schedule-concept .ws-table th:last-child { width: 65px; }
+  #weekly-schedule-concept .ws-table th span { display: block; font-weight: 400; font-size: 11px; color: var(--ws-sub); }
+  #weekly-schedule-concept .ws-table td { vertical-align: top; padding: 8px 3px; border-top: 1px solid var(--ws-line); }
+  #weekly-schedule-concept .ws-table .ws-worker { padding: 12px 8px; }
+  #weekly-schedule-concept .ws-worker-button { color: var(--ws-ink); border: 0; background: transparent; padding: 0; text-align: right; font-weight: 500; }
+  #weekly-schedule-concept .ws-worker-id { display: block; color: var(--ws-sub); font-size: 11px; margin-top: 4px; }
+  #weekly-schedule-concept .ws-worker-rest { display: block; color: var(--ws-sub); font-size: 11px; margin-top: 8px; }
+  #weekly-schedule-concept .ws-cell { background: transparent; }
+  #weekly-schedule-concept .ws-cell.is-selected { box-shadow: inset 0 0 0 2px var(--ws-gold); }
+  #weekly-schedule-concept .ws-day-button { width: 100%; border: 0; padding: 5px 2px; border-radius: 4px; background: var(--ws-own-bg); color: var(--ws-own-ink); display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 42px; font-size: 11px; }
+  #weekly-schedule-concept .ws-time { direction: ltr; display: block; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 11px; }
+  #weekly-schedule-concept .ws-other-slot { margin-top: 5px; padding: 5px 2px; text-align: center; border-radius: 4px; color: var(--ws-other-ink); background: var(--ws-other-bg); font-size: 11px; }
+  #weekly-schedule-concept .ws-remaining { display: block; text-align: center; margin-top: 5px; font-size: 11px; color: var(--ws-sub); }
+  #weekly-schedule-concept .ws-remaining.ws-over { color: var(--ws-danger); }
+  #weekly-schedule-concept .ws-rest-cell { width: 100%; min-height: 94px; border: 0; background: var(--ws-soft); color: var(--ws-sub); border-radius: 4px; font-size: 12px; }
+  #weekly-schedule-concept .ws-week-total { text-align: center; padding-top: 12px; }
+  #weekly-schedule-concept .ws-week-total strong { font-weight: 500; display: block; font-variant-numeric: tabular-nums; }
+  #weekly-schedule-concept .ws-week-total span { display: block; margin-top: 6px; color: var(--ws-sub); font-size: 11px; }
+  #weekly-schedule-concept .ws-sample-note { margin-block: 10px 16px; font-size: 11px; color: var(--ws-sub); }
+  #weekly-schedule-concept .ws-editor { padding: 16px; border: 1px solid var(--ws-line); border-radius: 8px; background: var(--ws-surface); }
+  #weekly-schedule-concept .ws-editor-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--ws-line); margin-bottom: 14px; }
+  #weekly-schedule-concept .ws-totals { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  #weekly-schedule-concept .ws-totals span { white-space: nowrap; }
+  #weekly-schedule-concept .ws-editor-columns { display: grid; grid-template-columns: minmax(0, 1fr) 205px; gap: 22px; }
+  #weekly-schedule-concept .ws-edit-main { min-width: 0; }
+  #weekly-schedule-concept .ws-section-label { font-weight: 500; font-size: 12px; margin-bottom: 10px; }
+  #weekly-schedule-concept .ws-interval { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) 84px auto; gap: 8px; align-items: end; margin-bottom: 8px; }
+  #weekly-schedule-concept .ws-remove { padding: 7px 5px; color: var(--ws-danger); }
+  #weekly-schedule-concept .ws-next-day { grid-column: 1/-1; color: var(--ws-sub); font-size: 11px; }
+  #weekly-schedule-concept .ws-other-periods { margin-top: 12px; font-size: 12px; color: var(--ws-other-ink); }
+  #weekly-schedule-concept .ws-edit-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 16px; }
+  #weekly-schedule-concept .ws-reason { margin-top: 12px; }
+  #weekly-schedule-concept .ws-rest-panel { padding-inline-start: 18px; border-inline-start: 1px solid var(--ws-line); min-width: 0; }
+  #weekly-schedule-concept .ws-rest-panel > .ws-button { margin-top: 10px; }
+  #weekly-schedule-concept .ws-rest-note { margin-top: 12px; }
+  #weekly-schedule-concept .ws-rest-preview { margin-top: 12px; font-size: 12px; color: var(--ws-gold); }
+  #weekly-schedule-concept .ws-rest-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  #weekly-schedule-concept .ws-error { margin-top: 10px; color: var(--ws-danger); font-size: 12px; }
+  #weekly-schedule-concept .ws-footer { margin-top: 14px; color: var(--ws-sub); font-size: 12px; }
+  #weekly-schedule-concept [hidden] { display: none !important; }
+  @media (max-width: 900px) {
+    #weekly-schedule-concept .ws-shell { grid-template-columns: minmax(0,1fr); }
+    #weekly-schedule-concept .ws-nav { display: none; }
+    #weekly-schedule-concept .ws-table thead { display: none; }
+    #weekly-schedule-concept .ws-table, #weekly-schedule-concept .ws-table tbody { display: block; }
+    #weekly-schedule-concept .ws-table tr { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
+    #weekly-schedule-concept .ws-table td { display: block; border-top: 0; padding: 5px; }
+    #weekly-schedule-concept .ws-table .ws-worker { grid-column: 1/-1; border-top: 1px solid var(--ws-line); padding: 10px; }
+    #weekly-schedule-concept .ws-worker-id, #weekly-schedule-concept .ws-worker-rest { display: inline; margin-inline-start: 10px; }
+    #weekly-schedule-concept .ws-cell::before { content: attr(data-day); display: block; text-align: center; font-size: 12px; margin-block: 3px 6px; }
+    #weekly-schedule-concept .ws-week-total { padding-top: 32px; }
+    #weekly-schedule-concept .ws-rest-cell { min-height: 93px; }
+  }
+  @media (max-width: 600px) {
+    #weekly-schedule-concept .ws-main { padding: 14px 10px; }
+    #weekly-schedule-concept .ws-top { padding: 12px; padding-inline-start: 96px; flex-wrap: wrap; gap: 3px; }
+    #weekly-schedule-concept .ws-top .ws-brand { font-size: 12px; }
+    #weekly-schedule-concept .ws-heading { align-items: start; }
+    #weekly-schedule-concept h2 { font-size: 18px; }
+    #weekly-schedule-concept .ws-editor { padding: 12px; }
+    #weekly-schedule-concept .ws-editor-columns { grid-template-columns: minmax(0,1fr); gap: 18px; }
+    #weekly-schedule-concept .ws-rest-panel { border-inline-start: 0; border-top: 1px solid var(--ws-line); padding: 14px 0 0; }
+    #weekly-schedule-concept .ws-table tr { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    #weekly-schedule-concept .ws-interval { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+    #weekly-schedule-concept .ws-interval .ws-remove { justify-self: start; }
+    #weekly-schedule-concept .ws-rest-cell { min-height: 103px; }
+  }
+  @media (pointer: coarse) {
+    #weekly-schedule-concept button { min-height: 44px; }
+    #weekly-schedule-concept input, #weekly-schedule-concept select, #weekly-schedule-concept textarea { font-size: 16px; min-height: 44px; }
+  }
+</style>
+<script>
+{
+  const root = document.getElementById("weekly-schedule-concept");
+  const $ = id => root.querySelector("#" + id);
+  const names = ["السبت","الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة"];
+  const slot = (start, end, pause = 0) => ({ start, end, pause });
+  const base = [
+    { id:1001, name:"أحمد محمد", rest:2, defaultRest:2, pattern:slot("06:00","11:00"), other:true },
+    { id:1002, name:"فهد سالم", rest:0, defaultRest:0, pattern:slot("06:00","10:00"), other:true },
+    { id:1003, name:"صالح علي", rest:4, defaultRest:4, pattern:slot("07:00","12:00"), other:false }
+  ];
+  const clone = value => JSON.parse(JSON.stringify(value));
+  let workers = base.map(w => ({
+    ...clone(w),
+    days: names.map((_,d) => ({
+      own: d === w.rest ? [] : [clone(w.pattern)],
+      other: d !== w.rest && w.other ? [slot("18:00","22:30",30)] : [],
+      reason:""
+    }))
+  }));
+  let selectedId = 1001;
+  let selectedDay = 0;
+  let pendingRest = null;
+  let draft = [];
+  let week = "2026-10-24";
+  let savedLabel = "مسودة";
+  function restore(snapshot) {
+    const saved = snapshot && snapshot.privateContent;
+    if (!saved || saved.kind !== "weekly-schedule-concept" || !Array.isArray(saved.workers) || saved.workers.length !== 3) return;
+    const safe = saved.workers.every(w => base.some(b => b.id === w.id) && Number.isInteger(w.rest) && w.rest >= 0 && w.rest < 7 && Array.isArray(w.days) && w.days.length === 7 && w.days.every(day => Array.isArray(day.own) && Array.isArray(day.other)));
+    if (!safe) return;
+    workers = clone(saved.workers);
+    if (workers.some(w => w.id === saved.selectedId)) selectedId = saved.selectedId;
+    if (Number.isInteger(saved.selectedDay) && saved.selectedDay >= 0 && saved.selectedDay < 7) selectedDay = saved.selectedDay;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(saved.week || "")) week = saved.week;
+  }
+  restore(window.openai && window.openai.widgetState);
+  function persist() {
+    if (!window.openai || !window.openai.setWidgetState) return;
+    const worker = workers.find(w => w.id === selectedId);
+    window.openai.setWidgetState({
+      modelContent: { concept:"إعداد أسبوع السبت إلى الجمعة", selectedWorker:worker.name, selectedDay:names[selectedDay], weeklyRest:names[worker.rest], changesAreDiscussionOnly:true },
+      privateContent: { kind:"weekly-schedule-concept", workers, selectedId, selectedDay, week }
+    }).catch(() => {});
+  }
+  function time(t) {
+    if (!/^\d{2}:\d{2}$/.test(t || "")) return NaN;
+    const [h,m] = t.split(":").map(Number);
+    return h < 24 && m < 60 ? h * 60 + m : NaN;
+  }
+  function duration(s) {
+    const start = time(s.start), end = time(s.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start === end) return NaN;
+    return (end > start ? end - start : end + 1440 - start) - Number(s.pause || 0);
+  }
+  function hours(minutes) { return (minutes / 60).toLocaleString("en-US",{maximumFractionDigits:1}) + " س"; }
+  function total(day) { return [...day.own,...day.other].reduce((sum,s) => sum + duration(s),0); }
+  function dateAt(index) {
+    const date = new Date(week + "T12:00:00Z");
+    date.setUTCDate(date.getUTCDate() + index);
+    return date;
+  }
+  function shortDate(index) { const d = dateAt(index); return d.getUTCDate() + "/" + (d.getUTCMonth()+1); }
+  function esc(text) { return String(text).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch])); }
+  function announce(text, bad = false) {
+    $("ws-message").textContent = text;
+    $("ws-message").classList.toggle("ws-bad",bad);
+  }
+  function dirty() { savedLabel = "تعديلات في المسودة"; $("ws-status").textContent = savedLabel; }
+  function renderTable() {
+    $("ws-week").value = week;
+    $("ws-range").textContent = "حتى الجمعة " + dateAt(6).toLocaleDateString("ar-SA-u-ca-gregory",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"});
+    $("ws-head").innerHTML = "<tr><th>العامل</th>" + names.map((n,d)=>"<th>"+n+"<span>"+shortDate(d)+"</span></th>").join("") + "<th>الأسبوع</th></tr>";
+    $("ws-body").innerHTML = workers.map(w => {
+      const sum = w.days.reduce((a,day)=>a+total(day),0);
+      const target = 6 * 9 * 60;
+      const weeklyText = sum > target ? "تجاوز "+hours(sum-target) : "متبقي "+hours(target-sum);
+      return "<tr><td class='ws-worker'><button type='button' class='ws-worker-button cursor-interaction' data-worker='"+w.id+"'>"+esc(w.name)+"</button><span class='ws-worker-id'>"+w.id+"</span><span class='ws-worker-rest'>الراحة: "+names[w.rest]+"</span></td>" +
+        w.days.map((day,d) => {
+          const selected = w.id === selectedId && d === selectedDay;
+          const attrs = " class='ws-cell"+(selected?" is-selected":"")+"' data-day='"+names[d]+" "+shortDate(d)+"'";
+          if (d === w.rest) return "<td"+attrs+"><button type='button' class='ws-rest-cell cursor-interaction' data-worker='"+w.id+"' data-day-index='"+d+"' aria-label='"+esc(w.name)+"، "+names[d]+"، راحة أسبوعية'>راحة<br>أسبوعية</button></td>";
+          const ownText = day.own.length ? day.own.map(s=>"<span class='ws-time'>"+s.start+"–"+s.end+"</span>").join("") + "<span>دوامك</span>" : "<span>+ تحديد وقتك</span>";
+          const otherText = day.other.map(s=>"<div class='ws-other-slot'><span class='ws-time'>"+s.start+"–"+s.end+"</span><span>المشرف خالد</span></div>").join("");
+          const remaining = 540-total(day);
+          return "<td"+attrs+"><button type='button' class='ws-day-button cursor-interaction' data-worker='"+w.id+"' data-day-index='"+d+"' aria-label='"+esc(w.name)+"، "+names[d]+"، تعديل فتراتك'>"+ownText+"</button>"+otherText+"<span class='ws-remaining"+(remaining<0?" ws-over":"")+"'>"+(remaining<0?"تجاوز "+hours(-remaining):"متبقي "+hours(remaining))+"</span></td>";
+        }).join("") + "<td class='ws-week-total'><strong>"+hours(sum)+"</strong><span>من "+hours(target)+"</span><span>"+weeklyText+"</span></td></tr>";
+    }).join("");
+    $("ws-status").textContent = savedLabel;
+  }
+  function workerNow() { return workers.find(w=>w.id === selectedId); }
+  function readDraft() {
+    draft = Array.from($("ws-intervals").querySelectorAll(".ws-interval")).map(row => ({
+      start:row.querySelector("[data-value='start']").value,
+      end:row.querySelector("[data-value='end']").value,
+      pause:Number(row.querySelector("[data-value='pause']").value)
+    }));
+  }
+  function paintIntervals() {
+    const off = workerNow().rest === selectedDay;
+    $("ws-intervals").innerHTML = off ? "<div class='ws-sub'>راحة أسبوعية. راجع يوم الراحة أولًا إذا أردت العمل في هذا اليوم.</div>" :
+      draft.length ? draft.map((s,i)=>"<div class='ws-interval'><label class='ws-field'>من<input type='time' data-value='start' value='"+esc(s.start)+"'></label><label class='ws-field'>إلى<input type='time' data-value='end' value='"+esc(s.end)+"'></label><label class='ws-field'>راحة / دقيقة<input type='number' min='0' max='180' step='5' data-value='pause' value='"+s.pause+"'></label><button type='button' class='ws-text-button ws-remove cursor-interaction' data-remove='"+i+"'>حذف</button><div class='ws-next-day'>"+(time(s.end)<time(s.start)?"النهاية في اليوم التالي":"")+"</div></div>").join("") : "<div class='ws-sub'>لم تحدد فترة لهذا اليوم.</div>";
+    $("ws-add").disabled = off || draft.length >= 2;
+    $("ws-apply").disabled = off;
+    $("ws-apply-scope").disabled = off;
+    updateTotals();
+  }
+  function updateTotals() {
+    const w = workerNow();
+    const own = draft.reduce((sum,s)=>sum+duration(s),0);
+    const other = w.days[selectedDay].other.reduce((sum,s)=>sum+duration(s),0);
+    const required = selectedDay === w.rest ? 0 : 540;
+    const all = own + other;
+    const valid = Number.isFinite(all);
+    $("ws-day-totals").innerHTML = "<span>المطلوب: "+hours(required)+"</span><span>المجدول: "+(valid?hours(all):"—")+"</span><span>"+(all>required?"تجاوز: "+hours(all-required):"متبقي: "+(valid?hours(required-all):"—"))+"</span>";
+    $("ws-reason-wrap").hidden = !valid || all <= required;
+    Array.from($("ws-intervals").querySelectorAll(".ws-interval")).forEach((row,i)=>{
+      row.querySelector(".ws-next-day").textContent = time(draft[i].end) < time(draft[i].start) ? "النهاية في اليوم التالي" : "";
+    });
+  }
+  function renderEditor() {
+    const w = workerNow();
+    $("ws-selected-name").textContent = w.name + " · " + w.id;
+    $("ws-selected-day").textContent = names[selectedDay] + " " + shortDate(selectedDay);
+    draft = clone(w.days[selectedDay].own);
+    $("ws-reason").value = w.days[selectedDay].reason || "";
+    $("ws-error").textContent = "";
+    $("ws-apply-scope").value = "day";
+    $("ws-other-periods").innerHTML = w.days[selectedDay].other.length ?
+      w.days[selectedDay].other.map(s=>"عند المشرف خالد: <bdi dir='ltr'>"+esc(s.start)+"–"+esc(s.end)+"</bdi> · "+hours(duration(s))+" عمل، و"+s.pause+" دقيقة راحة").join(" | ") : "لا توجد فترات لمشرف آخر في هذا اليوم.";
+    $("ws-rest-day").innerHTML = names.map((n,d)=>"<option value='"+d+"'"+(d===w.rest?" selected":"")+">"+n+"</option>").join("");
+    $("ws-rest-preview").hidden = true;
+    pendingRest = null;
+    paintIntervals();
+  }
+  function intervalsFor(w) {
+    return w.days.flatMap((day,d)=>[
+      ...day.own.map(s=>({s,d,owner:"فترتك"})),
+      ...day.other.map(s=>({s,d,owner:"فترة المشرف خالد"}))
+    ]).map(item=>{
+      const start = time(item.s.start), end = time(item.s.end);
+      return {...item,from:item.d*1440+start,to:item.d*1440+end+(end<start?1440:0)};
+    });
+  }
+  function conflicts(w) {
+    const entries = intervalsFor(w);
+    for (let i=0;i<entries.length;i++) for (let j=i+1;j<entries.length;j++) {
+      if (entries[i].from<entries[j].to && entries[j].from<entries[i].to) return "تداخل يوم "+names[entries[j].d]+" بين "+entries[i].owner+" و"+entries[j].owner+". راجع الأوقات قبل التطبيق.";
+    }
+    return "";
+  }
+  function apply() {
+    readDraft();
+    const w = workerNow();
+    if (w.rest === selectedDay) return;
+    for (const s of draft) {
+      const elapsed = (time(s.end)-time(s.start)+1440)%1440;
+      if (!Number.isFinite(duration(s)) || duration(s)<=0 || !Number.isInteger(s.pause) || s.pause<0 || s.pause>=elapsed) {
+        $("ws-error").textContent = "حدد بداية ونهاية مختلفتين، واستراحة أقل من مدة الفترة.";
+        return;
+      }
+    }
+    const candidate = clone(w);
+    const targets = $("ws-apply-scope").value === "week" ? names.map((_,d)=>d).filter(d=>d!==w.rest) : [selectedDay];
+    const reason = $("ws-reason").value.trim();
+    for (const d of targets) {
+      candidate.days[d].own = clone(draft);
+      candidate.days[d].reason = reason;
+    }
+    const overlap = conflicts(candidate);
+    if (overlap) { $("ws-error").textContent=overlap; return; }
+    const excess = targets.find(d=>total(candidate.days[d])>540);
+    if (excess !== undefined && !reason) {
+      $("ws-reason-wrap").hidden=false;
+      $("ws-error").textContent = "يوم "+names[excess]+" يتجاوز ساعات العامل المعتمدة. اكتب سبب الزيادة قبل التطبيق على المسودة.";
+      return;
+    }
+    workers = workers.map(item=>item.id===w.id?candidate:item);
+    dirty();
+    renderTable();
+    renderEditor();
+    announce("تم تحديث "+(targets.length>1?"أيام عمل العامل":"اليوم المحدد")+" داخل المسودة التجريبية.");
+    persist();
+  }
+  $("ws-body").addEventListener("click",event=>{
+    const button = event.target.closest("[data-worker]");
+    if (!button) return;
+    selectedId=Number(button.dataset.worker);
+    selectedDay=button.dataset.dayIndex!==undefined?Number(button.dataset.dayIndex):workers.find(w=>w.id===selectedId).days.findIndex((_,d)=>d!==workers.find(w=>w.id===selectedId).rest);
+    renderTable(); renderEditor(); persist();
+  });
+  $("ws-intervals").addEventListener("input",()=>{
+    readDraft(); updateTotals(); $("ws-error").textContent="";
+  });
+  $("ws-intervals").addEventListener("click",event=>{
+    const button = event.target.closest("[data-remove]");
+    if (!button) return;
+    readDraft(); draft.splice(Number(button.dataset.remove),1); paintIntervals();
+  });
+  $("ws-add").addEventListener("click",()=>{
+    readDraft();
+    if (draft.length<2) draft.push(slot(draft.length?"14:00":"06:00",draft.length?"16:00":"11:00"));
+    paintIntervals();
+  });
+  $("ws-apply").addEventListener("click",apply);
+  $("ws-week").addEventListener("change",()=>{
+    const value = $("ws-week").value;
+    const chosen = new Date(value+"T12:00:00Z");
+    if (!value || Number.isNaN(chosen.getTime()) || chosen.getUTCDay()!==6) {
+      $("ws-week").value=week; announce("اختر يوم سبت لبداية الأسبوع.",true); return;
+    }
+    week=value; dirty(); renderTable(); renderEditor();
+    announce("تم تغيير الأسبوع المعروض. الأوقات بيانات مثال قابلة للتجربة."); persist();
+  });
+  $("ws-copy").addEventListener("click",()=>{
+    workers.forEach(w=>w.days.forEach((day,d)=>{day.own=d===w.rest?[]:[clone(w.pattern)];day.reason="";}));
+    dirty(); renderTable(); renderEditor();
+    announce("تم نسخ أوقاتك التجريبية مع مراعاة راحة كل عامل؛ فترات المشرف الآخر باقية كما هي."); persist();
+  });
+  $("ws-save").addEventListener("click",()=>{
+    const overlap=workers.map(conflicts).find(Boolean);
+    if (overlap) {announce(overlap,true);return;}
+    savedLabel="مسودة محفوظة · مثال"; renderTable();
+    announce("حُفظت المسودة داخل هذا التصور فقط. لم يُرسل جدول إلى النظام الفعلي."); persist();
+  });
+  $("ws-rest-review").addEventListener("click",()=>{
+    const w=workerNow(), target=Number($("ws-rest-day").value);
+    $("ws-rest-preview").hidden=false;
+    $("ws-rest-confirm").hidden=false;
+    if (target===w.rest) {
+      $("ws-rest-description").textContent="هذا هو يوم الراحة الحالي.";
+      $("ws-rest-confirm").hidden=true; return;
+    }
+    if (w.days[target].other.length) {
+      $("ws-rest-description").textContent="اليوم الجديد فيه تكليف للمشرف خالد. يلزم تنسيق هذا التكليف قبل نقل الراحة؛ لن تُحذف فترته تلقائيًا.";
+      $("ws-rest-confirm").hidden=true; pendingRest=null; return;
+    }
+    pendingRest={workerId:w.id,old:w.rest,target};
+    $("ws-rest-description").textContent="نقل الراحة من "+names[w.rest]+" إلى "+names[target]+" لهذا الأسبوع، ونقل فترتك من "+names[target]+" إلى "+names[w.rest]+".";
+  });
+  $("ws-rest-confirm").addEventListener("click",()=>{
+    if (!pendingRest) return;
+    const w=workerNow(), candidate=clone(w);
+    candidate.days[pendingRest.old].own=clone(candidate.days[pendingRest.target].own);
+    candidate.days[pendingRest.target].own=[];
+    candidate.rest=pendingRest.target;
+    const overlap=conflicts(candidate);
+    if (overlap) { $("ws-rest-description").textContent=overlap; return; }
+    workers=workers.map(item=>item.id===w.id?candidate:item);
+    selectedDay=pendingRest.old;
+    dirty(); renderTable(); renderEditor();
+    announce("نُقلت الراحة لهذا الأسبوع في المسودة. بقي يوم الراحة المعتاد في البطاقة كما هو."); persist();
+  });
+  $("ws-rest-cancel").addEventListener("click",()=>{$("ws-rest-preview").hidden=true;pendingRest=null;});
+  $("ws-rest-day").addEventListener("change",()=>{$("ws-rest-preview").hidden=true;pendingRest=null;});
+  window.addEventListener("openai:set_globals",event=>{
+    const incoming=event.detail&&event.detail.globals&&event.detail.globals.widgetState;
+    if (incoming) {restore(incoming);renderTable();renderEditor();}
+  });
+  renderTable();
+  renderEditor();
+}
+</script>
+</main></body>
+</html>

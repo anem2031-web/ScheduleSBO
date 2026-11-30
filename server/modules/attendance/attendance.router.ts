@@ -6,7 +6,7 @@ import * as service from "./attendance.service";
 import { AttendanceError } from "./attendance.service";
 import { assertWorkerInScope, getScopedWorkerIds } from "../../shared/worker-scope";
 import * as repo from "./attendance.repository";
-import { BiometricSourceReaderError, isBiometricCursor, readBiometricSourcePage } from "./biometric-source-reader";
+import { BiometricSourceReaderError, biometricSourcePageInput, readBiometricSourcePage } from "./biometric-source-reader";
 
 /**
  * ============================================================================
@@ -64,7 +64,7 @@ function toTrpcError(error: unknown, fallbackMessage: string): never {
 export const attendanceRouter = router({
   /** عرض الحركات الأصلية من برنامج البصمة؛ لا يسجل حضورًا أو يغير بياناته. */
   biometricSourcePage: adminProcedure
-    .input(z.object({ afterId: z.string().refine(isBiometricCursor).optional() }).strict())
+    .input(biometricSourcePageInput)
     .query(async ({ input }) => {
       try {
         return await readBiometricSourcePage(input, {
