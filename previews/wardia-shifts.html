@@ -11,15 +11,17 @@
     :root {
       --bg:#f5f7fa; --surface:#fff; --soft:#f9fafb; --ink:#192b40; --muted:#647286;
       --border:#e4e9ef; --green:#16754c; --green-soft:#eaf5ee; --green-ink:#16613f;
-      --evening:#fff3df; --evening-ink:#855622; --leave:#f0edfb; --leave-ink:#66508f;
-      --rest:#f1f3f6; --rest-ink:#6a7685; --danger:#bd4050; --sidebar:#102135;
+      --evening:#eaf2ff; --evening-ink:#24558a; --leave:#f0edfb; --leave-ink:#66508f;
+      --rest:#fdeced; --rest-ink:#a23d48; --permission:#fff1dc; --permission-ink:#87501a;
+      --permission-line:#de9a34; --danger:#bd4050; --sidebar:#102135;
       --gold:#d2ad61; --shadow:0 18px 55px #10213512; --font:'Cairo',Tahoma,Arial,sans-serif;
     }
     [data-theme="dark"] {
       --bg:#080f1c; --surface:#111b2a; --soft:#152133; --ink:#eef3f9; --muted:#a4b1c2;
       --border:#29364a; --green:#7cdbab; --green-soft:#183b30; --green-ink:#a7edc6;
-      --evening:#3c3020; --evening-ink:#f1ce8d; --leave:#2e2946; --leave-ink:#d0c0fb;
-      --rest:#1b2738; --rest-ink:#abb8ca; --danger:#ff9ca8; --shadow:0 18px 55px #0003;
+      --evening:#1c304b; --evening-ink:#a9cdff; --leave:#2e2946; --leave-ink:#d0c0fb;
+      --rest:#40262f; --rest-ink:#f0adb6; --permission:#42311e; --permission-ink:#f6ce91;
+      --permission-line:#c99343; --danger:#ff9ca8; --shadow:0 18px 55px #0003;
     }
     * { box-sizing:border-box; }
     body { margin:0; background:var(--bg); color:var(--ink); font:400 16px/1.65 var(--font); }
@@ -60,7 +62,7 @@
     .heading { display:flex; justify-content:space-between; align-items:center; gap:18px; padding:25px 0 20px; }
     .title-line { display:flex; gap:12px; align-items:center; }
     h1 { font-size:27px; font-weight:700; letter-spacing:-.5px; }
-    .state { border-radius:6px; padding:3px 9px; background:var(--rest); color:var(--rest-ink); font-size:12px; }
+    .state { border-radius:6px; padding:3px 9px; background:var(--soft); color:var(--muted); font-size:12px; }
     .subheading { color:var(--muted); font-size:13px; margin-top:3px; }
     .actions { display:flex; gap:8px; align-items:center; }
     .button { background:var(--surface); border:1px solid var(--border); padding:8px 15px; border-radius:8px; min-height:40px; font-size:13px; font-weight:600; display:inline-flex; gap:8px; align-items:center; justify-content:center; }
@@ -84,10 +86,10 @@
     .search-mark::after { content:''; width:6px; height:1.7px; background:var(--muted); position:absolute; left:-5px; bottom:-2px; transform:rotate(-45deg); }
     select { appearance:none; border:1px solid var(--border); border-radius:7px; background-color:var(--surface); padding:0 12px 0 32px; height:39px; font-size:13px; background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%); background-position:14px 17px,9px 17px; background-size:5px 5px; background-repeat:no-repeat; }
     .filter-reset { border:0; background:transparent; color:var(--green); font-size:12px; white-space:nowrap; }
-    .legend { margin-inline-start:auto; display:flex; gap:13px; align-items:center; font-size:11px; color:var(--muted); white-space:nowrap; }
+    .legend { margin-inline-start:auto; display:flex; flex-wrap:wrap; gap:13px; align-items:center; font-size:11px; color:var(--muted); white-space:nowrap; }
     .legend span { display:inline-flex; align-items:center; gap:5px; }
     .legend i { width:7px; height:7px; border-radius:2px; }
-    .swatch-morning { background:#63ab83; }.swatch-evening { background:#dfb15f; }.swatch-rest { background:#acb6c2; }.swatch-leave { background:#9b89c0; }
+    .swatch-morning { background:#63ab83; }.swatch-evening { background:#6b9bd9; }.swatch-rest { background:#d9828b; }.swatch-leave { background:#9b89c0; }.swatch-permission { background:var(--permission-line); }
     .board-scroll { overflow:auto; border:1px solid var(--border); border-top:0; background:var(--surface); max-height:calc(100vh - 331px); min-height:320px; }
     table { border-collapse:separate; border-spacing:0; table-layout:fixed; width:100%; min-width:1230px; font-size:13px; }
     th { position:sticky; top:0; background:var(--soft); height:62px; padding:9px; z-index:3; border-bottom:1px solid var(--border); font-weight:500; }
@@ -118,6 +120,10 @@
     .place { font-size:12px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .department { font-size:11px; opacity:.9; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .shift.evening { background:var(--evening); color:var(--evening-ink); }
+    .planned-caption { font-size:10px; margin-top:3px; }
+    .departure-notice { display:flex; flex-direction:column; gap:2px; background:var(--permission); color:var(--permission-ink); border-inline-start:3px solid var(--permission-line); border-radius:5px; padding:5px 7px; margin-top:7px; font-size:11px; line-height:1.65; }
+    .departure-notice strong { font-weight:600; }
+    .period-form .departure-notice { margin-top:13px; font-size:12px; }
     .shift.split { min-height:0; padding:6px 8px; gap:0; }
     .shift.split .shift-label { display:none; }
     .shift.split .time { font-size:12px; margin:0; }
@@ -139,7 +145,7 @@
     .mobile-days button[aria-pressed="true"] { background:var(--green-soft); color:var(--green-ink); border-color:var(--green); }
     .mobile-days small { display:block; }
     .empty-results { padding:70px 15px; text-align:center; color:var(--muted); font-size:14px; }
-    .dirty-note { font-size:12px; color:var(--evening-ink); }
+    .dirty-note { font-size:12px; color:var(--permission-ink); }
     dialog { background:var(--surface); color:var(--ink); border:1px solid var(--border); border-radius:15px; padding:0; width:min(690px,calc(100% - 24px)); max-height:90vh; box-shadow:var(--shadow); }
     dialog::backdrop { background:#08162975; backdrop-filter:blur(3px); }
     .dialog-head { padding:20px 23px; display:flex; align-items:flex-start; justify-content:space-between; gap:12px; border-bottom:1px solid var(--border); }
@@ -155,6 +161,7 @@
     .remove-period { border:0; background:transparent; color:var(--danger); font-size:12px; }
     .fields { display:grid; gap:12px; grid-template-columns:1fr 1fr; }
     .fields label { display:flex; flex-direction:column; font-size:12px; gap:5px; }
+    .leave-fields { grid-template-columns:1fr; max-width:340px; }
     .fields input,.fields select { width:100%; min-width:0; height:40px; }
     input[type="time"] { border:1px solid var(--border); background:var(--surface); border-radius:7px; padding:5px 10px; font:14px Arial; }
     .form-error { font-size:13px; color:var(--danger); margin-top:12px; }
@@ -183,7 +190,7 @@
       <section aria-label="توزيع الشفتات">
         <div class="control-panel">
           <div class="calendar-toolbar"><div class="calendar-controls"><div class="week-nav"><button id="previous-week" aria-label="الأسبوع السابق">›</button><button id="next-week" aria-label="الأسبوع التالي">‹</button></div><span class="week-label" id="week-label"></span><button class="today-btn" id="current-week">هذا الأسبوع</button></div><div class="segmented" aria-label="طريقة العرض"><button aria-pressed="true" id="weekly-view">أسبوعي</button><button aria-pressed="false" id="daily-view">يومي</button></div></div>
-          <div class="filters"><label class="search"><span class="search-mark" aria-hidden="true"></span><input id="search" placeholder="ابحث بالاسم أو الرقم الوظيفي" aria-label="البحث عن عامل"></label><select id="center-filter" aria-label="تصفية بمركز التكلفة"><option value="">كل المراكز</option></select><select id="site-filter" aria-label="تصفية بموقع العمل"><option value="">كل المواقع</option></select><select id="department-filter" aria-label="تصفية بالقسم"><option value="">كل الأقسام</option></select><button class="filter-reset" id="reset-filters" hidden>مسح التصفية</button><div class="legend" aria-label="ألوان الشفتات"><span><i class="swatch-morning"></i>صباحي</span><span><i class="swatch-evening"></i>مسائي</span><span><i class="swatch-rest"></i>راحة</span><span><i class="swatch-leave"></i>إجازة</span></div></div>
+          <div class="filters"><label class="search"><span class="search-mark" aria-hidden="true"></span><input id="search" placeholder="ابحث بالاسم أو الرقم الوظيفي" aria-label="البحث عن عامل"></label><select id="center-filter" aria-label="تصفية بمركز التكلفة"><option value="">كل المراكز</option></select><select id="site-filter" aria-label="تصفية بموقع العمل"><option value="">كل المواقع</option></select><select id="department-filter" aria-label="تصفية بالقسم"><option value="">كل الأقسام</option></select><button class="filter-reset" id="reset-filters" hidden>مسح التصفية</button><div class="legend" aria-label="ألوان الشفتات"><span><i class="swatch-morning"></i>صباحي</span><span><i class="swatch-evening"></i>مسائي</span><span><i class="swatch-rest"></i>راحة أسبوعية</span><span><i class="swatch-leave"></i>إجازة</span><span><i class="swatch-permission"></i>مغادرة باستئذان</span></div></div>
           <div class="mobile-days" id="mobile-days" aria-label="أيام الأسبوع"></div>
         </div>
         <div class="board-scroll" id="board"><table aria-label="جدول الشفتات الأسبوعي"><thead id="table-head"></thead><tbody id="table-body"></tbody></table><div class="empty-results" id="empty-results" hidden>لا يوجد عمال يطابقون خيارات البحث.</div></div>
@@ -216,7 +223,8 @@
     const makeShift = (start,end,site,department,breakMinutes=30) => ({start,end,site,department,breakMinutes});
     const work = (...periods) => ({state:'work',periods});
     const rest = () => ({state:'rest',periods:[]});
-    const leave = () => ({state:'leave',periods:[]});
+    const leaveTypes = ['إجازة سنوية','إجازة مرضية','إجازة اضطرارية','إجازة بدون راتب','إجازة رسمية','إجازة أخرى'];
+    const leave = (leaveType='إجازة سنوية') => ({state:'leave',leaveType,periods:[]});
     const standard = (site='foodozo',department='تشغيل المطاعم') => work(makeShift('08:30','18:00',site,department));
     const evening = (site='foodozo',department='المطبخ') => work(makeShift('15:30','01:00',site,department));
     const workers = [
@@ -225,8 +233,9 @@
       {id:'1169',name:'محمد كمال',role:'مساعد مطبخ',initials:'م ك',base:'hum',color:'#f2eadd',days:[evening('hum'),evening('hum'),evening('hum'),evening('hum'),rest(),evening('foodozo'),evening('hum')]},
       {id:'DEMO-04',name:'سيف الإسلام',role:'باريستا',initials:'س إ',base:'coffee',color:'#eae8f4',days:[evening('coffee','المقهى'),rest(),evening('coffee','المقهى'),evening('coffee','المقهى'),evening('coffee','المقهى'),evening('coffee','المقهى'),evening('coffee','المقهى')]},
       {id:'DEMO-05',name:'نور علام',role:'مساعد مطبخ',initials:'ن ع',base:'foodozo',color:'#e7eef0',days:[rest(),standard('foodozo','المطبخ'),standard('foodozo','المطبخ'),work(),standard('hum','المطبخ'),evening('foodozo'),standard('foodozo','المطبخ')]},
-      {id:'DEMO-06',name:'روبل ميا',role:'باريستا',initials:'ر م',base:'coffee',color:'#f2e8e9',days:[standard('coffee','المقهى'),standard('coffee','المقهى'),standard('coffee','المقهى'),leave(),leave(),rest(),standard('coffee','المقهى')]}
+      {id:'DEMO-06',name:'روبل ميا',role:'باريستا',initials:'ر م',base:'coffee',color:'#f2e8e9',days:[standard('coffee','المقهى'),standard('coffee','المقهى'),standard('coffee','المقهى'),leave('إجازة سنوية'),leave('إجازة مرضية'),rest(),standard('coffee','المقهى')]}
     ];
+    workers[1].days[0].periods[0].departure={time:'15:00',approved:true};
     let weekStart = initialWeek;
     let view = matchMedia('(max-width:800px)').matches ? 'day' : 'week';
     let selectedDay = 1;
@@ -277,6 +286,14 @@
       const selectedSites=filteredSites.filter(site=>!$('site-filter').value||site.id===$('site-filter').value);
       setOptions($('department-filter'),[...new Set(selectedSites.flatMap(site=>site.departments))],'كل الأقسام');
     }
+    function departureNotice(period) {
+      const notice=document.createElement('span');notice.className='departure-notice';
+      const title=document.createElement('strong');title.textContent='مغادرة باستئذان';
+      const detail=document.createElement('span');
+      const time=document.createElement('bdi');time.dir='ltr';time.textContent=period.departure.time;
+      detail.append(document.createTextNode('غادر '),time,document.createTextNode(period.departure.approved?' · معتمد ✓':' · بانتظار الاعتماد'));
+      notice.append(title,detail);return notice;
+    }
     function createShift(worker,index,period,split) {
       const button=document.createElement('button');
       button.type='button';
@@ -290,8 +307,11 @@
       time.textContent=period.start+' — '+period.end+(period.end<period.start?' (+1)':'');
       const place=document.createElement('span');place.className='place';place.textContent=site.name;
       const department=document.createElement('span');department.className='department';department.textContent=period.department;
-      button.append(heading,time,place,department);
-      button.setAttribute('aria-label','تعديل '+worker.name+' يوم '+weekdays[index]+'، '+time.textContent+'، '+site.name+'، '+period.department);
+      button.append(heading);
+      if(period.departure){const caption=document.createElement('span');caption.className='planned-caption';caption.textContent='الدوام المخطط';button.append(caption);}
+      button.append(time,place,department);
+      if(period.departure)button.append(departureNotice(period));
+      button.setAttribute('aria-label','تعديل '+worker.name+' يوم '+weekdays[index]+'، '+time.textContent+'، '+site.name+'، '+period.department+(period.departure?'، مغادرة باستئذان '+period.departure.time:''));
       button.addEventListener('click',()=>openEditor(worker,index));
       return button;
     }
@@ -341,11 +361,11 @@
             if(day.state==='rest'||day.state==='leave'){
               button.className='shift '+day.state;
               const icon=document.createElement('span');icon.className='state-icon';icon.ariaHidden='true';icon.textContent=day.state==='rest'?'−':'✓';
-              const label=document.createElement('span');label.textContent=day.state==='rest'?'راحة أسبوعية':'إجازة معتمدة';button.append(icon,label);
+              const label=document.createElement('span');label.textContent=day.state==='rest'?'راحة أسبوعية':day.leaveType||'إجازة أخرى';button.append(icon,label);
             }else{
               button.className='empty-shift';const plus=document.createElement('span');plus.className='plus';plus.textContent='+';button.append(plus,document.createTextNode('إضافة شفت'));
             }
-            button.setAttribute('aria-label','تعديل '+worker.name+' يوم '+weekdays[index]);
+            button.setAttribute('aria-label','تعديل '+worker.name+' يوم '+weekdays[index]+(day.state==='leave'?'، '+(day.leaveType||'إجازة أخرى'):day.state==='rest'?'، راحة أسبوعية':''));
             button.addEventListener('click',()=>openEditor(worker,index));cell.append(button);
           }
           row.append(cell);
@@ -366,7 +386,11 @@
     function changeWeek(delta) {
       const date=dateAt(delta*7);const newWeek=dateKey(date);
       weekData.set(weekStart,structuredClone(workers.map(worker=>worker.days)));
-      if(!weekData.has(newWeek)) weekData.set(newWeek,structuredClone(weekData.get(initialWeek)));
+      if(!weekData.has(newWeek)){
+        const plannedDays=structuredClone(weekData.get(initialWeek));
+        plannedDays.forEach(days=>days.forEach(day=>day.periods.forEach(period=>delete period.departure)));
+        weekData.set(newWeek,plannedDays);
+      }
       weekStart=newWeek;
       workers.forEach((worker,index)=>worker.days=structuredClone(weekData.get(weekStart)[index]));
       submitted=false;render();
@@ -381,6 +405,11 @@
       $('periods').replaceChildren();
       document.querySelectorAll('[data-state]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.state===draft.state)));
       $('add-period').hidden=draft.state!=='work'||draft.periods.length>=2;
+      if(draft.state==='leave'){
+        draft.leaveType=draft.leaveType||leaveTypes[0];
+        const fields=document.createElement('div');fields.className='fields leave-fields';
+        fields.append(formSelect('نوع الإجازة',leaveTypes,draft.leaveType,type=>draft.leaveType=type));$('periods').append(fields);
+      }
       if(draft.state!=='work'){updateTotal();return;}
       draft.periods.forEach((period,index)=>{
         const section=document.createElement('section');section.className='period-form';
@@ -402,7 +431,7 @@
         }));
         fields.append(formSelect('القسم',site.departments,period.department,department=>period.department=department));
         fields.append(formSelect('الراحة',[{id:'0',label:'بدون راحة'},{id:'30',label:'30 دقيقة'}],String(period.breakMinutes),minutes=>{period.breakMinutes=Number(minutes);updateTotal();}));
-        section.append(fields);$('periods').append(section);
+        section.append(fields);if(period.departure)section.append(departureNotice(period));$('periods').append(section);
       });
       updateTotal();
     }

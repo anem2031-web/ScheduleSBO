@@ -56,7 +56,7 @@ describe("read-only biometric source page", () => {
     const result = await readBiometricSourcePage({ afterId: "100" }, { env, fetchFn });
     expect(result).toEqual({ configured: true, items: [{ id: "a".repeat(64), pin: "1", employeeId: "W10",
       nameAr: "عامل", nameEn: "Worker", nameUr: null, deviceName: "SpeedFace", eventType: "check_in", eventTimeUtc: time }],
-      nextCursor: "112", hasMore: true });
+      nextCursor: "112", pageStartCursor: "100", hasMore: true });
     const [punchUrl, options] = fetchFn.mock.calls[0];
     expect(String(punchUrl)).toBe("https://fingerprint-production-c9df.up.railway.app/api/v1/source-punches?after_id=100&limit=100");
     expect(options).toMatchObject({ method: "GET", redirect: "error", cache: "no-store",
@@ -80,6 +80,7 @@ describe("read-only biometric source page", () => {
     const result = await readBiometricSourcePage({}, { env, fetchFn });
     expect(result.items[0].employeeId).toBe("W10");
     expect(result.nextCursor).toBe("10");
+    expect(result.pageStartCursor).toBe("9");
     expect(String(fetchFn.mock.calls[1][0])).toContain("after_id=9");
   });
 

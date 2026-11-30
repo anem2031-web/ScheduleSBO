@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -12,9 +12,16 @@ function BiometricSourcePanel() {
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   const [afterId, setAfterId] = useState("0");
   const [previousCursors, setPreviousCursors] = useState<string[]>([]);
+  const utils = trpc.useUtils();
   const query = trpc.attendance.biometricSourcePage.useQuery(
     { afterId },
-    { retry: false },
+    {
+      retry: false,
+      staleTime: 1_000,
+      refetchInterval: result => result.state.data?.configured && !result.state.data.hasMore
+        && !result.state.error ? 15_000 : false,
+      refetchIntervalInBackground: false,
+    },
   );
   const items = query.data?.items ?? [];
   const nextCursor = query.data?.nextCursor;
@@ -22,6 +29,25 @@ function BiometricSourcePanel() {
     query.data?.configured && query.data.hasMore &&
     typeof nextCursor === "string" && /^[1-9]\d{0,19}$/.test(nextCursor) && nextCursor !== afterId,
   );
+  const scanning = Boolean(!query.error && query.data?.configured && !items.length && canGoNext);
+  useEffect(() => {
+    if (!query.isSuccess || query.isFetching || !query.data.configured) return;
+    const data = query.data;
+    const resume = data.items.length ? data.pageStartCursor : data.hasMore ? data.nextCursor : undefined;
+    if (!resume || !/^[1-9]\d{0,19}$/.test(resume) || BigInt(resume) <= BigInt(afterId)) return;
+    // Keep refreshes at the matching source batch instead of rescanning all older movements.
+    if (data.items.length) utils.attendance.biometricSourcePage.setData({ afterId: resume }, data);
+    setAfterId(resume);
+  }, [query.isSuccess, query.isFetching, query.data, afterId, utils]);
+  const refresh = () => {
+    setPreviousCursors([]);
+    if (afterId === "0") {
+      void query.refetch();
+    } else {
+      void utils.attendance.biometricSourcePage.invalidate({ afterId: "0" });
+      setAfterId("0");
+    }
+  };
   const movementLabels = {
     check_in: text("دخول", "Check-in", "آمد"),
     check_out: text("خروج", "Check-out", "روانگی"),
@@ -56,12 +82,12 @@ function BiometricSourcePanel() {
     <Card dir={language === "en" ? "ltr" : "rtl"}>
       <CardContent className="space-y-4 pt-6">
         <div className="flex items-center justify-end">
-          <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          <Button variant="outline" disabled={query.isFetching || scanning} onClick={refresh}>
             {query.isFetching ? text("جارٍ التحديث…", "Refreshing…", "تازہ ہو رہا ہے…") : text("تحديث", "Refresh", "تازہ کریں")}
           </Button>
         </div>
 
-        {query.isLoading ? (
+        {query.isLoading || scanning ? (
           <p role="status" className="py-8 text-center text-sm text-muted-foreground">
             {text("جارٍ تحميل الحركات…", "Loading movements…", "اندراجات لوڈ ہو رہے ہیں…")}
           </p>

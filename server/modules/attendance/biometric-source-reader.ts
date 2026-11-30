@@ -25,6 +25,7 @@ export interface BiometricSourcePage {
     eventTimeUtc: string;
   }>;
   nextCursor: string;
+  pageStartCursor?: string;
   hasMore: boolean;
 }
 
@@ -299,6 +300,7 @@ export async function readBiometricSourcePage(
     const stopScanningAt = Date.now() + 7_000;
     const links = new Map((await options.resolveLinks(streamId)).map(link => [link.identityId, link]));
     let nextCursor = afterId;
+    let pageStartCursor: string | undefined;
     let hasMore = links.size > 0;
     const items: BiometricSourcePage["items"] = [];
     for (let scan = 0; hasMore && scan < MAX_PUNCH_PAGES; scan++) {
@@ -317,6 +319,7 @@ export async function readBiometricSourcePage(
         // Older punches on a reassigned enrollment must not appear under its new worker.
         const eventUtc = punch.eventTimeUtc.replace(/(?:\.(\d+))?Z$/, (_, fraction = "") => `.${fraction.padEnd(6, "0")}Z`);
         if (link.eventFloorUtc && eventUtc < link.eventFloorUtc) continue;
+        pageStartCursor ??= nextCursor;
         items.push({
           id: punch.sourceEventId, pin: link.pin, deviceName: link.deviceName,
           employeeId: link.employeeId, nameAr: link.nameAr, nameEn: link.nameEn, nameUr: link.nameUr,
@@ -327,7 +330,8 @@ export async function readBiometricSourcePage(
       hasMore = page.hasMore;
       if (items.length || Date.now() >= stopScanningAt) break;
     }
-    return { configured: true, items, nextCursor, hasMore };
+    return { configured: true, items, nextCursor, hasMore,
+      ...(pageStartCursor === undefined ? {} : { pageStartCursor }) };
   });
   return result ?? { configured: false, items: [], nextCursor: afterId, hasMore: false };
 }
