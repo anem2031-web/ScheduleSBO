@@ -1,0 +1,123 @@
+/** Read-only operational view. Scheduled times and observed attendance stay separate. */
+export type ShiftAttendanceStatus =
+  | "scheduled" | "active" | "completed" | "incomplete"
+  | "needs_review" | "unavailable" | "not_recorded";
+
+export interface ShiftAttendanceView {
+  status: ShiftAttendanceStatus;
+  source: "biometric" | "attendance" | null;
+  checkInUtc: string | null;
+  checkOutUtc: string | null;
+  actualMinutes: number | null;
+  lateMinutes: number | null;
+  earlyMinutes: number | null;
+  extraMinutes: number | null;
+  /** Machine-readable issues; they never imply an approved absence or attendance decision. */
+  issues: string[];
+  /** References to observed source movements/records, limited to the authorized worker. */
+  eventIds?: string[];
+}
+
+export interface ShiftOvertimeView {
+  id: number;
+  kind: "planned" | "actual";
+  status: "pending_supervisor" | "pending_hr" | "approved" | "rejected" | "reopened" | "pending";
+  requestedMinutes: number;
+  approvedMinutes: number | null;
+}
+
+export interface ShiftPermissionView {
+  id: number;
+  startTime: string;
+  endTime: string;
+  mode: "excused" | "make_up" | null;
+  minutes: number;
+}
+
+export interface ShiftMovementView {
+  id: string;
+  eventType: "check_in" | "check_out" | "break_out" | "break_in" | "overtime_in" | "overtime_out";
+  eventTimeUtc: string;
+}
+
+export interface ShiftPeriodView {
+  id: number;
+  supervisorId: number;
+  supervisorName: string;
+  startTime: string;
+  endTime: string;
+  breakMinutes: number;
+  plannedMinutes: number;
+  status: string;
+  costCenterId: number | null;
+  locationId: number | null;
+  departmentId: number | null;
+  jobTitleId: number | null;
+  costCenter: string;
+  locationName: string;
+  departmentName: string;
+  jobTitleName: string | null;
+  attendance: ShiftAttendanceView;
+  overtime: ShiftOvertimeView[];
+}
+
+export interface ShiftDayView {
+  date: string;
+  kind: "work" | "weekly_rest" | "leave" | "holiday" | "unplanned";
+  label: string | null;
+  calendarCode: string | null;
+  annualLeaveDay: number | null;
+  periods: ShiftPeriodView[];
+  permissions: ShiftPermissionView[];
+  unmatchedPunches: number;
+  /** Original observations for reviewing days without a planned period. */
+  movements?: ShiftMovementView[];
+  movementCount?: number;
+  /** Official day-level records; these must not be inferred from missing movements. */
+  recordedDayStates?: { id: number; status: "absent" | "excused" }[];
+}
+
+export interface ShiftsWorkerView {
+  id: number;
+  employeeId: string;
+  name: string;
+  nameEn?: string | null;
+  nameUr?: string | null;
+  departmentName: string;
+  jobTitleName: string;
+  requiredDailyMinutes: number | null;
+  plannedMinutes: number;
+  actualMinutes: number | null;
+  days: ShiftDayView[];
+}
+
+export interface ShiftsBoardInput {
+  weekStart: string;
+  center?: string;
+  locationId?: number;
+  departmentId?: number;
+  search?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export interface ShiftsBoardView {
+  weekStart: string;
+  weekEnd: string;
+  totalWorkers: number;
+  offset: number;
+  limit: number;
+  filters: {
+    centers: { id: number; name: string }[];
+    locations: { id: number; name: string }[];
+    departments: { id: number; name: string }[];
+  };
+  workers: ShiftsWorkerView[];
+  sources: {
+    biometric: "ready" | "not_configured" | "unavailable" | "partial" | "restricted";
+    attendance: "ready" | "restricted" | "unavailable";
+    overtime: "ready" | "restricted" | "unavailable";
+    biometricMessage?: string;
+  };
+  updatedAtUtc: string;
+}

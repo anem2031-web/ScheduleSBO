@@ -27,6 +27,7 @@ import { format } from "date-fns";
 import { toast } from "sonner";
 import { localizedName } from "@/lib/localized-data";
 import BiometricSourcePanel from "@/features/attendance/components/BiometricSourcePanel";
+import { workspaceEntry } from "@/lib/workspace-entry";
 
 /**
  * صفحة الحضور والانصراف
@@ -48,9 +49,10 @@ export default function Attendance() {
   };
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split("T")[0]);
+  const [entry] = useState(() => workspaceEntry(window.location.search));
+  const [selectedDate, setSelectedDate] = useState(() => entry.date ?? new Date().toISOString().split("T")[0]);
   const [currentTime, setCurrentTime] = useState(new Date());
-  const [selectedWorkerId, setSelectedWorkerId] = useState<string>("");
+  const [selectedWorkerId, setSelectedWorkerId] = useState<string>(() => entry.workerId ? String(entry.workerId) : "");
   const [editingRecord, setEditingRecord] = useState<any | null>(null);
   const [correctedCheckIn, setCorrectedCheckIn] = useState("");
   const [correctedCheckOut, setCorrectedCheckOut] = useState("");

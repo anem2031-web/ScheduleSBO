@@ -36,6 +36,23 @@ const fetchPages = (...pages: unknown[]) => {
   return fetchFn;
 };
 
+describe("opt-in bounded operational collection",()=>{
+  it("returns cursor progress after a bounded page with no matching worker events",async()=>{
+    const fetchFn=fetchPages(page([punch("9")],"100",true));
+    const result=await readBiometricSourcePage({}, {env,fetchFn,maxScanPages:1,collectPages:true});
+    expect(result).toMatchObject({items:[],nextCursor:"100",hasMore:true});expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+  it("collects matching movements across pages only when explicitly requested",async()=>{
+    const fetchFn=fetchPages(page([punch()],"1",true),page([punch("1",{sourceEventId:"b".repeat(64),eventType:"check_out",rawState:"1"})],"2",false));
+    const result=await readBiometricSourcePage({}, {env,fetchFn,maxScanPages:2,collectPages:true});
+    expect(result.items).toHaveLength(2);expect(result.nextCursor).toBe("2");expect(result.hasMore).toBe(false);
+  });
+  it("rejects unbounded or invalid scan options before source access",async()=>{
+    const fetchFn=vi.fn<typeof fetch>();for(const maxScanPages of [0,41,1.5])await expect(readBiometricSourcePage({}, {env,fetchFn,maxScanPages})).rejects.toMatchObject({code:"SOURCE_RESPONSE_INVALID"});
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+});
+
 describe("read-only biometric source page", () => {
   it("reports unconfigured only when both server settings are absent", async () => {
     const fetchFn = vi.fn<typeof fetch>();

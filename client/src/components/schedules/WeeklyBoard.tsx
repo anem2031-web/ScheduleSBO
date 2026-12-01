@@ -45,6 +45,7 @@ import { PeriodDestinationEditor } from "./PeriodDestinationEditor";
 import { useLanguage } from "@/lib/i18n";
 import { directPeriod, EMPTY_DESTINATIONS } from "./period-destination";
 import { invalidWhatsAppPreview } from "./whatsapp-preview-gating";
+import { workspaceEntry } from "@/lib/workspace-entry";
 export type { BoardWorker, BoardAssignment } from "./weekly-board-model";
 import type { BoardWorker, BoardAssignment } from "./weekly-board-model";
 
@@ -61,7 +62,9 @@ export function WeeklyBoard() {
     : ["اتوار", "پیر", "منگل", "بدھ", "جمعرات", "جمعہ", "ہفتہ"][index];
   const { user } = useAuth();
   const utils = trpc.useUtils();
-  const [weekStart, setWeekStart] = useState(() => sundayOf(riyadhToday()));
+  const [entry] = useState(() => workspaceEntry(window.location.search));
+  const [weekStart, setWeekStart] = useState(() => entry.weekStart ?? sundayOf(riyadhToday()));
+  const [focusedWorkerId, setFocusedWorkerId] = useState(entry.workerId);
   const [center, setCenter] = useState("");
   const [search, setSearch] = useState("");
   const [querySearch, setQuerySearch] = useState("");
@@ -108,7 +111,7 @@ export function WeeklyBoard() {
     refetch: refreshBoard,
   } = trpc.schedules.getWeeklyBoardPage.useQuery({
     weekStart, center: center || undefined, search: querySearch || undefined,
-    offset, limit: PAGE_SIZE,
+    offset, limit: PAGE_SIZE, workerIds: focusedWorkerId ? [focusedWorkerId] : undefined,
   });
   const canEdit =
     permits(user?.permissions ?? [], "schedule:update") ||
@@ -475,6 +478,10 @@ export function WeeklyBoard() {
           )}
         </CardContent>
       </Card>
+      {focusedWorkerId && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted p-3 text-sm">
+        <span>{text("عرض جدول العامل رقم", "Schedule focused on worker", "کارکن کا شیڈول دکھایا جا رہا ہے")} {normalizeDigits(String(focusedWorkerId))}</span>
+        <Button size="sm" variant="outline" disabled={Object.keys(drafts).length > 0 || save.isPending || copying} onClick={() => { setFocusedWorkerId(undefined); setOffset(0); setSelectedWorkers([]); setSelectedDates([]); }}>{text("عرض جميع العمال", "Show all workers", "تمام کارکن دکھائیں")}</Button>
+      </div>}
       {error || queryError ? (
         <div
           role="alert"

@@ -1,0 +1,475 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("../schedules/schedules.read-model", () => ({
+  getOperationalShiftsPage: vi.fn(),
+}));
+vi.mock("../attendance/attendance.read-model", () => ({
+  listAttendanceForWorkers: vi.fn(),
+  readShiftsBiometricEvidence: vi.fn(),
+}));
+vi.mock("../overtime/overtime.read-model", () => ({
+  readShiftsOvertime: vi.fn(),
+}));
+import { getShiftsBoard } from "./shifts.service";
+const date = "2026-11-29";
+const worker = {
+  id: 7,
+  employeeId: "E7",
+  name: "عامل",
+  nameEn: "Worker",
+  nameUr: "کارکن",
+  departmentName: "الصيانة",
+  jobTitleName: "فني",
+  requiredDailyMinutes: 540,
+  weeklyRestDay: 5,
+  permissions: [
+    {
+      id: 90,
+      workDate: date,
+      startTime: "15:00",
+      endTime: "18:00",
+      mode: "excused",
+      minutes: 180,
+    },
+  ],
+  supervisors: [{ id: 12, effectiveFrom: date, effectiveTo: null }],
+  calendar: [{ date: "2026-11-30", code: "SICK_LEAVE", label: "إجازة مرضية" }],
+};
+const assignment = {
+  id: 1,
+  workerId: 7,
+  workDate: date,
+  supervisorId: 12,
+  supervisorName: "مشرف",
+  startTime: "08:30",
+  endTime: "18:00",
+  plannedMinutes: 540,
+  breakMinutes: 30,
+  status: "planned",
+  costCenterId: 1,
+  locationId: 11,
+  departmentId: 5,
+  jobTitleId: null,
+  costCenter: "مركز",
+  locationName: "موقع",
+  departmentName: "قسم",
+  jobTitleName: "مهمة غير محددة",
+};
+const instant = (clock: string, day = date) =>
+  new Date(`${day}T${clock}:00+03:00`).toISOString();
+function fixture() {
+  const board = {
+    weekStart: date,
+    weekEnd: "2026-12-05",
+    offset: 0,
+    limit: 32,
+    totalWorkers: 1,
+    workers: [structuredClone(worker)],
+    assignments: [{ ...assignment }],
+    destinations: {
+      centers: [
+        { id: 1, code: "ONE", nameAr: "مركز" },
+        { id: 2, code: "TWO", nameAr: "آخر" },
+      ],
+      locations: [
+        { id: 11, nameAr: "موقع" },
+        { id: 22, nameAr: "آخر" },
+      ],
+      departments: [
+        { id: 5, nameAr: "قسم" },
+        { id: 6, nameAr: "آخر" },
+      ],
+      branchLocations: [
+        { branchId: 1, locationId: 11 },
+        { branchId: 2, locationId: 22 },
+      ],
+      locationDepartments: [
+        { locationId: 11, departmentId: 5 },
+        { locationId: 22, departmentId: 6 },
+      ],
+    },
+  };
+  const deps = {
+    board: vi.fn().mockResolvedValue(board),
+    attendance: vi.fn().mockResolvedValue([]),
+    biometric: vi.fn().mockResolvedValue({
+      state: "not_configured",
+      items: [],
+      linkedEmployeeIds: [],
+    }),
+    overtime: vi.fn().mockResolvedValue([]),
+    now: () => Date.parse("2026-12-01T12:00:00Z"),
+  };
+  return {
+    board,
+    deps,
+    read: (actor: any = { id: 1, role: "admin" }, extra: any = {}) =>
+      getShiftsBoard(actor, { weekStart: date, ...extra }, deps as never),
+  };
+}
+describe("integrated Shifts read model", () => {
+  it("reuses authorized paging before evidence, uses scoped worker IDs and includes language names", async () => {
+    const { deps, read } = fixture();
+    const board = await read(undefined, { offset: 32, search: "عامل" });
+    expect(deps.board).toHaveBeenCalledWith({ id: 1, role: "admin" }, date, {
+      weekStart: date,
+      offset: 32,
+      search: "عامل",
+    });
+    expect(deps.attendance).toHaveBeenCalledWith(
+      [7],
+      "2026-11-28",
+      "2026-12-06",
+    );
+    expect(board.workers[0]).toMatchObject({
+      nameEn: "Worker",
+      nameUr: "کارکن",
+      plannedMinutes: 540,
+      actualMinutes: null,
+    });
+    expect(board.workers[0].days[0].periods[0].attendance.status).toBe(
+      "unavailable",
+    );
+  });
+  it("keeps approved permission separate from evidence of departure and classifies leave/rest by code", async () => {
+    const { read } = fixture();
+    const result = await read();
+    expect(result.workers[0].days[0].permissions).toHaveLength(1);
+    expect(
+      result.workers[0].days[0].periods[0].attendance.checkOutUtc,
+    ).toBeNull();
+    expect(result.workers[0].days[1]).toMatchObject({
+      kind: "leave",
+      calendarCode: "SICK_LEAVE",
+      label: "إجازة مرضية",
+    });
+    expect(result.workers[0].days[5].kind).toBe("weekly_rest");
+  });
+  it("never reads or exposes attendance/overtime for schedule-only permission", async () => {
+    const { deps, read } = fixture();
+    const result = await read({
+      id: 12,
+      role: "supervisor",
+      permissions: ["schedule:read"],
+    });
+    expect(deps.attendance).not.toHaveBeenCalled();
+    expect(deps.biometric).not.toHaveBeenCalled();
+    expect(deps.overtime).not.toHaveBeenCalled();
+    expect(result.sources).toMatchObject({
+      biometric: "restricted",
+      attendance: "restricted",
+      overtime: "restricted",
+    });
+    expect(result.workers[0].days[0].periods[0].attendance).toMatchObject({
+      checkInUtc: null,
+      eventIds: [],
+      issues: ["attendance_restricted"],
+    });
+  });
+  it("uses authoritative attendance even when the biometric reader is disabled", async () => {
+    const { deps, read } = fixture();
+    deps.attendance.mockResolvedValue([
+      {
+        id: 3,
+        workerId: 7,
+        attendanceDate: date,
+        checkInTime: instant("08:30"),
+        checkOutTime: instant("15:00"),
+      },
+    ]);
+    const result = await read();
+    expect(result.workers[0].days[0].periods[0].attendance).toMatchObject({
+      source: "attendance",
+      actualMinutes: 390,
+      earlyMinutes: 180,
+    });
+  });
+  it("redacts a supervisor's attendance outside the effective worker-link dates", async () => {
+    const { board, deps, read } = fixture();
+    board.workers[0].supervisors[0].effectiveFrom = "2026-11-30";
+    deps.attendance.mockResolvedValue([
+      {
+        id: 3,
+        workerId: 7,
+        attendanceDate: date,
+        checkInTime: instant("08:30"),
+        checkOutTime: instant("15:00"),
+      },
+    ]);
+    const result = await read({
+      id: 12,
+      role: "supervisor",
+      permissions: ["schedule:read", "attendance:read", "overtime:read"],
+    });
+    expect(result.workers[0].days[0].periods[0].attendance).toMatchObject({
+      source: null,
+      actualMinutes: null,
+      eventIds: [],
+      issues: ["attendance_out_of_scope"],
+    });
+  });
+  it("rejects incompatible filter hierarchy before any source data is read", async () => {
+    const { read, deps } = fixture();
+    await expect(
+      read(undefined, { center: "1", locationId: 22 }),
+    ).rejects.toThrow("نطاق");
+    expect(deps.attendance).not.toHaveBeenCalled();
+    expect(deps.biometric).not.toHaveBeenCalled();
+  });
+  it("returns dependent filter metadata and matching period destinations", async () => {
+    const { read } = fixture();
+    const result = await read(undefined, { center: "1", locationId: 11 });
+    expect(result.filters.locations).toEqual([{ id: 11, name: "موقع" }]);
+    expect(result.filters.departments).toEqual([{ id: 5, name: "قسم" }]);
+    expect(result.workers[0].days[0].periods[0].jobTitleName).toBeNull();
+  });
+  it("does not attribute biometric observations by a duplicated employee number", async () => {
+    const { board, deps, read } = fixture();
+    board.workers.push({ ...structuredClone(worker), id: 8 });
+    deps.biometric.mockResolvedValue({
+      state: "ready",
+      linkedEmployeeIds: ["E7"],
+      items: [
+        {
+          id: "i",
+          employeeId: "E7",
+          eventType: "check_in",
+          eventTimeUtc: instant("08:30"),
+        },
+        {
+          id: "o",
+          employeeId: "E7",
+          eventType: "check_out",
+          eventTimeUtc: instant("18:00"),
+        },
+      ],
+    });
+    const result = await read();
+    expect(result.workers[0].days[0].periods[0].attendance).toMatchObject({
+      source: null,
+      actualMinutes: null,
+      issues: ["ambiguous_worker_identity"],
+    });
+  });
+  it("keeps source failures distinct from missing punches", async () => {
+    const { deps, read } = fixture();
+    deps.attendance.mockRejectedValue(new Error("offline"));
+    deps.overtime.mockRejectedValue(new Error("offline"));
+    deps.biometric.mockResolvedValue({
+      state: "unavailable",
+      items: [],
+      linkedEmployeeIds: [],
+    });
+    const result = await read();
+    expect(result.sources).toMatchObject({
+      biometric: "unavailable",
+      attendance: "unavailable",
+      overtime: "unavailable",
+    });
+    expect(
+      result.workers[0].days[0].periods[0].attendance.actualMinutes,
+    ).toBeNull();
+  });
+  it("exposes original scoped observations on an unscheduled day without inventing a shift", async () => {
+    const { board, deps, read } = fixture();
+    board.assignments = [];
+    deps.biometric.mockResolvedValue({
+      state: "ready",
+      linkedEmployeeIds: ["E7"],
+      items: [
+        {
+          id: "i",
+          employeeId: "E7",
+          eventType: "check_in",
+          eventTimeUtc: instant("08:30", "2026-12-01"),
+          pin: "secret identity",
+          deviceName: "secret device",
+        },
+        {
+          id: "o",
+          employeeId: "E7",
+          eventType: "check_out",
+          eventTimeUtc: instant("10:00", "2026-12-01"),
+          pin: "secret identity",
+          deviceName: "secret device",
+        },
+      ],
+    });
+    const result = await read();
+    const day = result.workers[0].days[2];
+    expect(day).toMatchObject({
+      kind: "unplanned",
+      periods: [],
+      movementCount: 2,
+      unmatchedPunches: 2,
+    });
+    expect(day.movements).toEqual([
+      {
+        id: "i",
+        eventType: "check_in",
+        eventTimeUtc: instant("08:30", "2026-12-01"),
+      },
+      {
+        id: "o",
+        eventType: "check_out",
+        eventTimeUtc: instant("10:00", "2026-12-01"),
+      },
+    ]);
+    expect(JSON.stringify(day)).not.toContain("secret");
+    expect(result.workers[0].actualMinutes).toBeNull();
+  });
+  it("caps a day movement list and includes its full count", async () => {
+    const { deps, read } = fixture();
+    deps.biometric.mockResolvedValue({
+      state: "ready",
+      linkedEmployeeIds: ["E7"],
+      items: Array.from({ length: 101 }, (_, id) => ({
+        id: String(id),
+        employeeId: "E7",
+        eventType: "check_in",
+        eventTimeUtc: instant("08:30"),
+      })),
+    });
+    const day = (await read()).workers[0].days[0];
+    expect(day.movements).toHaveLength(100);
+    expect(day.movementCount).toBe(101);
+  });
+  it("omits raw movements for schedule-only permission and outside supervisor assignment dates", async () => {
+    const { board, deps, read } = fixture();
+    deps.biometric.mockResolvedValue({
+      state: "ready",
+      linkedEmployeeIds: ["E7"],
+      items: [
+        {
+          id: "i",
+          employeeId: "E7",
+          eventType: "check_in",
+          eventTimeUtc: instant("08:30"),
+        },
+      ],
+    });
+    expect(
+      (
+        await read({
+          id: 12,
+          role: "supervisor",
+          permissions: ["schedule:read"],
+        })
+      ).workers[0].days[0],
+    ).not.toHaveProperty("movements");
+    board.workers[0].supervisors[0].effectiveFrom = "2026-11-30";
+    expect(
+      (
+        await read({
+          id: 12,
+          role: "supervisor",
+          permissions: ["schedule:read", "attendance:read"],
+        })
+      ).workers[0].days[0],
+    ).not.toHaveProperty("movements");
+  });
+  it("explains an unlinked worker while preserving valid stored attendance fallback", async () => {
+    const { deps, read } = fixture();
+    deps.biometric.mockResolvedValue({
+      state: "ready",
+      linkedEmployeeIds: [],
+      items: [],
+    });
+    expect(
+      (await read()).workers[0].days[0].periods[0].attendance.issues,
+    ).toContain("biometric_worker_unlinked");
+    deps.attendance.mockResolvedValue([
+      {
+        id: 7,
+        workerId: 7,
+        attendanceDate: date,
+        checkInTime: instant("08:30"),
+        checkOutTime: instant("18:00"),
+      },
+    ]);
+    expect(
+      (await read()).workers[0].days[0].periods[0].attendance,
+    ).toMatchObject({ source: "attendance", status: "completed", issues: [] });
+  });
+  it("keeps official timeless day decisions separate and flags only conflicting observed periods", async () => {
+    const { board, deps, read } = fixture();
+    deps.now=()=>Date.parse("2026-12-02T12:00:00Z");
+    board.assignments.push({ ...assignment, id: 2, workDate: "2026-12-01" });
+    deps.attendance.mockResolvedValue([
+      {
+        id: 50,
+        workerId: 7,
+        attendanceDate: "2026-12-01",
+        checkInTime: null,
+        checkOutTime: null,
+        status: "absent",
+      },
+    ]);
+    deps.biometric.mockResolvedValue({
+      state: "ready",
+      linkedEmployeeIds: ["E7"],
+      items: [date, "2026-12-01"].flatMap((day, index) => [
+        {
+          id: `i${index}`,
+          employeeId: "E7",
+          eventType: "check_in",
+          eventTimeUtc: instant("08:30", day),
+        },
+        {
+          id: `o${index}`,
+          employeeId: "E7",
+          eventType: "check_out",
+          eventTimeUtc: instant("18:00", day),
+        },
+      ]),
+    });
+    const result = await read();
+    const days = result.workers[0].days;
+    expect(days[0].periods[0].attendance.status).toBe("completed");
+    expect(days[0].recordedDayStates).toEqual([]);
+    expect(days[2].recordedDayStates).toEqual([{ id: 50, status: "absent" }]);
+    expect(days[2].periods[0].attendance).toMatchObject({
+      status: "needs_review",
+      actualMinutes: null,
+      issues: ["recorded_absence_conflict"],
+    });
+  });
+  it("shows a recorded daily exemption without inventing any shift attendance or exposing it outside scope", async () => {
+    const { board, deps, read } = fixture();
+    deps.attendance.mockResolvedValue([
+      {
+        id: 51,
+        workerId: 7,
+        attendanceDate: date,
+        checkInTime: null,
+        checkOutTime: null,
+        status: "excused",
+      },
+    ]);
+    const day = (await read()).workers[0].days[0];
+    expect(day.recordedDayStates).toEqual([{ id: 51, status: "excused" }]);
+    expect(day.periods[0].attendance).toMatchObject({
+      status: "unavailable",
+      source: null,
+      actualMinutes: null,
+    });
+    board.workers[0].supervisors[0].effectiveFrom = "2026-11-30";
+    expect(
+      (
+        await read({
+          id: 12,
+          role: "supervisor",
+          permissions: ["schedule:read", "attendance:read"],
+        })
+      ).workers[0].days[0],
+    ).not.toHaveProperty("recordedDayStates");
+    expect(
+      (
+        await read({
+          id: 12,
+          role: "supervisor",
+          permissions: ["schedule:read"],
+        })
+      ).workers[0].days[0],
+    ).not.toHaveProperty("recordedDayStates");
+  });
+});

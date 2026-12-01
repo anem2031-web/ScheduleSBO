@@ -304,11 +304,13 @@ export async function readCurrentBiometricIdentity(
 
 export async function readBiometricSourcePage(
   input: z.infer<typeof biometricSourcePageInput>,
-  options: BiometricSourceOptions & { resolveLinks: (streamId: string) => Promise<BiometricWorkerLink[]> },
+  options: BiometricSourceOptions & { resolveLinks: (streamId: string) => Promise<BiometricWorkerLink[]>; maxScanPages?: number; collectPages?: boolean },
 ): Promise<BiometricSourcePage> {
   const parsed = biometricSourcePageInput.safeParse(input);
   if (!parsed.success) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
   const { afterId = "0", dateRange } = parsed.data;
+  const scanPages = options.maxScanPages ?? MAX_PUNCH_PAGES;
+  if (!Number.isInteger(scanPages) || scanPages < 1 || scanPages > MAX_PUNCH_PAGES) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
   const bounds = dateRange && {
     start: operationalDayBounds(dateRange.fromDate).start.toISOString().replace(".000Z", ".000000Z"),
     endExclusive: operationalDayBounds(dateRange.toDate).endExclusive.toISOString().replace(".000Z", ".000000Z"),
@@ -320,7 +322,7 @@ export async function readBiometricSourcePage(
     let pageStartCursor: string | undefined;
     let hasMore = links.size > 0;
     const items: BiometricSourcePage["items"] = [];
-    for (let scan = 0; hasMore && scan < MAX_PUNCH_PAGES; scan++) {
+    for (let scan = 0; hasMore && scan < scanPages; scan++) {
       const punchResult = punchesSchema.safeParse(await read("/api/v1/source-punches", nextCursor, PAGE_SIZE));
       if (!punchResult.success) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
       const page = punchResult.data;
@@ -346,7 +348,7 @@ export async function readBiometricSourcePage(
       }
       nextCursor = page.nextCursor;
       hasMore = page.hasMore;
-      if (items.length || Date.now() >= stopScanningAt) break;
+      if ((!options.collectPages && items.length) || Date.now() >= stopScanningAt) break;
     }
     return { configured: true, items, nextCursor, hasMore,
       ...(pageStartCursor === undefined ? {} : { pageStartCursor }) };

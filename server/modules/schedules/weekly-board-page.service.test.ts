@@ -4,7 +4,7 @@ import { getTableName, type SQL } from "drizzle-orm";
 const mocks = vi.hoisted(() => ({ getDb: vi.fn(), absences: vi.fn() }));
 vi.mock("../../shared/db", () => ({ getDb: mocks.getDb }));
 vi.mock("../leaves/approved-absence", () => ({ approvedAbsencesForWorkers: mocks.absences }));
-import { getWeeklyBoardComplete, getWeeklyBoardExport, getWeeklyBoardPage, normalizeWeeklyPage, weeklyWorkerFilterCondition, weeklyWorkerScopeCondition } from "./weekly-board-page.service";
+import { getOperationalShiftsPage, getWeeklyBoardComplete, getWeeklyBoardExport, getWeeklyBoardPage, normalizeWeeklyPage, weeklyWorkerFilterCondition, weeklyWorkerScopeCondition } from "./weekly-board-page.service";
 const centers = [{ id: 1, code: "FOOD", nameAr: "المطاعم", isActive: true }, { id: 2, code: "OFFICE", nameAr: "الإدارة", isActive: true }];
 const dialect = new MySqlDialect();
 const compile = (condition: SQL) => dialect.sqlToQuery(condition);
@@ -115,5 +115,24 @@ describe("server-paged destination-aware weekly roster", () => {
   it("does not load assignments or calendars for an empty page", async () => {
     const records = fixture([]); const board = await getWeeklyBoardPage({ id: 1, role: "admin" }, week); expect(board.workers).toEqual([]); expect(board.assignments).toEqual([]);
     expect(records.some((record) => ["shift_assignments", "worker_calendar"].includes(record.table))).toBe(false); expect(mocks.absences).not.toHaveBeenCalled();
+  });
+  it("applies operational destination filters together before both pagination and counts",async()=>{
+    const records=fixture();const board=await getOperationalShiftsPage({id:1,role:"admin"},week,{center:"2",locationId:22,departmentId:6,offset:32,limit:32});
+    const reads=records.filter(row=>row.table==="workers");expect(compile(reads[0].condition!)).toEqual(compile(reads[1].condition!));
+    expect(reads[0]).toMatchObject({offset:32,limit:32});const query=compile(reads[0].condition!);
+    expect(query.sql).toContain("`shift_assignments`.`locationId`");expect(query.sql).toContain("`shift_assignments`.`departmentId`");
+    expect(query.params).toContain(22);expect(query.params).toContain(6);expect(board.workers[0].calendar[0].code).toBe("ANNUAL_LEAVE");
+  });
+  it("uses the same uniquely inferred legacy site in operational filtering and returned destinations",async()=>{
+    const records=fixture([{...row,worker:{...row.worker,locationId:null}}],{shift_assignments:[{...assignments[0],locationId:null}]});
+    const board=await getOperationalShiftsPage({id:1,role:"admin"},week,{locationId:22});
+    expect(board.workers[0].locationId).toBe(22);expect(board.assignments[0].locationId).toBe(22);
+    const query=compile(records.find(row=>row.fields?.worker)!.condition!);
+    expect(query.sql).toContain("case when count(*) = 1");expect(query.sql).toContain("`shifts_filter_department`.`departmentId` = `workers`.`departmentId`");
+    expect(query.sql).toContain("`shifts_filter_branch`.`branchId`");
+  });
+  it("leaves legacy planning calendar output unchanged and validates new optional IDs",async()=>{
+    fixture();const board=await getWeeklyBoardPage({id:1,role:"admin"},week);expect(board.workers[0].calendar[0]).not.toHaveProperty("code");
+    for(const input of [{locationId:0},{departmentId:-1},{locationId:1.5}])expect(()=>normalizeWeeklyPage(input)).toThrow();
   });
 });

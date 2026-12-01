@@ -14,6 +14,7 @@ import { WorkerAbsences } from "@/components/leaves/WorkerAbsences";
 import { WorkerOvertime } from "@/components/overtime/WorkerOvertime";
 import { toast } from "sonner";
 import { useLanguage } from "@/lib/i18n";
+import { workspaceEntry } from "@/lib/workspace-entry";
 
 const copy = {
   ar: { title: "المراجعات والاعتمادات", description: "الإجازات والاستئذان وتصحيح الحضور، حسب صلاحيات حسابك. طلبات العمل الإضافي لها صفحة مستقلة.", refresh: "تحديث", forbidden: "هذه الصفحة غير متاحة لصلاحيات حسابك.", corrections: "تصحيحات الحضور", loading: "جارٍ تحميل التصحيحات…", empty: "لا توجد تصحيحات معلقة.", checkIn: "الحضور", checkOut: "الانصراف", reason: "السبب", approve: "اعتماد التصحيح", reject: "رفض التصحيح", approved: "تم اعتماد التصحيح", rejected: "تم رفض التصحيح", approveTitle: "اعتماد تصحيح الحضور", rejectTitle: "رفض تصحيح الحضور", approveDesc: "يُطبق التصحيح ويحفظ قرارك في سجل المراجعة مع القيم الأصلية.", rejectDesc: "اكتب سبب رفض التصحيح.", notes: "ملاحظات (اختياري)", rejection: "سبب الرفض", back: "رجوع", saving: "جارٍ الحفظ…", confirm: "تأكيد القرار" },
@@ -26,6 +27,7 @@ export default function Requests() {
   const text = copy[language];
   const direction = language === "en" ? "ltr" : "rtl";
   const { user } = useAuth();
+  const [focusedWorkerId, setFocusedWorkerId] = useState(() => workspaceEntry(window.location.search).workerId);
   const [review, setReview] = useState<{ id: number; approved: boolean } | null>(null);
   const [notes, setNotes] = useState("");
   const permissions = user?.permissions ?? [];
@@ -44,8 +46,9 @@ export default function Requests() {
   return <DashboardLayout><div dir={direction} className="space-y-6">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-bold">{text.title}</h1><p className="mt-2 text-sm text-muted-foreground">{text.description}</p></div>{allowed && <Button variant="outline" onClick={() => { void Promise.all([utils.leaves.invalidate(), utils.overtime.invalidate(), utils.operations.invalidate()]); }}>{text.refresh}</Button>}</div>
     {!allowed ? <p className="rounded-xl border p-6 text-sm">{text.forbidden}</p> : <>
-      <WorkerAbsences />
-      <WorkerOvertime />
+      {focusedWorkerId && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted p-3 text-sm"><span>{language === "ar" ? "الإجازات والإضافي للعامل رقم" : language === "en" ? "Leave and overtime for worker" : "کارکن کی چھٹیاں اور اوور ٹائم"} {normalizeDigits(String(focusedWorkerId))}</span><Button size="sm" variant="outline" onClick={() => setFocusedWorkerId(undefined)}>{language === "ar" ? "عرض جميع العمال" : language === "en" ? "Show all workers" : "تمام کارکن دکھائیں"}</Button></div>}
+      <WorkerAbsences workerId={focusedWorkerId} />
+      <WorkerOvertime workerId={focusedWorkerId} />
       {canReadCorrections && <Card><CardHeader><CardTitle>{text.corrections}</CardTitle></CardHeader><CardContent className="space-y-3">
         {query.isLoading ? <p className="text-sm">{text.loading}</p> : query.isError ? <p role="alert" className="text-sm text-destructive">{normalizeDigits(query.error.message)}</p> : query.data?.corrections.length === 0 ? <p className="py-5 text-center text-sm text-muted-foreground">{text.empty}</p> : query.data?.corrections.map((row) => <div key={row.id} className="space-y-3 rounded-lg border p-4">
           <p className="font-semibold">{normalizeDigits(row.name)} · {normalizeDigits(row.employeeId)}</p><p className="text-xs text-muted-foreground">{riyadhDateKey(row.attendanceDate)}</p>

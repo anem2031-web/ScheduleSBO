@@ -12,6 +12,7 @@
 | `workers` | العمال، الأقسام، المسميات الوظيفية، الرواتب | router + repository | `shared/rbac` |
 | `attendance` | الحضور والانصراف، التصحيحات، الإحصائيات — **الوحدة المرجعية** ⭐ | router + service + repository + tests | `shared/rbac`, `shared/audit` |
 | `schedules` | الجداول والورديات | router | `shared/rbac`, `shared/audit` |
+| `shifts` | عرض تشغيلي موحد للدوام المخطط والحضور والإجازات والاستئذان والإضافي، مع مطابقة البصمات دون تعديل مصادرها | router + service + matching rules + tests | public read models من `schedules`, `attendance`, `overtime`، وصلاحيات `shared/rbac` |
 | `evaluations` | تقييمات الأداء | router | `shared/rbac`, `shared/audit` |
 | `incentives` | الحوافز والخصومات + القواعد المتقدمة (ملفّا router) | routers | `shared/rbac`, `shared/audit` |
 | `notifications` | الإشعارات الأساسية والمتقدمة (ملفّا router) | routers + repository | `shared/audit` |
@@ -36,6 +37,7 @@
 | `features/ai-assistant/` | مكوّنات المساعد الذكي (AIChatBox) |
 | `features/attendance/` | مكوّنات الحضور (Map للموقع الجغرافي) |
 | `features/auth/` | نموذج تسجيل الدخول المحلي (LoginForm) |
+| `features/shifts/` | صفحة شفتات: العرض الأسبوعي واليومي، فلاتر الخادم، تفاصيل المخطط والحضور، وروابط الإجراءات الحالية |
 | `components/` | المشترك: DashboardLayout, RoleGuard, ErrorBoundary, LanguageSwitcher + `ui/` (shadcn) |
 | `pages/` | صفحات رفيعة مربوطة بالمسارات في `App.tsx` |
 | `lib/` | trpc client, i18n, utils |

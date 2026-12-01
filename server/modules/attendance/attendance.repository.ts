@@ -22,7 +22,7 @@ async function requireDb() {
   return db;
 }
 
-export async function listBiometricWorkerLinks(streamId: string) {
+export async function listBiometricWorkerLinks(streamId: string, workerIds?: number[]) {
   const db = await requireDb();
   const link = workerBiometricLinks;
   const previousName = "previous_biometric_link";
@@ -43,7 +43,17 @@ export async function listBiometricWorkerLinks(streamId: string) {
         AND ${previous.revokedAtUtc} IS NOT NULL
     ) THEN DATE_FORMAT(${link.createdAtUtc}, '%Y-%m-%dT%H:%i:%s.%fZ') END`,
   }).from(link).innerJoin(workers, eq(workers.id, link.workerId))
-    .where(and(eq(link.streamId, streamId), isNotNull(link.activeIdentityId)));
+    .where(and(eq(link.streamId, streamId), isNotNull(link.activeIdentityId), workerIds === undefined ? undefined : workerIds.length ? inArray(link.workerId, workerIds) : sql`1 = 0`));
+}
+
+/** Public, bounded batch read; callers must supply their already authorized worker IDs. */
+export async function listAttendanceForWorkers(workerIds: number[], fromDate: string, toDate: string) {
+  if (!workerIds.length) return [];
+  const db = await requireDb();
+  const rows=await db.select().from(attendance).where(and(inArray(attendance.workerId, workerIds),
+    sql`${attendance.attendanceDate} >= ${fromDate}`, sql`${attendance.attendanceDate} <= ${toDate}`)).orderBy(attendance.id).limit(5001);
+  if(rows.length>5000)throw new Error("Attendance read exceeds the bounded view; reduce the worker range.");
+  return rows;
 }
 
 /**
