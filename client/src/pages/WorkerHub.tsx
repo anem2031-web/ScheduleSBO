@@ -3,8 +3,13 @@ import { useLocation, useRoute } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { WorkerSupervisorLinks } from "@/components/workers/WorkerSupervisorLinks";
+import { WorkerDutyHoursFields } from "@/components/workers/WorkerDutyHoursFields";
+import { WorkerDutySummary } from "@/components/workers/WorkerDutySummary";
+import { workerDutyDraftFromStored, workerDutyDraftInput, type WorkerDutyDraft } from "@/components/workers/worker-duty-form";
 import { WorkerArchiveAction } from "@/components/workers/WorkerArchiveAction";
 import { WorkerAbsences } from "@/components/leaves/WorkerAbsences";
+import { WorkerRestMoves } from "@/components/policies/WorkerRestMoves";
+import WorkerPolicyHistory from "@/components/policies/WorkerPolicyHistory";
 import { WorkerOvertime } from "@/components/overtime/WorkerOvertime";
 import {
   Card,
@@ -40,6 +45,8 @@ import {
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { riyadhDateKey } from "@/lib/operational-date";
+import { addCalendarDays } from "@shared/weekly-schedule";
+import { operationalDate } from "@shared/operational-day";
 import { formatDateTime, normalizeDigits } from "@shared/display-format";
 import { workerLanguageLabel } from "@shared/worker-languages";
 import { permits } from "@shared/access-control";
@@ -85,7 +92,16 @@ export default function WorkerHub() {
   const [, navigate] = useLocation();
   const { user } = useAuth();
   const canManage = user?.role === "admin" || permits(user?.permissions ?? [], "workers:update");
-  const [activeTab, setActiveTab] = useState("duty");
+  const canReadPolicyHistory = user?.role === "admin" ||
+    (["hr_admin", "supervisor", "modifier"].includes(user?.role ?? "") &&
+      permits(user?.permissions ?? [], "workers:read") && permits(user?.permissions ?? [], "schedule:read"));
+  const [activeTab, setActiveTab] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get("tab");
+    return requested === "profile" || requested === "policy-history" ? requested : "duty";
+  });
+  useEffect(() => {
+    if (user && activeTab === "policy-history" && !canReadPolicyHistory) setActiveTab("duty");
+  }, [user, activeTab, canReadPolicyHistory]);
   const workerId = Number(params?.id ?? 0);
   const validId = Number.isInteger(workerId) && workerId > 0;
   const workerQuery = trpc.workers.getById.useQuery(
@@ -162,15 +178,16 @@ export default function WorkerHub() {
           </CardHeader>
         </Card>
         <Tabs dir={language === "en" ? "ltr" : "rtl"} value={activeTab} onValueChange={setActiveTab}>
-          <TabsList className="grid h-auto w-full grid-cols-2">
-            <TabsTrigger value="duty" className="gap-2 py-3">
+          <TabsList className={`grid h-auto w-full ${canReadPolicyHistory ? "grid-cols-3" : "grid-cols-2"}`}>
+            <TabsTrigger value="duty" className="gap-2 whitespace-normal px-2 py-3">
               <Clock3 className="h-4 w-4" />
               {text("الدوام", "Work schedule", "اوقات کار")}
             </TabsTrigger>
-            <TabsTrigger value="profile" className="gap-2 py-3">
+            <TabsTrigger value="profile" className="gap-2 whitespace-normal px-2 py-3">
               <User className="h-4 w-4" />
               {text("البيانات والارتباطات", "Details and assignments", "تفصیلات اور ذمہ داریاں")}
             </TabsTrigger>
+            {canReadPolicyHistory && <TabsTrigger value="policy-history" className="whitespace-normal px-2 py-3">{text("سجل التعديلات", "Change history", "تبدیلیوں کی تاریخ")}</TabsTrigger>}
           </TabsList>
           <TabsContent value="duty" className="space-y-5 pt-3">
             <WorkerTimelineCard
@@ -260,7 +277,9 @@ export default function WorkerHub() {
               workerId={workerId}
               canManage={canManage}
             />
+            <WorkerRestMoves workerId={workerId} />
           </TabsContent>
+          {canReadPolicyHistory && <TabsContent value="policy-history" className="pt-3"><WorkerPolicyHistory workerId={workerId} /></TabsContent>}
         </Tabs>
       </div>
     </DashboardLayout>
@@ -359,7 +378,7 @@ function WorkerTimelineCard({
           <div>
             <CardTitle>{text("ملخص الدوام", "Work summary", "اوقات کار کا خلاصہ")}</CardTitle>
             <CardDescription className="mt-2">
-              {text("الأسبوع من الأحد إلى السبت. الراحة نصف ساعة منفصلة عن ساعات العمل.", "The week runs Sunday to Saturday. The half-hour break is separate from work hours.", "ہفتہ اتوار سے ہفتہ تک ہے۔ آدھے گھنٹے کا وقفہ کام کے اوقات سے الگ ہے۔")}
+              {text("الأسبوع من الأحد إلى السبت. تُعرض ساعات العمل الصافية بعد استبعاد الاستراحة المطبقة على العامل.", "The week runs Sunday to Saturday. Net working hours exclude the worker's applicable break.", "ہفتہ اتوار سے ہفتہ تک ہے۔ خالص کام کے اوقات میں کارکن کا لاگو وقفہ شامل نہیں ہے۔")}
             </CardDescription>
           </div>
           <Input
@@ -639,7 +658,7 @@ function WorkerAttendanceHistory({ workerId }: { workerId: number }) {
               <span>حضور: {time(row.checkInTime)}</span>
               <span>انصراف: {time(row.checkOutTime)}</span>
               <span>
-                {row.actualHours === null
+                {row.policyPending ? "للمراجعة" : row.actualHours === null
                   ? "قيد الدوام"
                   : minutesToHoursLabel(
                       Math.round(Number(row.actualHours) * 60),
@@ -682,19 +701,25 @@ function WorkerScheduleCardForm({
   workerId: number;
   canManage: boolean;
 }) {
+  const { user } = useAuth();
+  const { language } = useLanguage();
+  const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
+  canManage = canManage && (user?.role === "admin" || user?.role === "hr_admin");
   const utils = trpc.useUtils();
   const query = trpc.schedules.getWorkerCard.useQuery({ workerId });
   const branches = trpc.orgStructure.listBranches.useQuery(
     { activeOnly: true },
     { enabled: canManage },
   );
-  const [hours, setHours] = useState("");
+  const [duty, setDuty] = useState<WorkerDutyDraft>({hours:"",hoursIncludeBreak:false,breakMinutes:"30"});
   const [branch, setBranch] = useState("none");
   const [rest, setRest] = useState("none");
   const [error, setError] = useState("");
+  const [effectiveFrom, setEffectiveFrom] = useState(() => addCalendarDays(operationalDate(), 1));
+  const [changeReason, setChangeReason] = useState("");
   useEffect(() => {
     if (!query.isSuccess) return;
-    setHours(query.data ? String(query.data.requiredHoursPerDay) : "");
+    setDuty(query.data ? workerDutyDraftFromStored({requiredMinutes:Math.round(Number(query.data.requiredHoursPerDay)*60),hoursIncludeBreak:query.data.hoursIncludeBreak,breakMinutes:query.data.breakMinutes}) : {hours:"",hoursIncludeBreak:false,breakMinutes:"30"});
     setBranch(query.data?.branch ?? "none");
     setRest(
       query.data?.weeklyRestDay == null
@@ -705,7 +730,7 @@ function WorkerScheduleCardForm({
   const save = trpc.workers.updateDutySettings.useMutation({
     onSuccess: async () => {
       setError("");
-      toast.success("تم حفظ الساعات ويوم الراحة");
+      toast.success("حُفظت الإعدادات؛ ساعات العمل الجديدة تسري من التاريخ المختار مع حفظ الماضي");
       await Promise.all([
         utils.schedules.getWorkerCard.invalidate({ workerId }),
         utils.schedules.getWorkerTimeline.invalidate(),
@@ -716,10 +741,9 @@ function WorkerScheduleCardForm({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>الساعات ويوم الراحة</CardTitle>
+        <CardTitle>{text("الساعات ويوم الراحة", "Hours and rest day", "اوقات اور آرام کا دن")}</CardTitle>
         <CardDescription>
-          الساعات المطلوبة خاصة بهذا العامل. إعداد فترات العمل من الجدول
-          الأسبوعي.
+          {text("الساعات المطلوبة خاصة بهذا العامل. إعداد فترات العمل من الجدول الأسبوعي.", "Required hours are specific to this worker. Set working periods in the weekly schedule.", "مطلوبہ اوقات اس کارکن کے لیے مخصوص ہیں۔ کام کے دورانیے ہفتہ وار شیڈول میں مقرر کریں۔")}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -733,18 +757,12 @@ function WorkerScheduleCardForm({
           <>
             <div className="grid gap-4 sm:grid-cols-3">
               <div className="space-y-2">
-                <Label htmlFor="worker-hours">ساعات العمل اليومية</Label>
-                <Input
-                  id="worker-hours"
-                  type="number"
-                  min="0.5"
-                  max="24"
-                  step="0.25"
-                  value={hours}
-                  disabled={!canManage}
-                  placeholder="حدد ساعات العامل"
-                  onChange={(event) => setHours(event.target.value)}
-                />
+                <WorkerDutyHoursFields id={`worker-duty-${workerId}`} value={duty} onChange={setDuty} disabled={!canManage} />
+                {query.data?.hoursState && <div className="space-y-3 rounded-lg border p-3 text-sm">
+                  <p className="font-medium">{text("الإعداد المطبق اليوم", "Settings applied today", "آج لاگو ترتیبات")}</p>
+                  <WorkerDutySummary requiredMinutes={query.data.hoursState.currentMinutes} hoursIncludeBreak={query.data.hoursState.currentHoursIncludeBreak} breakMinutes={query.data.hoursState.currentBreakMinutes} />
+                  {query.data.hoursState.scheduled.map(change=><div key={change.id} className="space-y-2 border-t pt-3"><p className="font-medium">{text("من", "From", "سے")} <bdi>{change.effectiveFrom}</bdi></p><WorkerDutySummary requiredMinutes={change.requiredMinutes} hoursIncludeBreak={change.hoursIncludeBreak} breakMinutes={change.breakMinutes} /><p className="text-muted-foreground">{text("الراحة الأسبوعية:", "Weekly rest:", "ہفتہ وار آرام:")} {change.weeklyRestDay===null?text("غير محددة", "Not set", "مقرر نہیں"):WEEKDAY_LABELS[change.weeklyRestDay]}</p></div>)}
+                </div>}
               </div>
               <div className="space-y-2">
                 <Label>يوم الراحة المعتاد</Label>
@@ -800,9 +818,9 @@ function WorkerScheduleCardForm({
                 )}
               </div>
             </div>
+            {canManage && <div className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><Label htmlFor="hours-effective">سريان إعدادات الدوام الجديدة</Label><Input id="hours-effective" type="date" min={addCalendarDays(operationalDate(),1)} value={effectiveFrom} onChange={event=>setEffectiveFrom(event.target.value)} /></div><div className="space-y-2"><Label htmlFor="hours-change-reason">سبب التعديل</Label><Input id="hours-change-reason" value={changeReason} onChange={event=>setChangeReason(event.target.value)} maxLength={2000}/></div></div>}
             <p className="text-sm text-muted-foreground">
-              الراحة: 30 دقيقة منفصلة عن ساعات العمل. يحتسب المطلوب الأسبوعي
-              والشهري حسب أيام العمل مع استبعاد الراحة والإجازات المسجلة.
+              {text("يُحتسب المطلوب الأسبوعي والشهري من صافي ساعات العمل، حسب أيام العمل مع استبعاد الراحة والإجازات المسجلة.", "Weekly and monthly requirements use net working hours and working days, excluding recorded rest days and leave.", "ہفتہ وار اور ماہانہ مطلوبہ اوقات خالص کام اور کام کے دنوں کے مطابق ہیں، درج شدہ آرام اور چھٹی کے دن نکال کر۔")}
             </p>
             {canManage && (
               <p className="text-xs text-muted-foreground">
@@ -819,14 +837,11 @@ function WorkerScheduleCardForm({
               <Button
                 disabled={save.isPending}
                 onClick={() => {
-                  const numeric = Number(hours);
-                  if (
-                    !hours ||
-                    !Number.isFinite(numeric) ||
-                    numeric < 0.5 ||
-                    numeric > 24
-                  ) {
-                    setError("أدخل ساعات العمل اليومية بين نصف ساعة و24 ساعة.");
+                  let dutyInput: ReturnType<typeof workerDutyDraftInput>["input"];
+                  try {
+                    dutyInput = workerDutyDraftInput(duty).input;
+                  } catch {
+                    setError(text("راجع الساعات والاستراحة: الساعات من 0.5 إلى 24، والاستراحة من 0 إلى 120 دقيقة، وصافي العمل 30 دقيقة على الأقل.", "Check hours and break: hours must be 0.5–24, break 0–120 whole minutes, with at least 30 net working minutes.", "اوقات اور وقفہ چیک کریں: اوقات 0.5–24، وقفہ 0–120 مکمل منٹ، اور کم از کم 30 منٹ خالص کام ہونا چاہیے۔"));
                     return;
                   }
                   if (rest === "none") {
@@ -835,9 +850,11 @@ function WorkerScheduleCardForm({
                   }
                   save.mutate({
                     workerId,
-                    requiredDailyHours: numeric,
+                    ...dutyInput,
                     weeklyRestDay: Number(rest),
                     branch: branch === "none" ? null : branch,
+                    effectiveFrom,
+                    changeReason: changeReason.trim() || "تحديث إعدادات دوام العامل للمستقبل",
                   });
                 }}
               >

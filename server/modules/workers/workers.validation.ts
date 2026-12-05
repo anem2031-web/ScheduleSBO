@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeWorkerDuty } from "../../../shared/worker-duty";
 import { workerPhoneNumberSchema } from "../../../shared/worker-phone";
 
 export const workerStatusSchema = z.enum([
@@ -52,7 +53,8 @@ const workerFieldsSchema = z.object({
   status: workerStatusSchema.default("active"),
 });
 
-export const createWorkerSchema = workerFieldsSchema.superRefine((value, ctx) => {
+export const createWorkerSchema = workerFieldsSchema.extend({ requiredDailyHours:z.number().min(0.5).max(24).optional(),hoursIncludeBreak:z.boolean().optional(),breakMinutes:z.number().int().min(0).max(120).optional() }).superRefine((value, ctx) => {
+  try{normalizeWorkerDuty({requiredDailyHours:value.requiredDailyHours??9,hoursIncludeBreak:value.hoursIncludeBreak,breakMinutes:value.breakMinutes});}catch(error){ctx.addIssue({code:"custom",path:["requiredDailyHours"],message:error instanceof Error?error.message:"ساعات العمل غير صالحة"});}
   if (!value.nameAr && !value.nameEn && !value.nameUr) {
     ctx.addIssue({ code: "custom", path: ["nameAr"], message: "أدخل اسم العامل بلغة واحدة على الأقل" });
   }
@@ -73,6 +75,10 @@ export const workerDutySettingsSchema = z.object({
     .number()
     .min(0.5, "أدخل ساعات يومية لا تقل عن نصف ساعة")
     .max(24, "الساعات اليومية لا تتجاوز 24 ساعة"),
+  hoursIncludeBreak:z.boolean().optional(),
+  breakMinutes:z.number().int().min(0).max(120).optional(),
   weeklyRestDay: z.number().int().min(0).max(6).nullable(),
   branch: z.string().trim().min(1).max(50).nullable(),
-});
+  effectiveFrom: z.string().date().optional(),
+  changeReason: z.string().trim().min(3).max(2000).optional(),
+}).superRefine((value,ctx)=>{try{normalizeWorkerDuty(value);}catch(error){ctx.addIssue({code:"custom",path:["requiredDailyHours"],message:error instanceof Error?error.message:"ساعات العمل غير صالحة"});}});

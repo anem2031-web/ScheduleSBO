@@ -14,6 +14,9 @@ import {
 } from "../../../drizzle/schema";
 import { getDb } from "../../shared/db";
 import { riyadhToday } from "../../../shared/weekly-schedule";
+import { recordWorkerHoursChange } from "../policies/policy-storage";
+import { normalizeWorkerDuty } from "../../../shared/worker-duty";
+import { TRPCError } from "@trpc/server";
 
 export type WorkerStatus = "active" | "inactive" | "on_leave" | "terminated";
 export interface WorkerListFilters {
@@ -328,30 +331,44 @@ export async function saveDutySettings(
   workerId: number,
   input: {
     requiredDailyHours: number;
+    hoursIncludeBreak?:boolean;
+    breakMinutes?:number;
     weeklyRestDay: number | null;
     branch: string | null;
+    effectiveFrom?: string;
+    changeReason?: string;
+    changedBy?: number;
   },
   maxDailyHours: number,
 ) {
+  let duty;try{duty=normalizeWorkerDuty(input);}catch(error){throw new TRPCError({code:"BAD_REQUEST",message:error instanceof Error?error.message:"ساعات العمل غير صالحة"});}
   const db = await getDb();
   if (!db) throw new Error("DATABASE_NOT_AVAILABLE");
   const existing = await getDutySettings(workerId);
   const values = {
-    requiredHoursPerDay: String(input.requiredDailyHours),
+    requiredHoursPerDay: duty.requiredHoursPerDay.toFixed(2),
+    hoursIncludeBreak:duty.hoursIncludeBreak,
+    breakMinutes:duty.breakMinutes,
     weeklyRestDay: input.weeklyRestDay,
     branch: input.branch,
     maxDailyHours: String(maxDailyHours),
   };
+  await db.transaction(async (tx) => {
+  // The first edit captures the old baseline before installing a dated future value.
+  if (input.effectiveFrom && input.changedBy !== undefined &&
+      (!existing || Math.round(Number(existing.requiredHoursPerDay)*60) !== duty.requiredMinutes || existing.weeklyRestDay !== input.weeklyRestDay || (existing.hoursIncludeBreak??false)!==duty.hoursIncludeBreak || (existing.breakMinutes??null)!==duty.breakMinutes))
+    await recordWorkerHoursChange({workerId, previousMinutes: existing ? Math.round(Number(existing.requiredHoursPerDay) * 60) : duty.requiredMinutes, requiredMinutes: duty.requiredMinutes, previousRestDay:existing?.weeklyRestDay??null,weeklyRestDay:input.weeklyRestDay,previousHoursIncludeBreak:existing?.hoursIncludeBreak??false,previousBreakMinutes:existing?.breakMinutes??null,hoursIncludeBreak:duty.hoursIncludeBreak,breakMinutes:duty.breakMinutes,effectiveFrom: input.effectiveFrom, createdBy: input.changedBy, reason: input.changeReason ?? "تعديل إعدادات الدوام للمستقبل"}, tx);
   if (existing)
-    await db
+    await tx
       .update(workerScheduleSettings)
       .set(values)
       .where(eq(workerScheduleSettings.workerId, workerId));
   else
-    await db.insert(workerScheduleSettings).values({
+    await tx.insert(workerScheduleSettings).values({
       workerId,
       ...values,
       standardMonthlyHours: "0",
     });
+  });
   return getDutySettings(workerId);
 }

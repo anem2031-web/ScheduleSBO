@@ -2,6 +2,8 @@ import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "reac
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { WorkerBatchTools } from "@/components/workers/WorkerBatchTools";
+import { WorkerDutyHoursFields } from "@/components/workers/WorkerDutyHoursFields";
+import { workerDutyDraftInput } from "@/components/workers/worker-duty-form";
 import { WorkerArchiveAction } from "@/components/workers/WorkerArchiveAction";
 import { WorkerBiometricLink, WorkerBiometricStatus } from "@/components/workers/WorkerBiometricLink";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -80,6 +82,9 @@ type WorkerForm = {
   jobTitleId: string;
   primarySupervisorId: string;
   hireDate: string;
+  requiredDailyHours: string;
+  hoursIncludeBreak: boolean;
+  breakMinutes: string;
   status: WorkerStatus;
 };
 
@@ -98,6 +103,9 @@ const createEmptyForm = (): WorkerForm => ({
   jobTitleId: "",
   primarySupervisorId: "",
   hireDate: "",
+  requiredDailyHours: "9",
+  hoursIncludeBreak: false,
+  breakMinutes: "30",
   status: "active",
 });
 
@@ -166,6 +174,7 @@ export default function Workers() {
   const canManage = user?.role === "admin" || permits(user?.permissions ?? [], "workers:update");
   const canLinkBiometric = user?.role === "admin";
   const canCreate = user?.role === "admin" || permits(user?.permissions ?? [], "workers:create");
+  const canSetRequiredHours = user?.role === "admin" || user?.role === "hr_admin";
   const canDelete = user?.role === "admin" || permits(user?.permissions ?? [], "workers:delete");
   const isSetup =
     new URLSearchParams(window.location.search).get("setup") === "1";
@@ -385,6 +394,9 @@ export default function Workers() {
         ? String(currentAssignment.supervisorId)
         : "",
       hireDate: worker.hireDate ? new Date(worker.hireDate).toISOString().slice(0, 10) : "",
+      requiredDailyHours: "9",
+      hoursIncludeBreak: false,
+      breakMinutes: "30",
       status: worker.status,
     });
 
@@ -441,6 +453,15 @@ export default function Workers() {
     }
 
     const selectedSupervisorId = Number(form.primarySupervisorId);
+    let dutyInput: ReturnType<typeof workerDutyDraftInput>["input"] | undefined;
+    if (!editingId && canSetRequiredHours) {
+      try {
+        dutyInput = workerDutyDraftInput({hours: form.requiredDailyHours, hoursIncludeBreak: form.hoursIncludeBreak, breakMinutes: form.breakMinutes}).input;
+      } catch {
+        toast.error(text("راجع الساعات والاستراحة: الساعات من 0.5 إلى 24، والاستراحة من 0 إلى 120 دقيقة، وصافي العمل 30 دقيقة على الأقل.", "Check hours and break: hours must be 0.5–24, break 0–120 whole minutes, with at least 30 net working minutes.", "اوقات اور وقفہ چیک کریں: اوقات 0.5–24، وقفہ 0–120 مکمل منٹ، اور کم از کم 30 منٹ خالص کام ہونا چاہیے۔"));
+        return;
+      }
+    }
 
     // primarySupervisorId لم يعد يُرسل مباشرة لجدول العمال — الربط الآن
     // عبر جدول إسناد المشرفين (supervisor_assignments)، لأن المشرف هنا
@@ -482,6 +503,7 @@ export default function Workers() {
         const created = await createMutation.mutateAsync({
           employeeId: form.employeeId.trim().toUpperCase(),
           ...payload,
+          ...(dutyInput ?? {}),
         });
 
         workerId = created.id;
@@ -1200,6 +1222,11 @@ export default function Workers() {
                 className={`${fieldClassName} font-numeric`}
               />
             </Field>
+
+            {!editingId && canSetRequiredHours && <div className="space-y-2">
+              <WorkerDutyHoursFields id="worker-create-duty" value={{hours:form.requiredDailyHours,hoursIncludeBreak:form.hoursIncludeBreak,breakMinutes:form.breakMinutes}} onChange={value=>setForm(current=>({...current,requiredDailyHours:value.hours,hoursIncludeBreak:value.hoursIncludeBreak,breakMinutes:value.breakMinutes}))} inputClassName={fieldClassName} />
+              <p className="text-xs leading-6 text-[#98A4B5]">{text("تعدّل الشؤون الإدارية هذا الإعداد لاحقًا من بطاقة الدوام، بتاريخ سريان للمستقبل.", "Administration can later change this setting in the duty card, with a future effective date.", "انتظامیہ بعد میں ڈیوٹی کارڈ میں اس ترتیب کو آئندہ نفاذ کی تاریخ کے ساتھ تبدیل کر سکتی ہے۔")}</p>
+            </div>}
 
             <Field label={text("القسم", "Department", "شعبہ")} required>
               <Select

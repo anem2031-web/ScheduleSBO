@@ -329,7 +329,9 @@ const WorkerRow = memo(function WorkerRow({
                   {periodClockRange(permission.startTime, permission.endTime)}
                 </bdi>
                 <span>
-                  {permission.mode === "excused"
+                  {permission.mode === "departure"
+                    ? text("خروج بإذن", "Authorized departure", "اجازت سے روانگی")
+                    : permission.mode === "excused"
                     ? text("معفى", "Excused", "معاف")
                     : permission.mode === "make_up"
                       ? text(
@@ -478,6 +480,7 @@ export function ShiftsBoard() {
     overtime: permits(permissions, "overtime:read"),
     workers: permits(permissions, "workers:read"),
     leaves: permits(permissions, "leave:read"),
+    policyReviews: canRead && ["admin", "hr_admin", "supervisor", "modifier"].includes(user?.role ?? ""),
     scheduleEdit:
       permits(permissions, "schedule:create") ||
       permits(permissions, "schedule:update"),

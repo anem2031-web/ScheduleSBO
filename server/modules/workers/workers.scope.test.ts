@@ -8,11 +8,13 @@ const repository = vi.hoisted(() => ({
   getDutySettings: vi.fn(),
   saveDutySettings: vi.fn(),
   getAllLocations: vi.fn(),
+  getDepartmentById:vi.fn(),getJobTitleById:vi.fn(),insertWorker:vi.fn(),
 }));
 const scope = vi.hoisted(() => ({getScopedWorkerIds:vi.fn(),assertWorkerInScope:vi.fn(),assertCostCenterScope:vi.fn()}));
 vi.mock("../../shared/worker-scope", () => scope);
 vi.mock("./workers.repository", () => repository);
 vi.mock("../../shared/audit", () => ({ createAuditLog: vi.fn() }));
+vi.mock("../translations/worker-name-translation",()=>({getNameTranslationAttempt:()=>"unknown",getNameTranslationConfiguration:()=>({}),scheduleWorkerNameTranslation:vi.fn()}));
 import { workersRouter } from "./workers.router";
 
 const caller = (role: "supervisor" | "admin") =>
@@ -32,8 +34,18 @@ beforeEach(() => {
   repository.getAllActiveWorkers.mockResolvedValue([]);
   repository.getAllDepartments.mockResolvedValue([]);
   repository.getAllLocations.mockResolvedValue([]);
+  repository.getDepartmentById.mockResolvedValue({id:1,isActive:true});repository.getJobTitleById.mockResolvedValue({id:1,departmentId:1,isActive:true});repository.insertWorker.mockResolvedValue({id:12});
 });
 describe("supervisor worker access", () => {
+  it("does not let an explicit worker-update grant override the administration-only hours policy",async()=>{
+    const api=workersRouter.createCaller({user:{id:7,role:"supervisor",permissions:["workers:update"]}} as any);
+    await expect(api.updateDutySettings({workerId:11,requiredDailyHours:8,weeklyRestDay:5,branch:null})).rejects.toMatchObject({code:"FORBIDDEN"});
+    expect(repository.getDutySettings).not.toHaveBeenCalled();expect(repository.saveDutySettings).not.toHaveBeenCalled();
+  });
+  it("rejects a retrospective base-hour change even for an administrator",async()=>{
+    await expect(caller("admin").updateDutySettings({workerId:11,requiredDailyHours:8,weeklyRestDay:5,branch:null,effectiveFrom:"2000-01-01"})).rejects.toMatchObject({code:"BAD_REQUEST"});
+    expect(repository.saveDutySettings).not.toHaveBeenCalled();
+  });
   it("checks worker scope before returning a translation attempt and never returns credentials", async () => {
     const result = await caller("supervisor").nameTranslationStatus({ workerId: 11 });
     expect(scope.assertWorkerInScope).toHaveBeenCalledWith(expect.anything(), 11);
@@ -97,7 +109,7 @@ describe("supervisor worker access", () => {
       branch: "QA_CC",
     };
     await caller("admin").updateDutySettings(input);
-    expect(repository.saveDutySettings).toHaveBeenCalledWith(11, input, 10);
+    expect(repository.saveDutySettings).toHaveBeenCalledWith(11, expect.objectContaining({...input,changedBy:7,effectiveFrom:expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)}), 10);
     repository.saveDutySettings.mockClear();
     repository.getDutySettings.mockResolvedValue({
       requiredHoursPerDay: "9",
@@ -109,5 +121,17 @@ describe("supervisor worker access", () => {
       caller("admin").updateDutySettings({ ...input, requiredDailyHours: 13 }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(repository.saveDutySettings).not.toHaveBeenCalled();
+  });
+  it("calculates the daily ceiling from net work hours while keeping entered gross metadata for the save path",async()=>{
+    repository.getDutySettings.mockResolvedValue({requiredHoursPerDay:"9.00",maxDailyHours:"9.00",branch:null,weeklyRestDay:5});
+    await caller("admin").updateDutySettings({workerId:11,requiredDailyHours:10,hoursIncludeBreak:true,breakMinutes:30,weeklyRestDay:5,branch:null});
+    expect(repository.saveDutySettings).toHaveBeenCalledWith(11,expect.objectContaining({requiredDailyHours:10,hoursIncludeBreak:true,breakMinutes:30}),9.5);
+  });
+  it("never spreads break metadata into workers when creating a worker without a selected location",async()=>{
+    repository.getWorkerByEmployeeId.mockResolvedValue(undefined);
+    await caller("admin").create({employeeId:"1234",nameAr:"عامل جديد",phoneNumber:"966530212976",departmentId:1,jobTitleId:1,status:"active",requiredDailyHours:10,hoursIncludeBreak:true,breakMinutes:45});
+    const worker=repository.insertWorker.mock.calls[0][0];
+    expect(worker).not.toHaveProperty("requiredDailyHours");expect(worker).not.toHaveProperty("hoursIncludeBreak");expect(worker).not.toHaveProperty("breakMinutes");
+    expect(repository.saveDutySettings).toHaveBeenCalledWith(12,expect.objectContaining({requiredDailyHours:10,hoursIncludeBreak:true,breakMinutes:45,branch:null}),9.25);
   });
 });

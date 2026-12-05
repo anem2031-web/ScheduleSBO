@@ -1,7 +1,31 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableName } from "drizzle-orm";
-const mocks = vi.hoisted(() => ({ getDb: vi.fn() }));
+import {
+  DEFAULT_POLICY_RULES,
+  deriveMorningTakeover,
+} from "../../../shared/work-policy";
+import {
+  matchShiftAttendance,
+  type ObservedPunch,
+} from "../shifts/shift-attendance.rules";
+import { calculatePolicyDay } from "../policies/policy-engine";
+const mocks = vi.hoisted(() => ({
+  getDb: vi.fn(),
+  policy: vi.fn(),
+  hours: vi.fn(),
+  rest: vi.fn(),
+  breaks: vi.fn(),
+  queue: vi.fn(),
+}));
 vi.mock("../../shared/db", () => ({ getDb: mocks.getDb }));
+vi.mock("../policies/policy-storage", () => ({
+  getPolicyForDate: mocks.policy,
+  getEffectiveWorkerMinutesByDate: mocks.hours,
+  getEffectiveWorkerRestDaysByDate: mocks.rest,
+  getEffectiveWorkerBreakMinutesByDate: mocks.breaks,
+  policyContentHash: (value: unknown) => JSON.stringify(value),
+  queuePolicyAction: mocks.queue,
+}));
 vi.mock("../overtime/approved-overtime", () => ({
   approvedOvertimeForWorkers: async () => new Map(),
 }));
@@ -30,12 +54,27 @@ function query(rows: unknown[]) {
   return chain;
 }
 function transactionFixture(results: unknown[][]) {
-  if(results.length >= 4) results.splice(4,0,
-    [{ id:1, code:'MAIN', nameAr:'المركز', isActive:true }],
-    [{ id:11, code:'SITE', nameAr:'الموقع', isActive:true }],
-    [{ id:1, code:'DEPT', nameAr:'القسم', isActive:true }],
-    [{ id:21, code:'JOB', titleAr:'عامل', departmentId:1, isActive:true, effectiveFrom:'2020-01-01', effectiveTo:null }],
-    [{ branchId:1,locationId:11 }], [{ locationId:11,departmentId:1 }]);
+  if (results.length >= 4)
+    results.splice(
+      4,
+      0,
+      [{ id: 1, code: "MAIN", nameAr: "المركز", isActive: true }],
+      [{ id: 11, code: "SITE", nameAr: "الموقع", isActive: true }],
+      [{ id: 1, code: "DEPT", nameAr: "القسم", isActive: true }],
+      [
+        {
+          id: 21,
+          code: "JOB",
+          titleAr: "عامل",
+          departmentId: 1,
+          isActive: true,
+          effectiveFrom: "2020-01-01",
+          effectiveTo: null,
+        },
+      ],
+      [{ branchId: 1, locationId: 11 }],
+      [{ locationId: 11, departmentId: 1 }],
+    );
   const tx = {
     select: vi.fn(() => query(results.shift() ?? [])),
     insert: vi.fn(),
@@ -55,7 +94,14 @@ function transactionFixture(results: unknown[][]) {
   mocks.getDb.mockResolvedValue(db);
   return { tx, db, rollback };
 }
-const worker = { id: 7, isActive: true, status: "active", departmentId: 1, locationId: 11, jobTitleId: 21 };
+const worker = {
+  id: 7,
+  isActive: true,
+  status: "active",
+  departmentId: 1,
+  locationId: 11,
+  jobTitleId: 21,
+};
 const owner = { id: 12, role: "supervisor", isActive: true };
 const link = {
   workerId: 7,
@@ -73,7 +119,22 @@ const settings = {
 };
 
 describe("scoped direct weekly scheduling", () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.policy.mockResolvedValue(null);
+    mocks.breaks.mockImplementation(
+      async (_id: number, dates: string[], fallback: number | null) =>
+        new Map(dates.map((day) => [day, fallback])),
+    );
+    mocks.rest.mockImplementation(
+      async (_id: number, dates: string[], fallback: number | null) =>
+        new Map(dates.map((day) => [day, fallback])),
+    );
+    mocks.hours.mockImplementation(
+      async (_id: number, dates: string[], fallback: number) =>
+        new Map(dates.map((day) => [day, fallback])),
+    );
+  });
   it("rejects unsupported writers before reaching the database", async () => {
     await expect(
       saveWeeklyCells(
@@ -229,12 +290,32 @@ describe("scoped direct weekly scheduling", () => {
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   });
   it("rejects a destination outside a linked supervisor's centers before changing any records", async () => {
-    const { tx, rollback } = transactionFixture([[worker], [owner], [link], [settings], [], []]);
-    await expect(saveWeeklyCells(
-      { id: 12, role: "supervisor", accessScope: { costCenterIds: [2] } },
-      { weekStart: "2026-10-18", changes: [{ workerId: 7, workDate: "2026-10-18", intervals: [{ startTime: "06:00", endTime: "10:00" }] }] },
-    )).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(tx.insert).not.toHaveBeenCalled(); expect(tx.update).not.toHaveBeenCalled(); expect(rollback).toHaveBeenCalledOnce();
+    const { tx, rollback } = transactionFixture([
+      [worker],
+      [owner],
+      [link],
+      [settings],
+      [],
+      [],
+    ]);
+    await expect(
+      saveWeeklyCells(
+        { id: 12, role: "supervisor", accessScope: { costCenterIds: [2] } },
+        {
+          weekStart: "2026-10-18",
+          changes: [
+            {
+              workerId: 7,
+              workDate: "2026-10-18",
+              intervals: [{ startTime: "06:00", endTime: "10:00" }],
+            },
+          ],
+        },
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(tx.insert).not.toHaveBeenCalled();
+    expect(tx.update).not.toHaveBeenCalled();
+    expect(rollback).toHaveBeenCalledOnce();
   });
   it("commits assignments, shared-worker notifications, balances and audit in one transaction", async () => {
     const template = {
@@ -262,7 +343,7 @@ describe("scoped direct weekly scheduling", () => {
       [template],
       [period],
       [],
-      [{ plannedMinutes: 240 }],
+      [{ plannedMinutes: 240, workDate: "2026-10-18" }],
       [{ ...link, supervisorId: 99 }],
     ]);
     const writes: Array<{ table: string; values: any }> = [];
@@ -355,7 +436,7 @@ describe("scoped direct weekly scheduling", () => {
       [period],
       [template],
       [],
-      [{ plannedMinutes: 240 }],
+      [{ plannedMinutes: 240, workDate: "2026-10-18" }],
       [],
     ]);
     const writes: Array<{ table: string; values: any }> = [];
@@ -404,5 +485,669 @@ describe("scoped direct weekly scheduling", () => {
       durationMinutes: 240,
       crossesMidnight: false,
     });
+  });
+});
+
+describe("effective policy enforcement in actual weekly saves", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-03T12:00:00Z"));
+    mocks.policy.mockResolvedValue({ id: 1, rules: DEFAULT_POLICY_RULES });
+    mocks.breaks.mockImplementation(
+      async (_id: number, dates: string[], fallback: number | null) =>
+        new Map(dates.map((day) => [day, fallback])),
+    );
+    mocks.rest.mockImplementation(
+      async (_id: number, dates: string[], fallback: number | null) =>
+        new Map(dates.map((day) => [day, fallback])),
+    );
+    mocks.hours.mockImplementation(
+      async (_id: number, dates: string[], fallback: number) =>
+        new Map(dates.map((day) => [day, fallback])),
+    );
+  });
+  afterEach(() => vi.useRealTimers());
+  const cell = (workDate = "2026-12-03") => ({
+    workerId: 7,
+    workDate,
+    intervals: [{ startTime: "06:00", endTime: "10:00" }],
+  });
+  const prepare = (
+    changes: { workDate: string }[],
+    old: unknown[] = [],
+    calendar: unknown[] = [],
+    periodStart = "2026-11-29",
+    setting = settings,
+  ) =>
+    transactionFixture([
+      [worker],
+      [owner],
+      [link],
+      [setting],
+      calendar,
+      old,
+      [
+        {
+          id: 4,
+          code: "MORNING",
+          startTime: "06:00:00",
+          endTime: "10:00:00",
+          departmentId: 1,
+          effectiveFrom: null,
+          effectiveTo: null,
+        },
+      ],
+      [
+        {
+          id: 30,
+          startDate: periodStart,
+          endDate: periodStart === "2026-11-29" ? "2026-12-05" : "2026-12-12",
+          status: "draft",
+        },
+      ],
+      calendar,
+      changes.map((change) => ({
+        plannedMinutes: 240,
+        workDate: change.workDate,
+      })),
+      [],
+    ]);
+  const writes = (tx: ReturnType<typeof transactionFixture>["tx"]) => {
+    const saved: { table: string; values: any }[] = [];
+    tx.insert.mockImplementation(
+      (table: any) =>
+        ({
+          values: (values: any) => {
+            saved.push({ table: getTableName(table), values });
+            return {
+              then: (resolve: any) => Promise.resolve(undefined).then(resolve),
+              onDuplicateKeyUpdate: async () => undefined,
+            };
+          },
+        }) as any,
+    );
+    tx.update.mockImplementation(
+      (table: any) =>
+        ({
+          set: (values: any) => ({
+            where: async () =>
+              saved.push({ table: getTableName(table), values }),
+          }),
+        }) as any,
+    );
+    return saved;
+  };
+  const persistFullMorning = async (
+    breakMinutes = 30,
+    requiredMinutes = 540,
+  ) => {
+    const workDate = "2026-12-03";
+    const endMinute = 8 * 60 + requiredMinutes + breakMinutes;
+    const endTime = `${String(Math.floor(endMinute / 60)).padStart(2, "0")}:${String(endMinute % 60).padStart(2, "0")}`;
+    const morning = {
+      id: 8,
+      workerId: 7,
+      supervisorId: 12,
+      periodId: 30,
+      workDate,
+      startTime: "08:00",
+      endTime: "12:00",
+      plannedMinutes: 240,
+      breakMinutes: 0,
+      crossesMidnight: false,
+      status: "planned",
+    };
+    const evening = {
+      id: 9,
+      workerId: 7,
+      supervisorId: 99,
+      periodId: 30,
+      workDate,
+      startTime: "15:00",
+      endTime: "20:30",
+      plannedMinutes: 300,
+      breakMinutes,
+      crossesMidnight: false,
+      status: "planned",
+    };
+    const fullMorning = {
+      ...morning,
+      endTime,
+      breakMinutes,
+      plannedMinutes: requiredMinutes,
+    };
+    const fixture = transactionFixture([
+      [worker],
+      [owner],
+      [link],
+      [
+        {
+          ...settings,
+          maxDailyHours: String(requiredMinutes / 60),
+          requiredHoursPerDay: String(requiredMinutes / 60),
+          breakMinutes,
+        },
+      ],
+      [],
+      [morning, evening],
+      [
+        {
+          id: 4,
+          code: "FULL_MORNING",
+          startTime: "08:00:00",
+          endTime: `${endTime}:00`,
+          breakMinutes,
+          departmentId: 1,
+          effectiveFrom: null,
+          effectiveTo: null,
+        },
+      ],
+      [
+        {
+          id: 30,
+          startDate: "2026-11-29",
+          endDate: "2026-12-05",
+          status: "draft",
+        },
+      ],
+      [],
+      [fullMorning, evening],
+      [{ ...link, supervisorId: 99 }],
+    ]);
+    const saved = writes(fixture.tx);
+    await saveWeeklyCells(
+      { id: 12, role: "supervisor" },
+      {
+        weekStart: "2026-11-29",
+        changes: [
+          {
+            workerId: 7,
+            workDate,
+            intervals: [{ startTime: "08:00", endTime, breakMinutes }],
+          },
+        ],
+      },
+    );
+    const updated = saved.find(
+      (write) => write.table === "shift_assignments" && write.values.startTime,
+    )!.values;
+    return {
+      plans: [
+        { ...morning, ...updated, workDate, role: "morning" as const },
+        { ...evening, role: "evening" as const },
+      ],
+      evening,
+      saved,
+      fixture,
+    };
+  };
+  const movement = (
+    id: string,
+    eventType: ObservedPunch["eventType"],
+    clock: string,
+  ): ObservedPunch => ({
+    id,
+    eventType,
+    eventTimeUtc: new Date(`2026-12-03T${clock}:00+03:00`).toISOString(),
+  });
+  const morningEvidence = (checkout?: string) => [
+    movement("in", "check_in", "08:00"),
+    movement("break-out", "break_out", "12:00"),
+    movement("break-in", "break_in", "12:30"),
+    ...(checkout ? [movement("morning-out", "check_out", checkout)] : []),
+  ];
+  it("saves a full nine-hour morning while retaining its overlapping evening as backup within a nine-hour ceiling", async () => {
+    const { plans, evening, saved } = await persistFullMorning();
+    expect(plans[1]).toMatchObject(evening);
+    expect(
+      saved.find((write) => write.table === "time_balances")!.values
+        .scheduledMinutes,
+    ).toBe(540);
+    expect(
+      saved
+        .filter(
+          (write) =>
+            write.table === "shift_assignments" && write.values.startTime,
+        )
+        .every((write) => write.values.supervisorId === 12),
+    ).toBe(true);
+    const punches = morningEvidence(),
+      now = Date.parse("2026-12-03T15:30:00+03:00");
+    const matched = matchShiftAttendance("2026-12-03", plans, punches, [], {
+      now,
+      biometricComplete: true,
+      biometricAvailable: true,
+      attendanceAvailable: true,
+      takeoverByDate: new Map([
+        ["2026-12-03", deriveMorningTakeover(plans, 540, 30)!],
+      ]),
+    });
+    expect(matched.periods.get(8)?.status).toBe("active");
+    const calculation = calculatePolicyDay({
+      workDate: "2026-12-03",
+      requiredMinutes: 540,
+      periods: plans,
+      punches,
+      now,
+    });
+    expect(calculation.cancelEveningPeriodIds).toEqual([]);
+    expect(calculation.periods.find((period) => period.id === 9)).toMatchObject(
+      {
+        isTakeoverBackup: true,
+        takeoverState: "awaiting_morning_checkout",
+        regularQuotaMinutes: 0,
+        deductedBreakMinutes: 0,
+      },
+    );
+  });
+  it("saves a 45-minute full morning takeover against a canonical 555-minute target without double-budgeting the evening", async () => {
+    const { plans, saved } = await persistFullMorning(45, 555);
+    expect(plans[0]).toMatchObject({
+      startTime: "08:00",
+      endTime: "18:00",
+      breakMinutes: 45,
+      plannedMinutes: 555,
+    });
+    expect(plans[1]).toMatchObject({
+      supervisorId: 99,
+      status: "planned",
+      breakMinutes: 45,
+    });
+    expect(
+      saved.find((write) => write.table === "time_balances")!.values
+        .scheduledMinutes,
+    ).toBe(555);
+    expect(deriveMorningTakeover(plans, 555, 45)).toMatchObject({
+      morningPeriodId: 8,
+      backupEveningPeriodIds: [9],
+    });
+  });
+  it("assigns the actual morning checkout once during the overlapping backup plan and recommends cancellation only afterward", async () => {
+    const { plans } = await persistFullMorning();
+    const punches = morningEvidence("17:30"),
+      now = Date.parse("2026-12-03T18:00:00+03:00");
+    const matched = matchShiftAttendance("2026-12-03", plans, punches, [], {
+      now,
+      biometricComplete: true,
+      biometricAvailable: true,
+      attendanceAvailable: true,
+      takeoverByDate: new Map([
+        ["2026-12-03", deriveMorningTakeover(plans, 540, 30)!],
+      ]),
+    });
+    expect(matched.unmatchedPunches).toBe(0);
+    expect(matched.assignedPunchIdsByPeriod.get(8)).toContain("morning-out");
+    expect(matched.assignedPunchIdsByPeriod.get(9) ?? []).not.toContain(
+      "morning-out",
+    );
+    const calculation = calculatePolicyDay({
+      workDate: "2026-12-03",
+      requiredMinutes: 540,
+      periods: plans,
+      punches,
+      now,
+    });
+    expect(calculation).toMatchObject({
+      regularMinutes: 540,
+      overtimeMinutes: 0,
+      missingAttendance: false,
+    });
+    expect(calculation.cancelEveningPeriodIds).toEqual([9]);
+    expect(
+      calculation.periods.find((period) => period.id === 9)?.takeoverState,
+    ).toBe("cancel_recommended");
+    const conflicting = calculatePolicyDay({
+      workDate: "2026-12-03",
+      requiredMinutes: 540,
+      periods: plans,
+      punches: [
+        ...punches,
+        movement("conflicting-evening-in", "check_in", "15:30"),
+      ],
+      now,
+    });
+    expect(conflicting.cancelEveningPeriodIds).toEqual([]);
+    expect(conflicting.actualMinutes).toBeNull();
+    expect(conflicting.needsReview).toBe(true);
+  });
+  it("releases only the remaining hour to evening after an eight-hour morning and classifies a second evening hour as overtime", async () => {
+    const { plans } = await persistFullMorning();
+    const punches = [
+        ...morningEvidence("16:30"),
+        movement("evening-in", "check_in", "17:00"),
+        movement("evening-out", "check_out", "19:00"),
+      ],
+      now = Date.parse("2026-12-03T21:00:00+03:00");
+    const matched = matchShiftAttendance("2026-12-03", plans, punches, [], {
+      now,
+      biometricComplete: true,
+      biometricAvailable: true,
+      attendanceAvailable: true,
+      takeoverByDate: new Map([
+        ["2026-12-03", deriveMorningTakeover(plans, 540, 30)!],
+      ]),
+    });
+    expect(matched.unmatchedPunches).toBe(0);
+    expect(matched.assignedPunchIdsByPeriod.get(9)).toEqual([
+      "evening-in",
+      "evening-out",
+    ]);
+    const calculation = calculatePolicyDay({
+      workDate: "2026-12-03",
+      requiredMinutes: 540,
+      periods: plans,
+      punches,
+      now,
+    });
+    expect(calculation).toMatchObject({
+      regularMinutes: 540,
+      overtimeMinutes: 60,
+      missingAttendance: false,
+    });
+    expect(calculation.cancelEveningPeriodIds).toEqual([]);
+    expect(calculation.periods.find((period) => period.id === 9)).toMatchObject(
+      {
+        regularQuotaMinutes: 60,
+        regularMinutes: 60,
+        overtimeMinutes: 60,
+        earlyMinutes: 0,
+        lateMinutes: 30,
+        deductedBreakMinutes: 0,
+        takeoverState: "released_with_remaining",
+      },
+    );
+    expect(plans[1].endTime).toBe("20:30");
+  });
+  it("rejects past supervisor edits and past administrative changes without a correction reason before writes", async () => {
+    for (const actor of [
+      { id: 12, role: "supervisor" as const },
+      { id: 1, role: "admin" as const },
+    ]) {
+      const target = cell("2026-12-02"),
+        fixture = prepare([target]);
+      await expect(
+        saveWeeklyCells(actor, {
+          weekStart: "2026-11-29",
+          supervisorId: 12,
+          changes: [target],
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(fixture.tx.insert).not.toHaveBeenCalled();
+      expect(fixture.tx.update).not.toHaveBeenCalled();
+    }
+  });
+  it("does not allow a supervisor to bypass current restrictions by targeting a day before the first policy version", async () => {
+    mocks.policy.mockImplementation(async (day: string) =>
+      day >= "2026-12-03" ? { id: 1, rules: DEFAULT_POLICY_RULES } : null,
+    );
+    const target = cell("2026-12-02"),
+      fixture = prepare([target]);
+    await expect(
+      saveWeeklyCells(
+        { id: 12, role: "supervisor" },
+        { weekStart: "2026-11-29", changes: [target] },
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(fixture.tx.insert).not.toHaveBeenCalled();
+  });
+  it("rejects changing an existing future-week assignment while allowing initial future preparation separately", async () => {
+    const target = cell("2026-12-06"),
+      fixture = prepare(
+        [target],
+        [
+          {
+            id: 9,
+            workerId: 7,
+            supervisorId: 12,
+            status: "planned",
+            startTime: "06:00",
+            endTime: "10:00",
+            workDate: target.workDate,
+          },
+        ],
+        [],
+        "2026-12-06",
+      );
+    await expect(
+      saveWeeklyCells(
+        { id: 12, role: "supervisor" },
+        { weekStart: "2026-12-06", changes: [target] },
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(fixture.tx.update).not.toHaveBeenCalled();
+  });
+  it("requires one selected date per supervisor save in the current week", async () => {
+    const targets = [cell(), cell("2026-12-04")],
+      fixture = prepare(targets);
+    await expect(
+      saveWeeklyCells(
+        { id: 12, role: "supervisor" },
+        { weekStart: "2026-11-29", changes: targets },
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(fixture.tx.insert).not.toHaveBeenCalled();
+  });
+  it("permits multiple-day initial future-week preparation without administrative approval", async () => {
+    const targets = [cell("2026-12-06"), cell("2026-12-07")],
+      fixture = prepare(targets, [], [], "2026-12-06");
+    writes(fixture.tx);
+    await expect(
+      saveWeeklyCells(
+        { id: 12, role: "supervisor" },
+        { weekStart: "2026-12-06", changes: targets },
+      ),
+    ).resolves.toMatchObject({ savedCells: 2 });
+    expect(fixture.rollback).not.toHaveBeenCalled();
+  });
+  it("allows planned work on an active-policy rest day while retaining the rest calendar and zero daily required hours", async () => {
+    const target = cell(),
+      calendar = [
+        {
+          entry: { id: 1, workerId: 7, date: target.workDate },
+          code: "REST",
+          label: "راحة أسبوعية",
+        },
+      ];
+    const fixture = prepare([target], [], calendar, "2026-11-29", {
+      ...settings,
+      weeklyRestDay: 4,
+    });
+    const saved = writes(fixture.tx);
+    await expect(
+      saveWeeklyCells(
+        { id: 12, role: "supervisor" },
+        { weekStart: "2026-11-29", changes: [target] },
+      ),
+    ).resolves.toMatchObject({ savedCells: 1 });
+    expect(saved.some((write) => write.table === "worker_calendar")).toBe(
+      false,
+    );
+    expect(
+      saved.find((write) => write.table === "time_balances")!.values
+        .requiredMinutes,
+    ).toBe(3240);
+  });
+  it("uses the latest dated work-day decision instead of a historical rest entry", async () => {
+    const target = cell(),
+      calendar = [
+        {
+          entry: { id: 1, workerId: 7, date: target.workDate },
+          code: "REST",
+          label: "راحة أسبوعية",
+        },
+        {
+          entry: { id: 2, workerId: 7, date: target.workDate },
+          code: "WORKDAY_OVERRIDE",
+          label: "دوام بدل الراحة",
+        },
+      ];
+    const fixture = prepare([target], [], calendar, "2026-11-29", {
+      ...settings,
+      weeklyRestDay: 4,
+    });
+    const saved = writes(fixture.tx);
+    await saveWeeklyCells(
+      { id: 12, role: "supervisor" },
+      { weekStart: "2026-11-29", changes: [target] },
+    );
+    expect(
+      saved.find((write) => write.table === "time_balances")!.values
+        .requiredMinutes,
+    ).toBe(3780);
+  });
+  it("uses the hours effective on the work date instead of a later permanent-card value", async () => {
+    const target = {
+      workerId: 7,
+      workDate: "2026-12-03",
+      intervals: [{ startTime: "15:00", endTime: "01:30", breakMinutes: 30 }],
+    };
+    const fixture = prepare([target], [], [], "2026-11-29", {
+      ...settings,
+      requiredHoursPerDay: "10",
+      maxDailyHours: "10",
+    });
+    mocks.hours.mockImplementation(
+      async (_id: number, dates: string[]) =>
+        new Map(dates.map((day) => [day, 540])),
+    );
+    await expect(
+      saveWeeklyCells(
+        { id: 12, role: "supervisor" },
+        { weekStart: "2026-11-29", changes: [target] },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(fixture.tx.insert).not.toHaveBeenCalled();
+  });
+  it("corrects a completed past assignment only administratively, preserving its history and advancing its unchanged end", async () => {
+    const target = {
+      workerId: 7,
+      workDate: "2026-12-02",
+      intervals: [{ startTime: "05:30", endTime: "10:00" }],
+    };
+    const previous = {
+      id: 8,
+      workerId: 7,
+      supervisorId: 12,
+      periodId: 30,
+      workDate: target.workDate,
+      startTime: "06:00:00",
+      endTime: "10:00:00",
+      breakMinutes: 0,
+      plannedMinutes: 240,
+      status: "completed",
+    };
+    const fixture = transactionFixture([
+      [worker],
+      [owner],
+      [link],
+      [settings],
+      [],
+      [previous],
+      [
+        {
+          id: 4,
+          code: "EARLIER",
+          startTime: "05:30:00",
+          endTime: "09:30:00",
+          breakMinutes: 0,
+          departmentId: 1,
+          effectiveFrom: null,
+          effectiveTo: null,
+        },
+      ],
+      [
+        {
+          id: 30,
+          startDate: "2026-11-29",
+          endDate: "2026-12-05",
+          status: "draft",
+        },
+      ],
+      [],
+      [{ plannedMinutes: 240, workDate: target.workDate }],
+      [],
+    ]);
+    const saved = writes(fixture.tx);
+    await saveWeeklyCells(
+      { id: 1, role: "admin" },
+      {
+        weekStart: "2026-11-29",
+        supervisorId: 12,
+        changes: [target],
+        reason: "تصحيح وقت البداية بعد التحقق",
+      },
+    );
+    expect(
+      saved.find(
+        (write) =>
+          write.table === "shift_assignments" && write.values.startTime,
+      )?.values,
+    ).toMatchObject({
+      startTime: "05:30",
+      endTime: "09:30",
+      plannedMinutes: 240,
+    });
+    const audit = saved.find((write) => write.table === "audit_logs")!.values;
+    expect(audit.oldValues[0]).toMatchObject({
+      startTime: "06:00:00",
+      endTime: "10:00:00",
+      status: "completed",
+    });
+    expect(audit.reason).toBe("تصحيح وقت البداية بعد التحقق");
+    expect(target.intervals[0].endTime).toBe("10:00");
+  });
+  it("queues a shared-worker WhatsApp notice atomically with the schedule and its in-app notice", async () => {
+    const target = cell(),
+      fixture = transactionFixture([
+        [worker],
+        [owner],
+        [link],
+        [settings],
+        [],
+        [],
+        [
+          {
+            id: 4,
+            code: "MORNING",
+            startTime: "06:00:00",
+            endTime: "10:00:00",
+            breakMinutes: 0,
+            departmentId: 1,
+            effectiveFrom: null,
+            effectiveTo: null,
+          },
+        ],
+        [
+          {
+            id: 30,
+            startDate: "2026-11-29",
+            endDate: "2026-12-05",
+            status: "draft",
+          },
+        ],
+        [],
+        [{ plannedMinutes: 240, workDate: target.workDate }],
+        [{ ...link, supervisorId: 99 }],
+      ]);
+    const saved = writes(fixture.tx);
+    await saveWeeklyCells(
+      { id: 12, role: "supervisor" },
+      { weekStart: "2026-11-29", changes: [target] },
+    );
+    expect(
+      saved.find((write) => write.table === "notifications")!.values[0].userId,
+    ).toBe(99);
+    expect(mocks.queue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workerId: 7,
+        action: "notify_supervisor",
+        payload: expect.objectContaining({
+          recipientId: 99,
+          channel: "whatsapp",
+        }),
+      }),
+      fixture.tx,
+    );
   });
 });

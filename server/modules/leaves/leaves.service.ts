@@ -1,12 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
-import { auditLogs, dayTypes, notifications, requests, schedulePeriods, shiftAssignments, supervisorAssignments, workerCalendar, workers, type User } from "../../../drizzle/schema";
+import { attendance, auditLogs, dayTypes, notifications, requests, schedulePeriods, shiftAssignments, supervisorAssignments, workerCalendar, workers, type User } from "../../../drizzle/schema";
 import { getDb } from "../../shared/db";
 import { calendarOnOrAfter, calendarOnOrBefore } from "../../shared/calendar-date-sql";
 import { assertWorkerInScope, getScopedWorkerIdsInRange } from "../../shared/worker-scope";
 import * as rbac from "../../shared/rbac";
 import { leaveDates, leaveInputSchema, operationalEndMinute, operationalMinute, requestTransition, requestsOverlap, type LeaveInput } from "./leaves.rules";
 import { recalcTimeBalance } from "../schedules/assignments.service";
+import { getPolicyForDate, queuePolicyAction } from "../policies/policy-storage";
+import { operationalDate } from "../../../shared/operational-day";
 
 type Actor = Pick<User, "id" | "role"> & { permissions?: string[]; accessScope?: { costCenterIds: number[] } | null };
 const date = (value: string) => new Date(`${value}T00:00:00Z`);
@@ -36,7 +38,8 @@ export async function listLeaves(actor: Actor, input: { workerId?: number; fromD
   const ids = await getScopedWorkerIdsInRange(actor, input.fromDate, input.toDate);
   if (input.workerId && ids && !ids.includes(input.workerId)) throw new TRPCError({ code: "FORBIDDEN", message: "العامل خارج نطاق صلاحيات حسابك خلال المدة المطلوبة" });
   const capabilities = leaveCapabilities(actor);
-  if (ids && !ids.length) return { items: [], ...capabilities };
+  if (ids && !ids.length) return { items: [], ...capabilities, policyActive:false };
+  const policyActive = !!await getPolicyForDate(operationalDate());
   const db = await database();
   const items = await db.select({ request: requests, name: workers.nameAr, employeeId: workers.employeeId })
     .from(requests).innerJoin(workers, eq(workers.id, requests.workerId)).where(and(
@@ -44,7 +47,8 @@ export async function listLeaves(actor: Actor, input: { workerId?: number; fromD
       input.workerId ? eq(requests.workerId, input.workerId) : undefined,
       ids ? inArray(requests.workerId, ids) : undefined,
     )).orderBy(desc(requests.createdAt));
-  return { items: items.map(({ request, ...worker }) => ({ ...request, ...worker, startDate: leaveDateKey(request.startDate!), endDate: leaveDateKey(request.endDate!) })), ...capabilities };
+  const managedDates = new Map(await Promise.all(Array.from(new Set(items.map(row=>leaveDateKey(row.request.startDate!)))).map(async day=>[day,!!await getPolicyForDate(day)] as const)));
+  return { items: items.map(({ request, ...worker }) => ({ ...request, ...worker, policyManaged:managedDates.get(leaveDateKey(request.startDate!))??false, startDate: leaveDateKey(request.startDate!), endDate: leaveDateKey(request.endDate!) })), ...capabilities, policyActive };
 }
 
 export async function saveLeave(actor: Actor, raw: LeaveInput & { requestId?: number }) {
@@ -55,14 +59,17 @@ export async function saveLeave(actor: Actor, raw: LeaveInput & { requestId?: nu
   return db.transaction(async (tx) => {
     const [worker] = await tx.select().from(workers).where(eq(workers.id, input.workerId)).for("update");
     if (!worker?.isActive) throw new TRPCError({ code: "BAD_REQUEST", message: "العامل غير موجود أو غير نشط" });
+    const scope = input.leaveScope ?? (input.leaveKind === "permission" ? "interval" : "day");
+    const [selectedAssignment] = scope === "period" ? await tx.select().from(shiftAssignments).where(and(eq(shiftAssignments.id,input.assignmentId!),eq(shiftAssignments.workerId,input.workerId))).for("update") : [];
+    if (scope === "period" && (!selectedAssignment || leaveDateKey(selectedAssignment.workDate)!==input.startDate || !["planned","confirmed"].includes(selectedAssignment.status))) throw new TRPCError({code:"CONFLICT",message:"الوردية المختارة غير متاحة أو تغيرت؛ حدّث الجدول"});
     const [existing] = raw.requestId ? await tx.select().from(requests).where(eq(requests.id, raw.requestId)).for("update") : [];
     if (raw.requestId && (!existing || existing.workerId !== input.workerId || !existing.leaveKind)) throw new TRPCError({ code: "NOT_FOUND", message: "الطلب غير موجود لهذا العامل" });
     if (existing && (!requestTransition(existing.status, "edit") || (existing.submittedBy !== actor.id && !rbac.hasPermission(actor as User, rbac.LEAVE_APPROVE))))
       throw new TRPCError({ code: "CONFLICT", message: "يمكن تعديل الطلب المعلق فقط؛ لتعديل إجازة معتمدة ألغها ثم قدم طلبًا جديدًا" });
     const active = await tx.select().from(requests).where(and(eq(requests.workerId, input.workerId), inArray(requests.status, ["pending", "approved"]), isNotNull(requests.leaveKind), calendarOnOrBefore(requests.startDate, date(input.endDate)), calendarOnOrAfter(requests.endDate, date(input.startDate)), raw.requestId ? ne(requests.id, raw.requestId) : undefined));
-    if (active.some((row) => requestsOverlap(input, { ...row, startDate: leaveDateKey(row.startDate!), endDate: leaveDateKey(row.endDate!) })))
+    if (active.some((row) => requestsOverlap({...input,leaveScope:scope,startTime:selectedAssignment?.startTime??input.startTime,endTime:selectedAssignment?.endTime??input.endTime}, { ...row, startDate: leaveDateKey(row.startDate!), endDate: leaveDateKey(row.endDate!) })))
       throw new TRPCError({ code: "CONFLICT", message: "يوجد طلب إجازة أو استئذان معتمد أو معلق يتداخل مع هذه المدة" });
-    const values = { workerId: input.workerId, requestType: "leave" as const, requestDate: date(input.startDate), leaveKind: input.leaveKind, startDate: date(input.startDate), endDate: date(input.endDate), startTime: input.leaveKind === "permission" ? input.startTime : null, endTime: input.leaveKind === "permission" ? input.endTime : null, reason: input.reason };
+    const values = { workerId: input.workerId, requestType: "leave" as const, requestDate: date(input.startDate), leaveKind: input.leaveKind, leaveScope:scope, assignmentId:scope==="period"?input.assignmentId:null, startDate: date(input.startDate), endDate: date(input.endDate), startTime: scope==="period"?selectedAssignment!.startTime.slice(0,5):input.leaveKind === "permission" ? input.startTime : null, endTime: scope==="period"?selectedAssignment!.endTime.slice(0,5):input.leaveKind === "permission" ? input.endTime : null, reason: input.reason };
     const id = existing ? existing.id : (await tx.insert(requests).values({ ...values, submittedBy: actor.id }).$returningId())[0].id;
     if (existing) await tx.update(requests).set(values).where(eq(requests.id, id));
     await tx.insert(auditLogs).values({ entityType: "leave_request", entityId: id, action: existing ? "update" : "create", performedBy: actor.id, oldValues: existing ? JSON.stringify(existing) : null, newValues: JSON.stringify(values), reason: input.reason });
@@ -70,7 +77,7 @@ export async function saveLeave(actor: Actor, raw: LeaveInput & { requestId?: nu
   });
 }
 
-export async function decideLeave(actor: Actor, input: { requestId: number; approved: boolean; decisionNote?: string; permissionMode?: "excused" | "make_up" }) {
+export async function decideLeave(actor: Actor, input: { requestId: number; approved: boolean; decisionNote?: string; permissionMode?: "excused" | "make_up" | "departure" }) {
   permitted(actor, rbac.LEAVE_APPROVE);
   if (!input.approved && (input.decisionNote?.trim().length ?? 0) < 3) throw new TRPCError({ code: "BAD_REQUEST", message: "اكتب سبب الرفض" });
   const db = await database();
@@ -82,29 +89,50 @@ export async function decideLeave(actor: Actor, input: { requestId: number; appr
     if (!request?.leaveKind || !request.startDate || !request.endDate) throw new TRPCError({ code: "NOT_FOUND", message: "الطلب غير موجود" });
     await assertWorkerInScope(actor, request.workerId, leaveDateKey(request.startDate));
     if (!requestTransition(request.status, input.approved ? "approve" : "reject")) throw new TRPCError({ code: "CONFLICT", message: "تمت معالجة الطلب بالفعل؛ حدّث القائمة" });
-    if (input.approved && request.leaveKind === "permission" && !input.permissionMode) throw new TRPCError({ code: "BAD_REQUEST", message: "حدد عند الاعتماد: إعفاء من الساعات أو تعويضها" });
+    const policy = await getPolicyForDate(leaveDateKey(request.startDate),tx);
+    const wholePeriod = request.leaveScope === "period";
+    const fullDay = request.leaveKind !== "permission" && !wholePeriod;
+    const intervalDeparture = request.leaveKind === "permission" && !wholePeriod;
+    if (input.approved && intervalDeparture && !policy && !input.permissionMode) throw new TRPCError({ code: "BAD_REQUEST", message: "حدد عند الاعتماد: إعفاء من الساعات أو تعويضها" });
+    const permissionMode = intervalDeparture && policy ? "departure" : input.permissionMode;
     let affectedAssignments = 0;
     if (input.approved) {
-      const assignments = await tx.select().from(shiftAssignments).where(and(eq(shiftAssignments.workerId, request.workerId), calendarOnOrAfter(shiftAssignments.workDate, request.startDate), calendarOnOrBefore(shiftAssignments.workDate, request.endDate), inArray(shiftAssignments.status, ["planned", "confirmed", "completed"])));
-      if (request.leaveKind === "permission") {
+      const assignments = await tx.select().from(shiftAssignments).where(and(eq(shiftAssignments.workerId, request.workerId), calendarOnOrAfter(shiftAssignments.workDate, request.startDate), calendarOnOrBefore(shiftAssignments.workDate, request.endDate), wholePeriod ? eq(shiftAssignments.id,request.assignmentId!) : undefined, inArray(shiftAssignments.status, ["planned", "confirmed", "completed"]))).for("update");
+      if (wholePeriod && assignments.length!==1) throw new TRPCError({code:"CONFLICT",message:"تغيرت الوردية المحددة؛ حدّث طلب الإذن قبل الاعتماد"});
+      if (wholePeriod) {
+        const assignment = assignments[0];
+        const conflict = () => new TRPCError({code:"CONFLICT",message:"للوردية حضور مثبت أو أصبحت مكتملة؛ راجع الحضور وصححه إداريًا قبل اعتماد إعفاء كامل الوردية"});
+        if (assignment.status === "completed") throw conflict();
+        const records = await tx.select({checkInTime:attendance.checkInTime,checkOutTime:attendance.checkOutTime}).from(attendance).where(and(eq(attendance.workerId,request.workerId),calendarOnOrAfter(attendance.attendanceDate,request.startDate),calendarOnOrBefore(attendance.attendanceDate,request.endDate),or(isNotNull(attendance.checkInTime),isNotNull(attendance.checkOutTime)))).for("update");
+        const midnight = Date.parse(`${leaveDateKey(assignment.workDate)}T00:00:00+03:00`);
+        const start = midnight + operationalMinute(assignment.startTime) * 60_000;
+        const end = midnight + operationalEndMinute(assignment.endTime) * 60_000;
+        if (records.some(record => {
+          const checkIn = record.checkInTime?.getTime(), checkOut = record.checkOutTime?.getTime();
+          return checkIn !== undefined && checkOut !== undefined ? checkIn < end && checkOut > start
+            : checkIn !== undefined ? checkIn >= start && checkIn < end
+            : checkOut !== undefined && checkOut > start && checkOut <= end;
+        })) throw conflict();
+      }
+      if (intervalDeparture) {
         const start = operationalMinute(request.startTime!), end = operationalEndMinute(request.endTime!);
         if (!assignments.some((a) => operationalMinute(a.startTime) <= start && operationalEndMinute(a.endTime) >= end))
           throw new TRPCError({ code: "CONFLICT", message: "وقت الاستئذان يجب أن يقع داخل فترة عمل مجدولة للعامل؛ راجع جدوله أولًا" });
       }
-      if (request.leaveKind !== "permission") {
+      if (fullDay) {
         const existing = await tx.select({ entry: workerCalendar, code: dayTypes.code }).from(workerCalendar).innerJoin(dayTypes, eq(dayTypes.id, workerCalendar.dayTypeId)).where(and(eq(workerCalendar.workerId, request.workerId), calendarOnOrAfter(workerCalendar.date, request.startDate), calendarOnOrBefore(workerCalendar.date, request.endDate)));
         if (existing.some(({ entry, code }) => entry.requestId !== request.id && code.toUpperCase().includes("LEAVE"))) throw new TRPCError({ code: "CONFLICT", message: "توجد إجازة مسجلة في المدة؛ راجعها قبل الاعتماد" });
-        const code = request.leaveKind === "sick" ? "SICK_LEAVE" : "ANNUAL_LEAVE";
+        const code = request.leaveKind === "sick" ? "SICK_LEAVE" : request.leaveKind === "emergency" ? "EMERGENCY_LEAVE" : "ANNUAL_LEAVE";
         let [dayType] = await tx.select().from(dayTypes).where(eq(dayTypes.code, code));
         if (!dayType) {
-          await tx.insert(dayTypes).values({ code, nameAr: request.leaveKind === "sick" ? "إجازة مرضية" : "إجازة سنوية", nameEn: request.leaveKind === "sick" ? "Sick leave" : "Annual leave" }).onDuplicateKeyUpdate({ set: { code } });
+          await tx.insert(dayTypes).values({ code, nameAr: request.leaveKind === "sick" ? "إجازة مرضية" : request.leaveKind === "emergency" ? "إجازة طارئة" : "إجازة سنوية", nameEn: request.leaveKind === "sick" ? "Sick leave" : request.leaveKind === "emergency" ? "Emergency leave" : "Annual leave" }).onDuplicateKeyUpdate({ set: { code } });
           [dayType] = await tx.select().from(dayTypes).where(eq(dayTypes.code, code));
         }
         const dates = leaveDates(leaveDateKey(request.startDate), leaveDateKey(request.endDate));
         await tx.insert(workerCalendar).values(dates.map((day) => ({ workerId: request.workerId, date: date(day), dayTypeId: dayType.id, reason: request.reason, approvedBy: actor.id, approvedAt: new Date(), requestId: request.id })));
       }
       affectedAssignments = assignments.length;
-      if (request.leaveKind !== "permission") {
+      if (fullDay || wholePeriod) {
         const cancellable = assignments.filter((a) => a.status === "planned" || a.status === "confirmed");
         if (cancellable.length) {
           const periodIds = Array.from(new Set(cancellable.map((a) => a.periodId))).filter((id): id is number => typeof id === "number");
@@ -121,10 +149,11 @@ export async function decideLeave(actor: Actor, input: { requestId: number; appr
       const links = await tx.select({ supervisorId: supervisorAssignments.supervisorId }).from(supervisorAssignments).where(and(eq(supervisorAssignments.workerId, request.workerId), calendarOnOrBefore(supervisorAssignments.effectiveFrom, request.endDate), or(calendarOnOrAfter(supervisorAssignments.effectiveTo, request.startDate), isNull(supervisorAssignments.effectiveTo))));
       const recipients = Array.from(new Set([request.submittedBy, ...links.map((row) => row.supervisorId), ...assignments.map((row) => row.supervisorId)])).filter((id): id is number => !!id);
       if (recipients.length) await tx.insert(notifications).values(recipients.map((id) => ({ userId: id, title: request.leaveKind === "permission" ? "اعتماد استئذان عامل" : "اعتماد إجازة عامل", message: `تم اعتماد الطلب #${request.id} من ${leaveDateKey(request.startDate!)} إلى ${leaveDateKey(request.endDate!)}.${affectedAssignments ? request.leaveKind === "permission" ? " راجع تغطية فترة الاستئذان في جدول العامل." : " أُلغيت فترات العمل المخططة خلال الإجازة مع حفظ تاريخها؛ راجع التغطية البديلة." : ""}`, type: affectedAssignments ? "warning" as const : "info" as const, actionUrl: `/workers/${request.workerId}` })));
+      if (policy) for (const recipientId of recipients) await queuePolicyAction({workerId:request.workerId,workDate:leaveDateKey(request.startDate!),action:"notify_supervisor",eventKey:`leave:${request.id}:${recipientId}:approved`,payload:{recipientId,title:"تحديث إجازة أو إذن عامل",message:`اعتمد الطلب #${request.id} للعامل #${request.workerId}؛ راجع تغطية ${wholePeriod?"الوردية المختارة":fullDay?"ورديات الإجازة":"فترة الخروج أثناء الدوام"}.`,actionUrl:`/workers/${request.workerId}`,channel:"whatsapp"}},tx);
     } else {
       await tx.insert(notifications).values({ userId: request.submittedBy, title: "رفض طلب إجازة أو استئذان", message: `رُفض الطلب #${request.id}: ${input.decisionNote?.trim()}`, actionUrl: `/workers/${request.workerId}`, type: "warning" });
     }
-    await tx.update(requests).set({ status: input.approved ? "approved" : "rejected", approvedBy: actor.id, approvedAt: new Date(), decisionNote: input.decisionNote?.trim() || null, permissionMode: request.leaveKind === "permission" && input.approved ? input.permissionMode : null }).where(eq(requests.id, request.id));
+    await tx.update(requests).set({ status: input.approved ? "approved" : "rejected", approvedBy: actor.id, approvedAt: new Date(), decisionNote: input.decisionNote?.trim() || null, permissionMode: request.leaveKind === "permission" && input.approved ? permissionMode : null }).where(eq(requests.id, request.id));
     await tx.insert(auditLogs).values({ entityType: "leave_request", entityId: request.id, action: input.approved ? "approve" : "reject", performedBy: actor.id, oldValues: JSON.stringify({ status: request.status }), newValues: JSON.stringify({ status: input.approved ? "approved" : "rejected", permissionMode: input.permissionMode, affectedAssignments }), reason: input.decisionNote });
     return { success: true, affectedAssignments };
   });

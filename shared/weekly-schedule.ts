@@ -30,6 +30,8 @@ export type DirectInterval = {
   startTime: string;
   endTime: string;
   breakMinutes?: number;
+  /** The editor explicitly changed the end after changing the start. */
+  preserveEndTime?: boolean;
   /** Omitted values use the worker's usual work destination. */
   costCenterId?: number;
   locationId?: number;

@@ -7,6 +7,7 @@ import { AttendanceError } from "./attendance.service";
 import { assertWorkerInScope, getScopedWorkerIds } from "../../shared/worker-scope";
 import * as repo from "./attendance.repository";
 import { BiometricSourceReaderError, biometricSourcePageInput, readBiometricSourcePage } from "./biometric-source-reader";
+import { administrativeRole } from "../../../shared/policy-scheduling";
 
 /**
  * ============================================================================
@@ -219,6 +220,7 @@ export const attendanceRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      if(!administrativeRole(ctx.user.role))throw new TRPCError({code:"FORBIDDEN",message:"إدخال أوقات تصحيح البصمات للشؤون الإدارية فقط؛ المشرف يرسل تفسير الحالة"});
       requirePermission(ctx.user, rbac.ATTENDANCE_CORRECT, "ليس لديك صلاحية لتصحيح سجلات الحضور");
       await scopedRecord(ctx.user, input.attendanceId);
 
@@ -258,6 +260,7 @@ export const attendanceRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      if(!administrativeRole(ctx.user.role))throw new TRPCError({code:"FORBIDDEN",message:"اعتماد تصحيح البصمات للشؤون الإدارية فقط"});
       requirePermission(ctx.user, rbac.ATTENDANCE_APPROVE, "ليس لديك صلاحية لاعتماد التصحيحات");
       const correction = await repo.findCorrectionById(input.correctionId);
       if (!correction) throw new TRPCError({ code: "NOT_FOUND", message: "طلب التصحيح غير موجود" });
@@ -322,8 +325,10 @@ export const attendanceRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      requirePermission(ctx.user, rbac.ATTENDANCE_RECORD, "ليس لديك صلاحية لتحديد الغياب");
+      if(!administrativeRole(ctx.user.role))throw new TRPCError({code:"FORBIDDEN",message:"اعتماد الغياب النهائي للشؤون الإدارية بعد مراجعة إفادة المشرف"});
+      requirePermission(ctx.user, rbac.ATTENDANCE_APPROVE, "ليس لديك صلاحية لاعتماد الغياب");
       await assertWorkerInScope(ctx.user, input.workerId);
+      if((input.reason?.trim().length??0)<3)throw new TRPCError({code:"BAD_REQUEST",message:"اكتب سبب اعتماد الغياب"});
 
       try {
         await service.markAbsent({

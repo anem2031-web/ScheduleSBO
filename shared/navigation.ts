@@ -71,6 +71,18 @@ export const primaryNavigation = [
     roles: ["admin", "hr_admin", "supervisor", "modifier"],
   },
   {
+    key: "policyReviews",
+    label: "تحتاج إلى تفسيرك",
+    path: "/policy-reviews",
+    roles: ["admin", "hr_admin", "supervisor", "modifier"],
+  },
+  {
+    key: "policies",
+    label: "مركز السياسات",
+    path: "/policies",
+    roles: ["admin", "hr_admin", "supervisor", "modifier"],
+  },
+  {
     key: "setup",
     label: "التهيئة",
     path: "/settings",
@@ -102,6 +114,8 @@ export function navigationForUser(user: { role: string; permissions?: string[]; 
       case "whatsappDelivery": return user.role === "hr_admin" && user.accessScope == null && any("schedule:approve");
       case "overtime": return any("overtime:read");
       case "reviews": return any("attendance:read", "attendance:approve", "leave:read");
+      case "policyReviews":
+      case "policies": return any("schedule:read", "settings:read", "attendance:read", "attendance:approve");
       case "setup": return any("org_structure:read", "users:read", "workers:create");
     }
   });

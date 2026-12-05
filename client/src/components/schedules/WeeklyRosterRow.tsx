@@ -10,8 +10,15 @@ import type {
   RosterCellModel,
   RosterWorkerModel,
 } from "./weekly-board-model";
-import { chronologicalPeriodOrder, periodClockRange, periodDestinationText, periodTimeLabel, type DestinationCatalog } from "./period-destination";
+import {
+  chronologicalPeriodOrder,
+  periodClockRange,
+  periodDestinationText,
+  periodTimeLabel,
+  type DestinationCatalog,
+} from "./period-destination";
 import { useLanguage, type Language } from "@/lib/i18n";
+import { scheduleEditProblem } from "@shared/policy-scheduling";
 
 const hours = (minutes: number, language: Language) =>
   `${formatNumber(minutes / 60, { maximumFractionDigits: 2 })} ${{ ar: "س", en: "h", ur: "گھنٹے" }[language]}`;
@@ -43,7 +50,8 @@ const WeeklyRosterCell = memo(function WeeklyRosterCell({
   ownerId?: number;
 }) {
   const { language } = useLanguage();
-  const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
+  const text = (ar: string, en: string, ur: string) =>
+    ({ ar, en, ur })[language];
   const { mine, others, rest, total, changed, permissions } = cell;
   return (
     <td
@@ -51,8 +59,12 @@ const WeeklyRosterCell = memo(function WeeklyRosterCell({
     >
       <div className="space-y-1">
         {rest && (
-          <div className={`rounded px-2 py-1 text-xs ${/سنوية|V\d+/.test(rest) ? "bg-emerald-100 text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100" : "bg-muted"}`}>
-            {rest === "راحة أسبوعية" ? text("راحة أسبوعية", "Weekly day off", "ہفتہ وار چھٹی") : normalizeDigits(rest)}
+          <div
+            className={`rounded px-2 py-1 text-xs ${/سنوية|V\d+/.test(rest) ? "bg-emerald-100 text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100" : "bg-muted"}`}
+          >
+            {rest === "راحة أسبوعية"
+              ? text("راحة أسبوعية", "Weekly day off", "ہفتہ وار چھٹی")
+              : normalizeDigits(rest)}
           </div>
         )}
         {permissions.map((permission) => (
@@ -65,23 +77,77 @@ const WeeklyRosterCell = memo(function WeeklyRosterCell({
               {normalizeDigits(permission.startTime.slice(0, 5))}–
               {normalizeDigits(permission.endTime.slice(0, 5))}
             </span>{" "}
-            · {permission.mode === "excused" ? text("معفى", "Excused", "معاف") : text("يتطلب تعويضًا", "Make-up required", "وقت پورا کرنا ہوگا")}
+            ·{" "}
+            {permission.mode === "departure"
+              ? text("خروج بإذن", "Authorized departure", "اجازت سے روانگی")
+              : permission.mode === "excused"
+                ? text("معفى", "Excused", "معاف")
+                : text(
+                    "يتطلب تعويضًا",
+                    "Make-up required",
+                    "وقت پورا کرنا ہوگا",
+                  )}
           </div>
         ))}
         {chronologicalPeriodOrder(mine, others).map(({ kind, index }) => {
           const isMine = kind === "mine";
           const period = isMine ? mine[index] : others[index];
+          const isBackup = isMine
+            ? cell.backupMineIndexes.includes(index)
+            : cell.backupOtherIds.includes(others[index].id);
           const periodOwner = isMine ? ownerId : others[index].supervisorId;
-          const ownerName = worker.supervisors.find((item) => item.id === periodOwner)?.name ??
+          const ownerName =
+            worker.supervisors.find((item) => item.id === periodOwner)?.name ??
             (!isMine ? others[index].supervisorName : "");
-          return <div key={`${kind}-${isMine ? index : others[index].id}`}
-            className={`rounded px-2 py-1 text-center text-xs ${isMine ? "bg-blue-50 text-blue-800" : "bg-violet-50 text-violet-800"}`}>
-            <div className="mb-1">{(() => { const label = periodTimeLabel(period.startTime); return label === "صباحًا" ? text(label, "Morning", "صبح") : label === "مساءً" ? text(label, "Evening", "شام") : label === "بعد الظهر" ? text(label, "Afternoon", "دوپہر") : text(label, "Night", "رات"); })()}</div>
-            <div dir="ltr">{normalizeDigits(periodClockRange(period.startTime, period.endTime))}</div>
-            {!!period.breakMinutes && <div>{text("راحة", "Break", "وقفہ")} {period.breakMinutes} {text("دقيقة", "min", "منٹ")}</div>}
-            <div className="mt-1 break-words leading-5">{normalizeDigits(periodDestinationText(period, worker, destinations))}</div>
-            {ownerName && <div className="mt-1 break-words">{normalizeDigits(ownerName)}</div>}
-          </div>;
+          return (
+            <div
+              key={`${kind}-${isMine ? index : others[index].id}`}
+              className={`rounded px-2 py-1 text-center text-xs ${isBackup ? "border border-dashed border-amber-300 bg-amber-50 text-amber-950" : isMine ? "bg-blue-50 text-blue-800" : "bg-violet-50 text-violet-800"}`}
+            >
+              <div className="mb-1">
+                {(() => {
+                  const label = periodTimeLabel(period.startTime);
+                  return label === "صباحًا"
+                    ? text(label, "Morning", "صبح")
+                    : label === "مساءً"
+                      ? text(label, "Evening", "شام")
+                      : label === "بعد الظهر"
+                        ? text(label, "Afternoon", "دوپہر")
+                        : text(label, "Night", "رات");
+                })()}
+              </div>
+              <div dir="ltr">
+                {normalizeDigits(
+                  periodClockRange(period.startTime, period.endTime),
+                )}
+              </div>
+              {isBackup && (
+                <div className="mt-1 font-semibold">
+                  {text(
+                    "بانتظار خروج الصباح",
+                    "Awaiting morning checkout",
+                    "صبح کی روانگی کا انتظار",
+                  )}
+                </div>
+              )}
+              {!isBackup && !!period.breakMinutes && (
+                <div>
+                  {text("راحة", "Break", "وقفہ")} {period.breakMinutes}{" "}
+                  {text("دقيقة", "min", "منٹ")}
+                </div>
+              )}
+              <div className="mt-1 break-words leading-5">
+                {normalizeDigits(
+                  periodDestinationText(period, worker, destinations),
+                )}
+              </div>
+              {ownerName && (
+                <div className="mt-1 break-words">
+                  {normalizeDigits(ownerName)}
+                </div>
+              )}
+            </div>
+          );
         })}
         {(total > 0 || (!rest && cell.required !== null)) && (
           <p
@@ -93,7 +159,7 @@ const WeeklyRosterCell = memo(function WeeklyRosterCell({
               : ""}
           </p>
         )}
-        {editable && (!rest || mine.length > 0) && (
+        {editable && (!rest || cell.allowRestWork || mine.length > 0) && (
           <Button
             size="sm"
             variant="ghost"
@@ -101,7 +167,9 @@ const WeeklyRosterCell = memo(function WeeklyRosterCell({
             disabled={savePending}
             onClick={() => onEdit(worker.id, date, mine)}
           >
-            {mine.length ? text("تعديل فتراتي", "Edit my shifts", "میری شفٹوں میں ترمیم") : text("+ إضافة فترة", "+ Add shift", "+ شفٹ شامل کریں")}
+            {mine.length
+              ? text("تعديل فتراتي", "Edit my shifts", "میری شفٹوں میں ترمیم")
+              : text("+ إضافة فترة", "+ Add shift", "+ شفٹ شامل کریں")}
           </Button>
         )}
       </div>
@@ -125,6 +193,8 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
   onEdit,
   measureRow,
   destinations,
+  actorRole,
+  today,
 }: {
   worker: BoardWorker;
   model: RosterWorkerModel;
@@ -140,9 +210,12 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
   onEdit: EditCell;
   measureRow: (workerId: number, node: HTMLTableRowElement | null) => void;
   destinations: DestinationCatalog;
+  actorRole?: string;
+  today: string;
 }) {
   const { language } = useLanguage();
-  const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
+  const text = (ar: string, en: string, ur: string) =>
+    ({ ar, en, ur })[language];
   const rowRef = useCallback(
     (node: HTMLTableRowElement | null) => measureRow(worker.id, node),
     [worker.id, measureRow],
@@ -150,7 +223,9 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
   const { planned, required, cells } = model;
   return (
     <tr ref={rowRef} aria-rowindex={rowIndex} className="border-t align-top">
-      <td className={`sticky ${language === "en" ? "left-0" : "right-0"} z-10 bg-background p-3`}>
+      <td
+        className={`sticky ${language === "en" ? "left-0" : "right-0"} z-10 bg-background p-3`}
+      >
         <div className="flex items-start gap-2">
           {canSelect && (
             <input
@@ -178,7 +253,11 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
             </p>
             {worker.requiredDailyMinutes === null && (
               <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-                {text("أكمل بطاقة الدوام أولًا", "Complete the work profile first", "پہلے اوقات کا پروفائل مکمل کریں")}
+                {text(
+                  "أكمل بطاقة الدوام أولًا",
+                  "Complete the work profile first",
+                  "پہلے اوقات کا پروفائل مکمل کریں",
+                )}
               </p>
             )}
           </div>
@@ -194,6 +273,14 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
             editingEnabled &&
             !weekLocked &&
             !!ownerId &&
+            (!cells.get(date)!.editPolicyActive ||
+              !scheduleEditProblem({
+                role: actorRole ?? "",
+                workDate: date,
+                today,
+                existing: cells.get(date)!.hasSavedMine,
+                reason: "تصحيح إداري",
+              })) &&
             worker.supervisors.some(
               (supervisor) =>
                 supervisor.id === ownerId &&
@@ -208,16 +295,26 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
       ))}
       <td className="border-r p-3 text-xs">
         <p>
-          {text("مخطط", "Planned", "منصوبہ بند")}: <b>{hours(planned, language)}</b>
+          {text("مخطط", "Planned", "منصوبہ بند")}:{" "}
+          <b>{hours(planned, language)}</b>
         </p>
         <p className="mt-2">
-          {text("مطلوب", "Required", "مطلوب")}: <b>{required === null ? text("غير محدد", "Not set", "مقرر نہیں") : hours(required, language)}</b>
+          {text("مطلوب", "Required", "مطلوب")}:{" "}
+          <b>
+            {required === null
+              ? text("غير محدد", "Not set", "مقرر نہیں")
+              : hours(required, language)}
+          </b>
         </p>
         <p
           className={`mt-2 ${required !== null && planned > required ? "text-amber-800 dark:text-amber-300" : "text-emerald-800 dark:text-emerald-300"}`}
         >
           {required === null
-            ? text("أكمل ساعات البطاقة", "Complete profile hours", "پروفائل کے اوقات مکمل کریں")
+            ? text(
+                "أكمل ساعات البطاقة",
+                "Complete profile hours",
+                "پروفائل کے اوقات مکمل کریں",
+              )
             : planned > required
               ? `${text("زيادة مخططة", "Planned overtime", "منصوبہ بند اضافی وقت")} ${hours(planned - required, language)}`
               : `${text("متبقي", "Remaining", "باقی")} ${hours(required - planned, language)}`}

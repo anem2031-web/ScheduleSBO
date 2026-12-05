@@ -2,6 +2,12 @@ import { desc, eq } from "drizzle-orm";
 import { notifications } from "../../../drizzle/schema";
 import { getDb } from "../../shared/db";
 
+/** Used when an outbox marker and the in-app notification must commit together. */
+export async function createTransactionalNotification(
+  tx: { insert: NonNullable<Awaited<ReturnType<typeof getDb>>>["insert"] },
+  input: typeof notifications.$inferInsert,
+) { await tx.insert(notifications).values(input); }
+
 /**
  * ============================================================================
  * Notifications Repository

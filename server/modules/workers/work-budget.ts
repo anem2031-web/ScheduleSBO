@@ -42,6 +42,7 @@ export function revisedDailyLimit(
 export function summarizeWorkBudget(input: {
   dates: string[];
   dailyMinutes: number;
+  requiredByDate?: Map<string, number>;
   isWorkingDay: (date: string) => boolean;
   scheduledByDate: Map<string, number>;
   actualByDate: Map<string, number>;
@@ -49,7 +50,7 @@ export function summarizeWorkBudget(input: {
   approvedByDate?: Map<string, number>;
   refDate: string;
 }) {
-  const requiredMinutes = input.dates.reduce((sum, date) => sum + (input.isWorkingDay(date) ? Math.max(0, input.dailyMinutes - (input.excusedMinutesByDate?.get(date) ?? 0)) : 0), 0);
+  const requiredMinutes = input.dates.reduce((sum, date) => sum + (input.isWorkingDay(date) ? Math.max(0, (input.requiredByDate?.get(date) ?? input.dailyMinutes) - (input.excusedMinutesByDate?.get(date) ?? 0)) : 0), 0);
   const scheduledMinutes = input.dates.reduce(
     (sum, date) => sum + (input.scheduledByDate.get(date) ?? 0),
     0,

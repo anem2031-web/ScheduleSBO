@@ -33,6 +33,7 @@ type Access = {
   workers: boolean;
   leaves: boolean;
   scheduleEdit: boolean;
+  policyReviews?: boolean;
 };
 
 export function overtimeStatusLabel(
@@ -220,6 +221,48 @@ export function ShiftDetails({
                 </span>
               )}
             </h3>
+            {(period.attendance.takeoverState ||
+              period.attendance.isTakeoverBackup) && (
+              <p className="sp-detail-issue" role="status">
+                {period.attendance.takeoverState ===
+                "awaiting_morning_checkout" ? (
+                  text(
+                    "مسائية احتياطية — بانتظار خروج الدوام الصباحي",
+                    "Backup evening shift — awaiting morning check-out",
+                    "شام کی متبادل شفٹ — صبح کی روانگی کا انتظار",
+                  )
+                ) : period.attendance.takeoverState === "cancel_recommended" ? (
+                  text(
+                    "إلغاء المسائية قيد التنفيذ",
+                    "Evening cancellation is being processed",
+                    "شام کی شفٹ کی منسوخی زیرِ عمل ہے",
+                  )
+                ) : period.attendance.takeoverState ===
+                  "released_with_remaining" ? (
+                  <>
+                    {text(
+                      "المطلوب المتبقي للمسائية:",
+                      "Remaining evening requirement:",
+                      "شام کے لیے باقی مطلوبہ وقت:",
+                    )}{" "}
+                    {period.attendance.regularQuotaMinutes != null ? (
+                      <>
+                        {period.attendance.regularQuotaMinutes}{" "}
+                        {text("دقيقة", "min", "منٹ")}
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </>
+                ) : (
+                  text(
+                    "مسائية احتياطية",
+                    "Backup evening shift",
+                    "شام کی متبادل شفٹ",
+                  )
+                )}
+              </p>
+            )}
             <dl className="sp-detail-facts">
               <div>
                 <dt>
@@ -486,23 +529,29 @@ export function ShiftDetails({
                   </bdi>
                 </strong>
                 <span>
-                  {permission.mode === "excused"
+                  {permission.mode === "departure"
                     ? text(
-                        "إعفاء معتمد من الساعات",
-                        "Approved excused hours",
-                        "منظور شدہ معاف اوقات",
+                        "خروج بإذن — الساعات المطلوبة كاملة",
+                        "Authorized departure — required hours unchanged",
+                        "اجازت سے روانگی — مطلوبہ اوقات برقرار",
                       )
-                    : permission.mode === "make_up"
+                    : permission.mode === "excused"
                       ? text(
-                          "يتطلب تعويض الساعات",
-                          "Hours must be made up",
-                          "اوقات پورے کرنا ضروری ہیں",
+                          "إعفاء معتمد من الساعات",
+                          "Approved excused hours",
+                          "منظور شدہ معاف اوقات",
                         )
-                      : text(
-                          "استئذان معتمد",
-                          "Approved time off",
-                          "منظور شدہ عارضی چھٹی",
-                        )}
+                      : permission.mode === "make_up"
+                        ? text(
+                            "يتطلب تعويض الساعات",
+                            "Hours must be made up",
+                            "اوقات پورے کرنا ضروری ہیں",
+                          )
+                        : text(
+                            "استئذان معتمد",
+                            "Approved time off",
+                            "منظور شدہ عارضی چھٹی",
+                          )}
                 </span>
               </div>
             ))}
@@ -605,6 +654,11 @@ export function ShiftDetails({
         {access.attendance && (
           <Link href={attendanceUrl} className="sp-button">
             {text("سجل الحضور", "Attendance record", "حاضری کا ریکارڈ")}
+          </Link>
+        )}
+        {access.policyReviews && (
+          <Link href={`/policy-reviews?workerId=${worker.id}&fromDate=${day.date}&toDate=${day.date}`} className="sp-button">
+            {text("التفسيرات والتقارير", "Explanations and reports", "وضاحتیں اور رپورٹیں")}
           </Link>
         )}
         {access.overtime && (

@@ -9,6 +9,7 @@ import {
   dayTypes,
 } from "../../../drizzle/schema";
 import { getDb } from "../../shared/db";
+import { latestDatedEntries } from "../../../shared/policy-scheduling";
 
 /**
  * ============================================================================
@@ -143,7 +144,7 @@ export async function findWorkerCalendarForDate(
   date: string
 ) {
   const db = await requireDb();
-  return db
+  const rows = await db
     .select({
       id: workerCalendar.id,
       dayTypeId: workerCalendar.dayTypeId,
@@ -159,6 +160,7 @@ export async function findWorkerCalendarForDate(
         eq(workerCalendar.date, toDate(date))
       )
     );
+  return latestDatedEntries(rows, () => date, (row) => row.id);
 }
 
 /** ضمان وجود نوع يوم بكوده وإرجاع معرفه (للإجازات) */
@@ -196,7 +198,7 @@ export async function findWorkerCalendarInRange(
   toDate_: string
 ) {
   const db = await requireDb();
-  return db
+  const rows = await db
     .select({
       id: workerCalendar.id,
       date: workerCalendar.date,
@@ -214,6 +216,7 @@ export async function findWorkerCalendarInRange(
         lte(workerCalendar.date, toDate(toDate_))
       )
     );
+  return latestDatedEntries(rows, (row) => row.date instanceof Date ? row.date.toISOString().slice(0, 10) : String(row.date).slice(0, 10), (row) => row.id);
 }
 
 /** حذف إدخال تقويم بمعرفه (لإلغاء إجازة) */

@@ -1,6 +1,7 @@
 import { createAuditLog } from "../../shared/audit";
 import * as repo from "./attendance.repository";
 import { operationalClockMinutes, operationalDate } from "../../../shared/operational-day";
+import { policyAttendanceView } from "../policies/policy-attendance-view";
 
 /**
  * ============================================================================
@@ -280,13 +281,14 @@ export async function getDailyAttendance(params: {
   const nextDay = new Date(dateOnly);
   nextDay.setDate(nextDay.getDate() + 1);
 
-  return repo.listByDate(dateOnly, nextDay, params.limit, params.offset, params.workerIds, params.departmentId);
+  return policyAttendanceView(await repo.listByDate(dateOnly, nextDay, params.limit, params.offset, params.workerIds, params.departmentId));
 }
 
 /** سجل حضور عامل ليوم معيّن */
 export async function getByDate(params: { workerId: number; date: Date }) {
   const dateOnly = getRiyadhDateOnly(params.date);
-  return repo.findByWorkerAndDate(params.workerId, dateOnly);
+  const row=await repo.findByWorkerAndDate(params.workerId,dateOnly);
+  return row?(await policyAttendanceView([row]))[0]:null;
 }
 
 /** سجلات حضور عامل لفترة زمنية */
@@ -297,12 +299,12 @@ export async function getByDateRange(params: {
   limit: number;
   offset: number;
 }) {
-  return repo.listByWorkerAndRange(
+  return policyAttendanceView(await repo.listByWorkerAndRange(
     params.workerId,
     params.startDate,
     params.endDate,
     { limit: params.limit, offset: params.offset }
-  );
+  ));
 }
 
 /** تقديم طلب تصحيح سجل حضور */
@@ -443,7 +445,7 @@ export async function getMonthlyAttendance(params: {
   const monthStart = new Date(params.year, params.month - 1, 1);
   const monthEnd = new Date(params.year, params.month, 0, 23, 59, 59, 999);
 
-  return repo.listByWorkerAndRange(params.workerId, monthStart, monthEnd);
+  return policyAttendanceView(await repo.listByWorkerAndRange(params.workerId, monthStart, monthEnd));
 }
 
 /** حساب ساعات العمل اليومية لسجل حضور */

@@ -13,6 +13,8 @@ const Analytics = lazy(() => import("./pages/Analytics"));
 const Attendance = lazy(() => import("./pages/Attendance"));
 const Schedules = lazy(() => import("./pages/Schedules"));
 const Shifts = lazy(() => import("./pages/Shifts"));
+const PolicyCenter = lazy(() => import("./pages/PolicyCenter"));
+const PolicyReviews = lazy(() => import("./pages/PolicyReviews"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Evaluations = lazy(() => import("./pages/Evaluations"));
 const Home = lazy(() => import("./pages/Home"));
@@ -59,6 +61,10 @@ function Router() {
       <Route path="/schedules" component={Schedules} />
 
       <Route path="/shifts" component={Shifts} />
+
+      <Route path="/policies" component={PolicyCenter} />
+
+      <Route path="/policy-reviews" component={PolicyReviews} />
 
       <Route path="/whatsapp-delivery" component={WhatsAppDelivery} />
 

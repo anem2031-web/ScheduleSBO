@@ -3,7 +3,7 @@ import { biometricAttendancePath, isNavigationActive, navigationForUser } from "
 describe("Navigation uses account grants", () => {
   it("retains all admin tasks, including the existing attendance biometric tab", () => {
     expect(navigationForUser({ role: "admin", permissions: ["*"] }).map(item => item.key))
-      .toEqual(["today", "workers", "attendance", "biometricAttendance", "schedule", "shifts", "whatsappDelivery", "overtime", "reviews", "setup"]);
+      .toEqual(["today", "workers", "attendance", "biometricAttendance", "schedule", "shifts", "whatsappDelivery", "overtime", "reviews", "policyReviews", "policies", "setup"]);
     expect(isNavigationActive(biometricAttendancePath, biometricAttendancePath)).toBe(true);
     expect(isNavigationActive(biometricAttendancePath, "/dashboard")).toBe(false);
     expect(isNavigationActive("/attendance", "/dashboard")).toBe(false);
@@ -16,6 +16,33 @@ describe("Navigation uses account grants", () => {
   it("routes overtime-only readers to the independent overtime page", () => expect(navigationForUser({ role: "hr_admin", permissions: ["overtime:read"] }).map(item => item.path)).toEqual(["/dashboard", "/overtime"]));
   it("honors an explicit overtime grant independently of the role template", () => expect(navigationForUser({ role: "financial_reviewer", permissions: ["overtime:read"] }).map(item => item.key)).toEqual(["today", "overtime"]));
   it("preserves worker self-service without links to all workers", () => expect(navigationForUser({ role: "worker", permissions: ["workers:read:self"] }).map(item => item.key)).toEqual(["today"]));
+  it("requires explicit read grants for policy and explanation pages within permitted roles", () => {
+    for (const role of ["hr_admin", "supervisor", "modifier"]) {
+      const visible = navigationForUser({
+        role,
+        permissions: ["schedule:read"],
+      });
+      expect(visible.some((item) => item.path === "/policies")).toBe(true);
+      expect(visible.some((item) => item.path === "/policy-reviews")).toBe(
+        true,
+      );
+      expect(
+        navigationForUser({ role, permissions: [] }).some((item) =>
+          ["policies", "policyReviews"].includes(item.key),
+        ),
+      ).toBe(false);
+    }
+    for (const role of ["worker", "guard", "financial_reviewer"]) {
+      expect(
+        navigationForUser({
+          role,
+          permissions: ["schedule:read", "attendance:read"],
+        }).some((item) => ["policies", "policyReviews"].includes(item.key)),
+      ).toBe(false);
+    }
+    expect(isNavigationActive("/policy-reviews", "/policies")).toBe(false);
+    expect(isNavigationActive("/policies", "/policy-reviews")).toBe(false);
+  });
   it("uses the existing schedule grant and role scope for the independent shifts page", () => {
     for (const role of ["hr_admin", "supervisor", "modifier"]) {
       const withSchedule = navigationForUser({ role, permissions: ["schedule:read"] });

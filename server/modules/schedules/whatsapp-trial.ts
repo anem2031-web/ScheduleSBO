@@ -3,6 +3,8 @@ import { dayTypes, requests, schedulePeriods, shiftAssignments, workerCalendar, 
 import { normalizeWorkerPhone } from "../../../shared/worker-phone";
 import { addCalendarDays, isCalendarDate, sundayOf } from "../../../shared/weekly-schedule";
 import { operationalClockMinutes } from "../../../shared/operational-day";
+import { latestDatedEntries, policyCalendarRest } from "../../../shared/policy-scheduling";
+import { getEffectiveWorkerRestDaysByDate, getPolicyForDate } from "../policies/policy-storage";
 import { getDb } from "../../shared/db";
 import { claimScheduleDelivery, saveScheduleDelivery, stageScheduleDelivery } from "./whatsapp-trial-state";
 import { acceptedDelivery, beginDelivery, failedDelivery } from './whatsapp-delivery-tracking';
@@ -161,7 +163,10 @@ export type WeeklyTemplateInput = {
   end: string;
   rows: Array<{ date: string; from: string; to: string }>;
   weeklyRestDay?: number | null;
+  restDayByDate?: Record<string, number | null>;
   calendar?: Array<{ date: string; code: string; approved: boolean }>;
+  /** Only dates governed by the published policy may retain rest plus approved-work planning. */
+  allowRestWorkDates?: string[];
   leaves?: Array<{ start: string; end: string; kind: "annual" | "sick" }>;
 };
 
@@ -189,17 +194,19 @@ export function buildWeeklyTemplateValues(input: WeeklyTemplateInput): string[] 
     const dayRows = input.rows.filter((row) => row.date === date)
       .sort((left, right) => operationalClockMinutes(left.from) - operationalClockMinutes(right.from));
     const leave = input.leaves?.find((item) => item.start <= date && item.end >= date);
-    const calendar = input.calendar?.find((item) => item.date === date && item.approved && calendarLabels[item.code.toUpperCase()]);
+    const calendar = input.calendar?.find((item) => item.date === date && item.approved);
+    const usualRestDay = input.restDayByDate && Object.hasOwn(input.restDayByDate, date) ? input.restDayByDate[date] : input.weeklyRestDay;
     const absenceLabel = leave ? (leave.kind === "annual" ? "إجازة سنوية" : "إجازة مرضية")
-      : calendar ? calendarLabels[calendar.code.toUpperCase()]
-      : input.weeklyRestDay === index ? "إجازة أسبوعية" : undefined;
-    if (absenceLabel && dayRows.length) throw new Error(`توجد فترات عمل متعارضة مع إجازة العامل بتاريخ ${date}`);
+      : calendar && calendarLabels[calendar.code.toUpperCase()] ? calendarLabels[calendar.code.toUpperCase()]
+      : policyCalendarRest(date, usualRestDay, calendar?.code) ? "إجازة أسبوعية" : undefined;
+    const restWork = dayRows.length > 0 && !leave && policyCalendarRest(date, usualRestDay, calendar?.code) && input.allowRestWorkDates?.includes(date);
+    if (absenceLabel && dayRows.length && !restWork) throw new Error(`توجد فترات عمل متعارضة مع إجازة العامل بتاريخ ${date}`);
     if (dayRows.length > 2) throw new Error(`قالب واتساب يدعم فترتين فقط؛ راجع جدول العامل بتاريخ ${date}`);
     const times = dayRows.map((row, index) => {
       const period = `FROM ${formatWhatsAppClock(row.from)} TO ${formatWhatsAppClock(row.to)}`;
       return dayRows.length > 1 ? `الفترة ${index + 1}: ${period}` : period;
     });
-    values.push(`${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}`, absenceLabel ?? (times[0] || "لم يُحدد الدوام"), times[1] ?? "—");
+    values.push(`${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}`, restWork ? `راحة أسبوعية — عمل إضافي: ${times[0]}` : absenceLabel ?? (times[0] || "لم يُحدد الدوام"), times[1] ?? "—");
   }
   return values;
 }
@@ -216,7 +223,7 @@ export function buildScheduleUpdates(previous: string[], current: string[]): str
     if (date !== previous[index]) throw new Error("لا يمكن مقارنة أسبوعين مختلفين");
     if (first === "لم يُحدد الدوام") throw new Error("الجدول غير مكتمل؛ لا يمكن إرسال التعديل");
     if (first === previous[index + 1] && second === previous[index + 2]) continue;
-    const type = Object.values(calendarLabels).includes(first) ? "تغيير حالة الدوام" : "تغيير وقت الدوام";
+    const type = Object.values(calendarLabels).includes(first) || first.startsWith("راحة أسبوعية — عمل إضافي:") ? "تغيير حالة الدوام" : "تغيير وقت الدوام";
     updates.push([ARABIC_WEEKDAYS[day], date, type, first, second]);
   }
   return updates;
@@ -363,12 +370,12 @@ async function prepareTrialForPublishedPeriod(periodId: number, requestedFormat:
     if (phone && config.recipients.has(phone)) unique.set(worker.id, { id: worker.id, phone, name: worker.name, nameEn: worker.nameEn ?? null, preferredLanguage: worker.preferredLanguage ?? "ar", rows: [] });
   }
   const ids = Array.from(unique.keys());
-  const [rows, settings, calendar, leaves] = ids.length ? await Promise.all([
+  const [rows, settings, calendarHistory, leaves] = ids.length ? await Promise.all([
     db.select({ workerId: shiftAssignments.workerId, workDate: shiftAssignments.workDate, startTime: shiftAssignments.startTime, endTime: shiftAssignments.endTime })
       .from(shiftAssignments).where(and(eq(shiftAssignments.periodId, periodId), inArray(shiftAssignments.workerId, ids), inArray(shiftAssignments.status, [...ACTIVE_ASSIGNMENTS]))),
     db.select({ workerId: workerScheduleSettings.workerId, weeklyRestDay: workerScheduleSettings.weeklyRestDay })
       .from(workerScheduleSettings).where(inArray(workerScheduleSettings.workerId, ids)),
-    db.select({ workerId: workerCalendar.workerId, date: workerCalendar.date, code: dayTypes.code,
+    db.select({ id: workerCalendar.id, workerId: workerCalendar.workerId, date: workerCalendar.date, code: dayTypes.code,
       approvedAt: workerCalendar.approvedAt, approvedBy: workerCalendar.approvedBy, requestId: workerCalendar.requestId, requestStatus: requests.status })
       .from(workerCalendar).innerJoin(dayTypes, eq(dayTypes.id, workerCalendar.dayTypeId))
       .leftJoin(requests, eq(requests.id, workerCalendar.requestId))
@@ -377,6 +384,10 @@ async function prepareTrialForPublishedPeriod(periodId: number, requestedFormat:
       .from(requests).where(and(inArray(requests.workerId, ids), eq(requests.status, "approved"), inArray(requests.leaveKind, ["annual", "sick"]),
         lte(requests.startDate, new Date(`${end}T00:00:00Z`)), gte(requests.endDate, new Date(`${start}T00:00:00Z`)))),
   ]) : [[], [], [], []];
+  const calendar = latestDatedEntries(calendarHistory, (entry) => `${entry.workerId}:${dateKey(entry.date)}`, (entry) => entry.id);
+  const policyDays = Array.from({ length: 7 }, (_, index) => addCalendarDays(start, index));
+  const allowRestWorkDates = ids.length ? (await Promise.all(policyDays.map(async (workDate) => await getPolicyForDate(workDate) ? workDate : null))).filter((workDate): workDate is string => workDate !== null) : [];
+  const restDaysByWorker = new Map(await Promise.all(ids.map(async (workerId) => [workerId, await getEffectiveWorkerRestDaysByDate(workerId, policyDays, settings.find((setting) => setting.workerId === workerId)?.weeklyRestDay ?? null)] as const)));
   for (const row of rows) unique.get(row.workerId)?.rows.push({ date: dateKey(row.workDate), from: row.startTime, to: row.endTime });
   const recipients = Array.from(unique.values())
     .filter((item): item is typeof item & { phone: string } => !!item.phone && config.recipients.has(item.phone));
@@ -391,7 +402,7 @@ async function prepareTrialForPublishedPeriod(periodId: number, requestedFormat:
       if (recipients.some((other) => other.id !== item.id && other.phone === item.phone))
         throw new Error("رقم الهاتف مرتبط بأكثر من عامل؛ صحح الربط قبل إرسال جدول شخصي");
       const values = buildWeeklyTemplateValues({
-        start, end, rows: item.rows, weeklyRestDay: settings.find((setting) => setting.workerId === item.id)?.weeklyRestDay,
+        start, end, rows: item.rows, weeklyRestDay: settings.find((setting) => setting.workerId === item.id)?.weeklyRestDay, restDayByDate: Object.fromEntries(restDaysByWorker.get(item.id) ?? []), allowRestWorkDates,
         calendar: calendar.filter((entry) => entry.workerId === item.id).map((entry) => ({ date: dateKey(entry.date), code: entry.code,
           approved: entry.requestId != null ? entry.requestStatus === "approved" : entry.approvedBy != null && entry.approvedAt != null })),
         leaves: leaves.filter((leave) => leave.workerId === item.id && leave.startDate && leave.endDate && (leave.kind === "annual" || leave.kind === "sick"))

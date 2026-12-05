@@ -9,6 +9,12 @@ import * as repo from "./attendance.repository";
 import { assertWorkerInScope, getScopedWorkerIds } from "../../shared/worker-scope";
 const caller = (user: object) => attendanceRouter.createCaller({ user: { id: 42, role: "hr_admin", ...user } } as any);
 describe("Attendance record and account scopes", () => {
+  it("a recording grant cannot finalize an absence or manufacture correction times",async()=>{
+    const api=caller({role:"supervisor",permissions:["attendance:record","attendance:correct","attendance:approve"]});
+    await expect(api.markAbsent({workerId:7,date:new Date(),reason:"لم يحضر"})).rejects.toMatchObject({code:"FORBIDDEN"});
+    await expect(api.correctAttendance({attendanceId:99,reason:"نسي البصمة"})).rejects.toMatchObject({code:"FORBIDDEN"});
+    await expect(api.approveCorrection({correctionId:1,approved:true})).rejects.toMatchObject({code:"FORBIDDEN"});
+  });
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(getScopedWorkerIds).mockResolvedValue([7]);

@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { leaveDates, leaveInputSchema, operationalMinute, permissionMinutes, requestsOverlap, requestTransition } from "./leaves.rules";
-import { permissionOverlapMinutes } from "./approved-absence";
+import { permissionOverlapMinutes, approvedAbsencesForWorkers } from "./approved-absence";
 vi.mock("../../shared/db", () => ({ getDb: vi.fn() }));
 vi.mock("../../shared/worker-scope", () => ({ assertWorkerInScope: vi.fn(), getScopedWorkerIdsInRange: vi.fn() }));
 vi.mock("../schedules/assignments.service", () => ({ recalcTimeBalance: vi.fn() }));
+vi.mock("../policies/policy-storage", () => ({ getPolicyForDate: vi.fn(), queuePolicyAction: vi.fn() }));
 import { getDb } from "../../shared/db";
 import { assertWorkerInScope, getScopedWorkerIdsInRange } from "../../shared/worker-scope";
 import { cancelLeave, decideLeave, listLeaves, saveLeave } from "./leaves.service";
 import { attendance, auditLogs, requests, shiftAssignments, workerCalendar } from "../../../drizzle/schema";
+import { getPolicyForDate, queuePolicyAction } from "../policies/policy-storage";
 
 const admin = { id: 1, role: "admin" };
 const input = { workerId: 21, leaveKind: "annual" as const, startDate: "2026-10-20", endDate: "2026-11-13", reason: "إجازة سنوية للتجربة" };
@@ -29,7 +31,7 @@ function mockDatabase(snapshot: unknown[], selects: unknown[][]) {
   vi.mocked(getDb).mockResolvedValue(db as any);
   return writes;
 }
-beforeEach(() => { vi.clearAllMocks(); vi.mocked(getScopedWorkerIdsInRange).mockResolvedValue(undefined); vi.mocked(assertWorkerInScope).mockResolvedValue(undefined); });
+beforeEach(() => { vi.clearAllMocks(); vi.mocked(getPolicyForDate).mockResolvedValue(null); vi.mocked(queuePolicyAction).mockResolvedValue("queued"); vi.mocked(getScopedWorkerIdsInRange).mockResolvedValue(undefined); vi.mocked(assertWorkerInScope).mockResolvedValue(undefined); });
 
 describe("leave and permission operational rules", () => {
   it("supports a 25-day annual leave crossing months and weeks", () => {
@@ -64,6 +66,96 @@ describe("leave and permission operational rules", () => {
     expect(requestTransition("rejected", "edit")).toBe(false);
     expect(requestTransition("approved", "cancel")).toBe(true);
     expect(requestTransition("cancelled", "cancel")).toBe(false);
+  });
+});
+
+describe("policy-governed emergency leave and permission scopes", () => {
+  const policy = { id: 1, name: "سياسة وردية", effectiveFrom: "2026-10-01", engineVersion: "wardia-policy-v1", rules: { breakMinutes: 30, lateGraceMinutes: 5, earlyGraceMinutes: 5, breakGraceMinutes: 5, eveningCancellationRemainingMinutes: 20 }, createdBy: 1, createdAt: new Date("2026-10-01T00:00:00Z"), reason: "تفعيل السياسات" };
+  const oneDay = { ...request, startDate: new Date("2026-10-20T00:00:00Z"), endDate: new Date("2026-10-20T00:00:00Z") };
+  const query = (rows: unknown[]) => { const result: any = { then: (resolve: any) => Promise.resolve(rows).then(resolve) }; for (const method of ["from", "where"]) result[method] = () => result; return result; };
+
+  it("accepts emergency leave as an independent leave type", () => {
+    expect(leaveInputSchema.parse({ ...input, leaveKind: "emergency" }).leaveKind).toBe("emergency");
+    expect(leaveInputSchema.safeParse({ ...input, leaveKind: "emergency", leaveScope: "interval", startTime: "08:00", endTime: "09:00" }).success).toBe(false);
+  });
+
+  it("exempts both planned periods on a full emergency day while preserving completed attendance evidence", async () => {
+    vi.mocked(getPolicyForDate).mockResolvedValue(policy);
+    const emergency = { ...oneDay, leaveKind: "emergency", leaveScope: "day" };
+    const assignments = [{ id: 1, periodId: 7, supervisorId: 4, status: "planned", workDate: emergency.startDate, startTime: "08:00", endTime: "12:00" }, { id: 2, periodId: 7, supervisorId: 5, status: "confirmed", workDate: emergency.startDate, startTime: "17:00", endTime: "22:30" }, { id: 3, periodId: 7, supervisorId: 4, status: "completed", workDate: emergency.startDate, startTime: "05:00", endTime: "06:00" }];
+    const writes = mockDatabase([emergency], [[{ id: 21 }], [emergency], assignments, [], [{ id: 91 }], [{ id: 7, status: "published" }], [{ supervisorId: 4 }, { supervisorId: 5 }]]);
+    await decideLeave(admin, { requestId: 44, approved: true });
+    expect(writes.find((write) => write.table === workerCalendar)?.values).toMatchObject([{ dayTypeId: 91, workerId: 21, requestId: 44 }]);
+    const cancelled = writes.filter((write) => write.table === auditLogs).flatMap((write) => write.values).filter((entry: any) => entry.entityType === "shift_assignment");
+    expect(cancelled.map((entry: any) => entry.entityId)).toEqual([1, 2]);
+    expect(writes.some((write) => write.table === attendance)).toBe(false);
+    expect(queuePolicyAction).toHaveBeenCalledTimes(3);
+  });
+
+  it("cancels a selected evening period only and creates no full-day leave calendar entry", async () => {
+    vi.mocked(getPolicyForDate).mockResolvedValue(policy);
+    const periodPermission = { ...oneDay, leaveKind: "permission", leaveScope: "period", assignmentId: 2, startTime: "17:00", endTime: "22:30" };
+    const assignments = [{ id: 2, periodId: 7, supervisorId: 5, status: "planned", workDate: periodPermission.startDate, startTime: "17:00", endTime: "22:30" }];
+    const writes = mockDatabase([periodPermission], [[{ id: 21 }], [periodPermission], assignments, [{checkInTime:new Date("2026-10-20T05:00:00Z"),checkOutTime:new Date("2026-10-20T09:00:00Z")}], [{ id: 7, status: "published" }], [{ supervisorId: 4 }, { supervisorId: 5 }]]);
+    const result = await decideLeave(admin, { requestId: 44, approved: true });
+    expect(result.affectedAssignments).toBe(1);
+    expect(writes.some((write) => write.table === workerCalendar)).toBe(false);
+    const cancelled = writes.filter((write) => write.table === auditLogs).flatMap((write) => write.values).filter((entry: any) => entry.entityType === "shift_assignment");
+    expect(cancelled.map((entry: any) => entry.entityId)).toEqual([2]);
+  });
+
+  it("rejects a whole-period waiver if its assignment completed while approval was pending", async () => {
+    vi.mocked(getPolicyForDate).mockResolvedValue(policy);
+    const periodPermission = { ...oneDay, leaveKind: "permission", leaveScope: "period", assignmentId: 2, startTime: "17:00", endTime: "22:30" };
+    const assignment = { id: 2, periodId: 7, supervisorId: 5, status: "completed", workDate: periodPermission.startDate, startTime: "17:00", endTime: "22:30" };
+    const writes = mockDatabase([periodPermission], [[{ id: 21 }], [periodPermission], [assignment]]);
+    await expect(decideLeave(admin, { requestId: 44, approved: true })).rejects.toMatchObject({code:"CONFLICT",message:expect.stringContaining("صححه إداريًا")});
+    expect(writes).toEqual([]);
+    expect(queuePolicyAction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {name:"a check-in inside the evening period",checkInTime:new Date("2026-10-20T14:10:00Z"),checkOutTime:null},
+    {name:"a lone check-out after midnight inside the period",checkInTime:null,checkOutTime:new Date("2026-10-20T21:20:00Z")},
+    {name:"attendance spanning the entire period",checkInTime:new Date("2026-10-20T13:00:00Z"),checkOutTime:new Date("2026-10-20T22:30:00Z")},
+  ])("rejects a whole-period waiver over $name even while its assignment remains planned", async ({checkInTime,checkOutTime}) => {
+    vi.mocked(getPolicyForDate).mockResolvedValue(policy);
+    const periodPermission = { ...oneDay, leaveKind: "permission", leaveScope: "period", assignmentId: 2, startTime: "17:00", endTime: "01:00" };
+    const assignment = { id: 2, periodId: 7, supervisorId: 5, status: "planned", workDate: periodPermission.startDate, startTime: "17:00", endTime: "01:00" };
+    const writes = mockDatabase([periodPermission], [[{ id: 21 }], [periodPermission], [assignment], [{checkInTime,checkOutTime}]]);
+    await expect(decideLeave(admin, { requestId: 44, approved: true })).rejects.toMatchObject({code:"CONFLICT",message:expect.stringContaining("حضور مثبت")});
+    expect(writes).toEqual([]);
+    expect(queuePolicyAction).not.toHaveBeenCalled();
+  });
+
+  it("records an interval permission as a departure and keeps the scheduled period intact", async () => {
+    vi.mocked(getPolicyForDate).mockResolvedValue(policy);
+    const permission = { ...oneDay, leaveKind: "permission", leaveScope: "interval", startTime: "20:00", endTime: "21:00" };
+    const assignments = [{ id: 2, periodId: 7, supervisorId: 5, status: "planned", startTime: "17:00", endTime: "22:30" }];
+    const writes = mockDatabase([permission], [[{ id: 21 }], [permission], assignments, [{ supervisorId: 5 }]]);
+    await decideLeave(admin, { requestId: 44, approved: true, permissionMode: "excused" });
+    expect(writes.find((write) => write.table === requests)?.values.permissionMode).toBe("departure");
+    expect(writes.some((write) => write.table === workerCalendar || write.table === shiftAssignments || write.table === attendance)).toBe(false);
+  });
+
+  it("does not subtract an interval departure from required hours even if the old stored mode said excused", async () => {
+    vi.mocked(getPolicyForDate).mockResolvedValue(policy);
+    const permission = { ...oneDay, id: 45, workerId: 21, leaveKind: "permission", leaveScope: "interval", permissionMode: "excused", status: "approved", startTime: "20:00", endTime: "21:00" };
+    vi.mocked(getDb).mockResolvedValue({ select: () => query([permission]) } as any);
+    const absences = await approvedAbsencesForWorkers([21], "2026-10-20", "2026-10-20");
+    expect(absences.get(21)?.excusedMinutesByDate.size).toBe(0);
+    expect(absences.get(21)?.permissions[0]).toMatchObject({ mode: "departure", minutes: 60 });
+    expect(permissionOverlapMinutes("17:00", "22:30", absences.get(21)!.permissions)).toBe(0);
+  });
+
+  it("exempts a whole period by its net planned minutes rather than its elapsed duration", async () => {
+    vi.mocked(getPolicyForDate).mockResolvedValue(policy);
+    const permission = { ...oneDay, id: 45, workerId: 21, leaveKind: "permission", leaveScope: "period", assignmentId: 8, permissionMode: null, status: "approved", startTime: "08:00", endTime: "12:30" };
+    const rows = [[permission], [{ id: 8, plannedMinutes: 240 }]];
+    vi.mocked(getDb).mockResolvedValue({ select: () => query(rows.shift() ?? []) } as any);
+    const absences = await approvedAbsencesForWorkers([21], "2026-10-20", "2026-10-20");
+    expect(absences.get(21)?.excusedMinutesByDate.get("2026-10-20")).toBe(240);
+    expect(absences.get(21)?.permissions[0]).toMatchObject({ mode: "excused", minutes: 240 });
   });
 });
 describe("leave workflow writes and access", () => {

@@ -28,8 +28,8 @@ import {
  * 
  * التقويم التشغيلي:
  * - المنطقة الزمنية: Asia/Riyadh
- * - بداية الأسبوع: السبت
- * - نهاية الأسبوع: الجمعة
+ * - بداية الأسبوع: الأحد
+ * - نهاية الأسبوع: السبت
  * - بداية اليوم الوظيفي: 04:30:00 صباحاً
  * - نهاية اليوم الوظيفي: 04:29:59 صباح اليوم التالي، دون دقيقة مستثناة
  */
@@ -390,6 +390,8 @@ export const workerScheduleSettings = mysqlTable(
       precision: 5,
       scale: 2,
     }).notNull(),
+    hoursIncludeBreak: boolean("hours_include_break").default(false).notNull(),
+    breakMinutes: int("break_minutes"),
     standardMonthlyHours: decimal("standardMonthlyHours", {
       precision: 7,
       scale: 2,
@@ -934,12 +936,14 @@ export const requests = mysqlTable(
     ])
       .notNull(),
     requestDate: date("requestDate").notNull(),
-    leaveKind: mysqlEnum("leaveKind", ["sick", "annual", "permission"]),
+    leaveKind: mysqlEnum("leaveKind", ["sick", "annual", "emergency", "permission"]),
+    leaveScope: mysqlEnum("leave_scope", ["day", "period", "interval"]).default("day").notNull(),
+    assignmentId: int("assignment_id"),
     startDate: date("startDate"),
     endDate: date("endDate"),
     startTime: varchar("startTime", { length: 5 }),
     endTime: varchar("endTime", { length: 5 }),
-    permissionMode: mysqlEnum("permissionMode", ["excused", "make_up"]),
+    permissionMode: mysqlEnum("permissionMode", ["excused", "make_up", "departure"]),
     decisionNote: text("decisionNote"),
     cancelledBy: int("cancelledBy"),
     cancelledAt: timestamp("cancelledAt"),
@@ -1518,3 +1522,118 @@ export const userAccessScopes = mysqlTable("user_access_scopes", {
 // ALTER TABLE users ADD COLUMN password_hash TEXT;
 // ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1;
 // ALTER TABLE users ADD COLUMN last_login_at INTEGER;
+// Policy Center: immutable, effective-dated policy and work-hour history.
+export const workPolicyVersions = mysqlTable("work_policy_versions", {
+  id: int("id").autoincrement().primaryKey(),
+  name: varchar("name", { length: 120 }).notNull(),
+  effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+  engineVersion: varchar("engine_version", { length: 32 }).default("wardia-policy-v1").notNull(),
+  rules: json("rules").$type<Record<string, number>>().notNull(),
+  createdBy: int("created_by").notNull(),
+  createdAt: datetime("created_at", { fsp: 6 }).default(sql`CURRENT_TIMESTAMP(6)`).notNull(),
+  reason: text("reason").notNull(),
+}, (table) => ({ effectiveUnique: uniqueIndex("uq_work_policy_effective").on(table.effectiveFrom) }));
+
+export const workerPolicyHours = mysqlTable("worker_policy_hours", {
+  id: int("id").autoincrement().primaryKey(),
+  workerId: int("worker_id").notNull(),
+  effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+  requiredMinutes: int("required_minutes").notNull(),
+  hoursIncludeBreak: boolean("hours_include_break").default(false).notNull(),
+  breakMinutes: int("break_minutes"),
+  weeklyRestDay: int("weekly_rest_day"),
+  createdBy: int("created_by").notNull(),
+  createdAt: datetime("created_at", { fsp: 6 }).default(sql`CURRENT_TIMESTAMP(6)`).notNull(),
+  reason: text("reason").notNull(),
+}, (table) => ({ effectiveIndex: index("idx_worker_policy_hours_effective").on(table.workerId, table.effectiveFrom, table.id) }));
+
+export const workPolicyEvaluations = mysqlTable("work_policy_evaluations", {
+  id: char("id", { length: 36 }).primaryKey(),
+  workerId: int("worker_id").notNull(),
+  workDate: date("work_date", { mode: "string" }).notNull(),
+  policyVersionId: int("policy_version_id").notNull(),
+  contentHash: char("content_hash", { length: 64 }).notNull(),
+  inputSnapshot: json("input_snapshot").$type<Record<string, unknown>>().notNull(),
+  resultSnapshot: json("result_snapshot").$type<Record<string, unknown>>().notNull(),
+  createdAt: datetime("created_at", { fsp: 6 }).default(sql`CURRENT_TIMESTAMP(6)`).notNull(),
+}, (table) => ({
+  contentIndex: index("idx_work_policy_evaluation_content").on(table.workerId, table.workDate, table.policyVersionId, table.contentHash),
+  workerDateIndex: index("idx_work_policy_evaluation_day").on(table.workerId, table.workDate, table.createdAt),
+}));
+
+export const workPolicyReviews = mysqlTable("work_policy_reviews", {
+  id: char("id", { length: 36 }).primaryKey(),
+  caseKey: char("case_key", { length: 64 }).notNull(),
+  workerId: int("worker_id").notNull(),
+  workDate: date("work_date", { mode: "string" }).notNull(),
+  periodId: int("period_id"),
+  kind: varchar("kind", { length: 32 }).notNull(),
+  minutes: decimal("minutes", { precision: 10, scale: 4, mode: "number" }).default(0).notNull(),
+  note: text("note").notNull(),
+  status: varchar("status", { length: 32 }).default("awaiting_explanation").notNull(),
+  evaluationId: char("evaluation_id", { length: 36 }).notNull(),
+  issueHash: char("issue_hash", { length: 64 }).notNull(),
+  explanation: text("explanation"),
+  attendanceClaim: varchar("attendance_claim", { length: 16 }),
+  departureAuthorization: varchar("departure_authorization", { length: 16 }),
+  explainedBy: int("explained_by"),
+  explainedAt: datetime("explained_at", { fsp: 6 }),
+  resolution: varchar("resolution", { length: 32 }),
+  resolutionNote: text("resolution_note"),
+  resolvedBy: int("resolved_by"),
+  resolvedAt: datetime("resolved_at", { fsp: 6 }),
+  createdAt: datetime("created_at", { fsp: 6 }).default(sql`CURRENT_TIMESTAMP(6)`).notNull(),
+  updatedAt: datetime("updated_at", { fsp: 6 }).default(sql`CURRENT_TIMESTAMP(6)`).notNull(),
+}, (table) => ({
+  caseUnique: uniqueIndex("uq_work_policy_review_case").on(table.caseKey),
+  queueIndex: index("idx_work_policy_review_queue").on(table.status, table.workDate, table.workerId),
+}));
+
+export const workPolicyReviewEvents = mysqlTable("work_policy_review_events", {
+  id: char("id", { length: 36 }).primaryKey(),
+  reviewId: char("review_id", { length: 36 }).notNull(),
+  actorId: int("actor_id"),
+  action: varchar("action", { length: 32 }).notNull(),
+  beforeSnapshot: json("before_snapshot").$type<Record<string, unknown>>(),
+  afterSnapshot: json("after_snapshot").$type<Record<string, unknown>>().notNull(),
+  reason: text("reason"),
+  createdAt: datetime("created_at", { fsp: 6 }).default(sql`CURRENT_TIMESTAMP(6)`).notNull(),
+}, (table) => ({ reviewIndex: index("idx_work_policy_review_event").on(table.reviewId, table.createdAt) }));
+
+export const workPolicyOutbox = mysqlTable("work_policy_outbox", {
+  id: char("id", { length: 36 }).primaryKey(),
+  eventKey: char("event_key", { length: 64 }).notNull(),
+  workerId: int("worker_id").notNull(),
+  workDate: date("work_date", { mode: "string" }).notNull(),
+  action: varchar("action", { length: 64 }).notNull(),
+  payload: json("payload").$type<Record<string, unknown>>().notNull(),
+  status: varchar("status", { length: 24 }).default("pending").notNull(),
+  attempts: int("attempts").default(0).notNull(),
+  claimedAt: datetime("claimed_at", { fsp: 6 }),
+  completedAt: datetime("completed_at", { fsp: 6 }),
+  lastError: varchar("last_error", { length: 500 }),
+  createdAt: datetime("created_at", { fsp: 6 }).default(sql`CURRENT_TIMESTAMP(6)`).notNull(),
+}, (table) => ({
+  eventUnique: uniqueIndex("uq_work_policy_outbox_event").on(table.eventKey),
+  pendingIndex: index("idx_work_policy_outbox_pending").on(table.status, table.createdAt),
+}));
+
+/** Rest moves are dated decisions; the usual rest weekday is not overwritten. */
+export const workPolicyRestMoves = mysqlTable("work_policy_rest_moves", {
+  id: char("id", { length: 36 }).primaryKey(),
+  workerId: int("worker_id").notNull(),
+  originalDate: date("original_date", { mode: "string" }).notNull(),
+  replacementDate: date("replacement_date", { mode: "string" }).notNull(),
+  status: varchar("status", { length: 24 }).notNull(),
+  reason: text("reason").notNull(),
+  requestedBy: int("requested_by").notNull(),
+  requestedAt: datetime("requested_at", { fsp: 6 }).default(sql`CURRENT_TIMESTAMP(6)`).notNull(),
+  decidedBy: int("decided_by"),
+  decidedAt: datetime("decided_at", { fsp: 6 }),
+  decisionNote: text("decision_note"),
+  originalSnapshot: json("original_snapshot").$type<Record<string, unknown>>().notNull(),
+  history: json("history").$type<Record<string, unknown>[]>().notNull(),
+}, (table) => ({
+  workerDateIndex: index("idx_work_policy_rest_worker").on(table.workerId, table.originalDate),
+  queueIndex: index("idx_work_policy_rest_queue").on(table.status, table.requestedAt),
+}));

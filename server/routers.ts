@@ -33,6 +33,7 @@ import { operationsRouter } from "./modules/operations/operations.router";
 import { leavesRouter } from "./modules/leaves/leaves.router";
 import { overtimeRouter } from "./modules/overtime/overtime.router";
 import { shiftsRouter } from "./modules/shifts/shifts.router";
+import { policiesRouter } from "./modules/policies/policies.router";
 
 export const appRouter = router({
   system: systemRouter,
@@ -44,6 +45,7 @@ export const appRouter = router({
   leaves: leavesRouter,
   overtime: overtimeRouter,
   shifts: shiftsRouter,
+  policies: policiesRouter,
   schedules: schedulesRouter,
   orgStructure: orgStructureRouter,
   supervisorAssignments: supervisorAssignmentsRouter,

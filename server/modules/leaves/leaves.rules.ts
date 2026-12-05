@@ -5,7 +5,9 @@ export const leaveDaySchema = z.string().refine(isCalendarDate, "اختر تار
 export const leaveTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "أدخل الوقت بصيغة HH:MM");
 export const leaveInputSchema = z.object({
   workerId: z.number().int().positive(),
-  leaveKind: z.enum(["sick", "annual", "permission"]),
+  leaveKind: z.enum(["sick", "annual", "emergency", "permission"]),
+  leaveScope: z.enum(["day", "period", "interval"]).optional(),
+  assignmentId: z.number().int().positive().optional(),
   startDate: leaveDaySchema,
   endDate: leaveDaySchema,
   startTime: leaveTimeSchema.nullable().optional(),
@@ -15,7 +17,9 @@ export const leaveInputSchema = z.object({
   if (value.endDate < value.startDate) ctx.addIssue({ code: "custom", path: ["endDate"], message: "تاريخ النهاية يسبق البداية" });
   if (isCalendarDate(value.startDate) && isCalendarDate(value.endDate) && value.endDate > addCalendarDays(value.startDate, 365))
     ctx.addIssue({ code: "custom", path: ["endDate"], message: "الحد الأقصى للطلب سنة واحدة" });
-  if (value.leaveKind === "permission") {
+  if (value.leaveScope === "period" && (!value.assignmentId || value.startDate !== value.endDate)) ctx.addIssue({code:"custom",path:["assignmentId"],message:"اختر وردية واحدة في يوم محدد"});
+  if (value.leaveKind !== "permission" && value.leaveScope === "interval") ctx.addIssue({code:"custom",path:["leaveScope"],message:"الخروج خلال الدوام يسجل كاستئذان"});
+  if (value.leaveKind === "permission" && value.leaveScope !== "period") {
     if (value.startDate !== value.endDate) ctx.addIssue({ code: "custom", path: ["endDate"], message: "حدد الاستئذان ضمن يوم تشغيلي واحد" });
     if (!value.startTime || !value.endTime) ctx.addIssue({ code: "custom", path: ["startTime"], message: "حدد بداية الاستئذان ونهايته" });
     else if (operationalEndMinute(value.endTime) <= operationalMinute(value.startTime))
@@ -36,9 +40,9 @@ export function leaveDates(startDate: string, endDate: string): string[] {
   for (let day = startDate; day <= endDate; day = addCalendarDays(day, 1)) dates.push(day);
   return dates;
 }
-export function requestsOverlap(a: { leaveKind: string | null; startDate: string; endDate: string; startTime?: string | null; endTime?: string | null }, b: { leaveKind: string | null; startDate: string; endDate: string; startTime?: string | null; endTime?: string | null }) {
+export function requestsOverlap(a: { leaveKind: string | null; leaveScope?:string|null; startDate: string; endDate: string; startTime?: string | null; endTime?: string | null }, b: { leaveKind: string | null; leaveScope?:string|null; startDate: string; endDate: string; startTime?: string | null; endTime?: string | null }) {
   if (a.startDate > b.endDate || b.startDate > a.endDate) return false;
-  if (a.leaveKind !== "permission" || b.leaveKind !== "permission") return true;
+  if ((a.leaveKind !== "permission" && a.leaveScope !== "period") || (b.leaveKind !== "permission" && b.leaveScope !== "period")) return true;
   if (!a.startTime || !a.endTime || !b.startTime || !b.endTime) return true;
   return operationalMinute(a.startTime) < operationalEndMinute(b.endTime) && operationalMinute(b.startTime) < operationalEndMinute(a.endTime);
 }

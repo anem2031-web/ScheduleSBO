@@ -112,7 +112,7 @@ function describePeriod(
           const end = Math.min(periodEnd, permissionEnd);
           if (end <= start) return [];
           const clock = (minute: number) => `${String(Math.floor(minute / 60) % 24).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}${minute >= 1440 ? " (+1)" : ""}`;
-          return [`استئذان ${clock(start)}–${clock(end)} · ${permission.mode === "excused" ? "معفى" : "يُعوّض"}`];
+          return [`استئذان ${clock(start)}–${clock(end)} · ${permission.mode === "departure" ? "خروج بإذن" : permission.mode === "excused" ? "معفى" : "يُعوّض"}`];
         }),
     ].filter(Boolean),
   };

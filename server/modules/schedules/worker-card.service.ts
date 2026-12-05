@@ -4,6 +4,10 @@ import * as schedRepo from "./schedules.repository";
 import * as assignSvc from "./assignments.service";
 import { approvedAbsenceForRange, permissionOverlapMinutes } from "../leaves/approved-absence";
 import { approvedAttendanceForRange } from "../overtime/overtime.service";
+import { getEffectiveWorkerMinutes, getEffectiveWorkerMinutesByDate, getEffectiveWorkerRestDaysByDate, workerPolicyHoursState } from "../policies/policy-storage";
+import { evaluateWorkersForRange } from "../policies/policy-evaluation";
+import { reconstructWorkerDuty } from "../../../shared/worker-duty";
+import { policyCalendarRest, latestDatedEntries } from "../../../shared/policy-scheduling";
 import {
   excludesRequiredHours,
   summarizeWorkBudget,
@@ -162,7 +166,10 @@ export async function saveWorkerCard(
 
 export async function getWorkerCard(workerId: number) {
   const settings = await repo.findWorkerScheduleSettings(workerId);
-  return settings ?? null;
+  if(!settings)return null;
+  const duty=reconstructWorkerDuty({requiredMinutes:Math.round(Number(settings.requiredHoursPerDay)*60),hoursIncludeBreak:settings.hoursIncludeBreak??false,breakMinutes:settings.breakMinutes??null});
+  const hoursState=await workerPolicyHoursState(workerId,duty.requiredMinutes,settings.weeklyRestDay??null,{hoursIncludeBreak:duty.hoursIncludeBreak,breakMinutes:duty.breakMinutes});
+  return {...settings,hoursIncludeBreak:duty.hoursIncludeBreak,breakMinutes:duty.breakMinutes,enteredMinutes:duty.enteredMinutes,enteredHours:duty.enteredHours,hoursState};
 }
 
 // ---------------------------------------------------------------------------
@@ -300,9 +307,10 @@ function dateRangeStrings(from: Date, to: Date): string[] {
 export async function getWorkerTimeline(workerId: number, refDate: string) {
   assertDateString(refDate, "refDate");
   const settings = await repo.findWorkerScheduleSettings(workerId);
-  const dailyMinutes = settings
+  const fallbackDailyMinutes = settings
     ? Math.round(Number(settings.requiredHoursPerDay) * 60)
     : 0;
+  const dailyMinutes = await getEffectiveWorkerMinutes(workerId,refDate,fallbackDailyMinutes);
   const restDay = (settings as any)?.weeklyRestDay ?? null;
 
   const ref = new Date(refDate + "T00:00:00Z");
@@ -316,9 +324,12 @@ export async function getWorkerTimeline(workerId: number, refDate: string) {
 
   const monthStartStr = monthStart.toISOString().slice(0, 10);
   const monthEndStr = monthEnd.toISOString().slice(0, 10);
+  const rangeStart=monthStartStr<weekStart.toISOString().slice(0,10)?monthStartStr:weekStart.toISOString().slice(0,10);
+  const rangeEnd=monthEndStr>weekEnd.toISOString().slice(0,10)?monthEndStr:weekEnd.toISOString().slice(0,10);
+  const restDaysByDate=await getEffectiveWorkerRestDaysByDate(workerId,dateRangeStrings(new Date(`${rangeStart}T00:00:00Z`),new Date(`${rangeEnd}T00:00:00Z`)),restDay);
 
   // الإجازات ضمن الشهر (تغطي الأسبوع واليوم أيضًا)
-  const calendar = await repo.findWorkerCalendarInRange(
+  const calendarHistory = await repo.findWorkerCalendarInRange(
     workerId,
     monthStartStr < weekStart.toISOString().slice(0, 10)
       ? monthStartStr
@@ -327,6 +338,7 @@ export async function getWorkerTimeline(workerId: number, refDate: string) {
       ? monthEndStr
       : weekEnd.toISOString().slice(0, 10),
   );
+  const calendar = latestDatedEntries(calendarHistory,row=>typeof row.date==="string"?String(row.date).slice(0,10):row.date.toISOString().slice(0,10),row=>(row as {id?:number}).id??0);
   const leaveDates = new Set(
     calendar
       .filter((e) => excludesRequiredHours(e.dayTypeCode))
@@ -336,8 +348,8 @@ export async function getWorkerTimeline(workerId: number, refDate: string) {
   );
 
   const isWorkingDay = (ds: string) => {
-    const dow = new Date(ds + "T00:00:00Z").getUTCDay();
-    if (restDay !== null && restDay !== undefined && dow === restDay)
+    const code = calendar.find(row=>(typeof row.date === "string"?String(row.date).slice(0,10):row.date.toISOString().slice(0,10))===ds)?.dayTypeCode;
+    if (policyCalendarRest(ds,restDaysByDate.get(ds),code))
       return false;
     if (leaveDates.has(ds)) return false;
     return true;
@@ -381,11 +393,20 @@ export async function getWorkerTimeline(workerId: number, refDate: string) {
   const dayDates = [refDate];
   const weekDates = dateRangeStrings(weekStart, weekEnd);
   const monthDates = dateRangeStrings(monthStart, monthEnd);
+  const allDates = Array.from(new Set([...monthDates,...weekDates]));
+  const requiredByDate = await getEffectiveWorkerMinutesByDate(workerId,allDates,fallbackDailyMinutes);
+  const policyResults = await evaluateWorkersForRange([workerId],allDates.slice().sort()[0],allDates.slice().sort().at(-1)!);
+  for (const [day,evaluation] of policyResults.get(workerId)??[]) {
+    byDate.set(day,evaluation.result.periods.filter(period=>!period.isTakeoverBackup&&!period.excluded).reduce((sum,period)=>sum+period.plannedMinutes,0));
+    if (evaluation.result.actualMinutes === null) attendance.delete(day);
+    else attendance.set(day,evaluation.result.actualMinutes);
+  }
 
   const build = (dates: string[]) => {
     return summarizeWorkBudget({
       dates,
       dailyMinutes,
+      requiredByDate,
       isWorkingDay,
       scheduledByDate: byDate,
       actualByDate: attendance,
@@ -401,10 +422,7 @@ export async function getWorkerTimeline(workerId: number, refDate: string) {
     day: build(dayDates),
     week: build(weekDates),
     month: build(monthDates),
-    isRestDayToday:
-      restDay !== null &&
-      restDay !== undefined &&
-      new Date(refDate + "T00:00:00Z").getUTCDay() === restDay,
+    isRestDayToday: policyCalendarRest(refDate,restDaysByDate.get(refDate),calendar.find(row=>(typeof row.date === "string"?String(row.date).slice(0,10):row.date.toISOString().slice(0,10))===refDate)?.dayTypeCode),
     isOnLeaveToday: leaveDates.has(refDate),
     permissionsToday: absences.permissions.filter((permission) => permission.workDate === refDate),
     nonWorkingDayLabel:

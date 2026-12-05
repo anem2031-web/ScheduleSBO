@@ -4,6 +4,7 @@ const tracking = vi.hoisted(() => ({ beginDelivery: vi.fn().mockResolvedValue(12
 vi.mock("../../shared/db", () => ({ getDb: mocks.getDb }));
 vi.mock("./whatsapp-trial-state", () => ({ claimScheduleDelivery: mocks.claim, saveScheduleDelivery: mocks.save, stageScheduleDelivery: mocks.stage }));
 vi.mock('./whatsapp-delivery-tracking',()=>tracking);
+vi.mock("../policies/policy-storage", () => ({ getPolicyForDate: vi.fn().mockResolvedValue(null), getEffectiveWorkerRestDaysByDate: vi.fn(async (_workerId: number, dates: string[], fallback: number | null) => new Map(dates.map((date) => [date, fallback]))) }));
 import { buildScheduleUpdates, buildWeeklyTemplateValues, deliverChangedSchedule, previewTrialForPublishedPeriod, sendTrialForPublishedPeriod, sendTrialProbe, sendTrialTemplate, sendTrialUpdate, trialConfig } from "./whatsapp-trial";
 
 afterEach(() => {

@@ -13,6 +13,7 @@ import {
   workers,
 } from "../../../drizzle/schema";
 import { getDb } from "../../shared/db";
+import { latestDatedEntries } from "../../../shared/policy-scheduling";
 
 async function database() {
   const db = await getDb();
@@ -113,8 +114,8 @@ export async function dayAssignments(date: string, ids?: number[]) {
 
 export async function dayCalendar(date: string, ids?: number[]) {
   const db = await database();
-  return db
-    .select({ workerId: workerCalendar.workerId, code: dayTypes.code })
+  const rows = await db
+    .select({ id: workerCalendar.id, workerId: workerCalendar.workerId, code: dayTypes.code })
     .from(workerCalendar)
     .innerJoin(dayTypes, eq(workerCalendar.dayTypeId, dayTypes.id))
     .where(
@@ -127,6 +128,7 @@ export async function dayCalendar(date: string, ids?: number[]) {
             : sql`1 = 0`,
       ),
     );
+  return latestDatedEntries(rows, (row) => String(row.workerId), (row) => row.id);
 }
 
 export async function pendingCorrections(ids?: number[]) {

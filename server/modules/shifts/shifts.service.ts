@@ -15,6 +15,9 @@ import {
 import { readShiftsOvertime } from "../overtime/overtime.read-model";
 import { hasPermission, ATTENDANCE_READ } from "../../shared/rbac";
 import { matchShiftAttendance } from "./shift-attendance.rules";
+import { evaluateWorkersForRange } from "../policies/policy-evaluation";
+import { policyCalendarRest } from "../../../shared/policy-scheduling";
+import { getEffectiveWorkerRestDaysByDate } from "../policies/policy-storage";
 
 export type ShiftsActor = Parameters<typeof getOperationalShiftsPage>[0];
 export class ShiftsAccessError extends Error {
@@ -126,6 +129,33 @@ export async function getShiftsBoard(
   ]);
   const linked = new Set(biometric.linkedEmployeeIds),
     counts = new Map<string, number>();
+  const policyEvaluations = attendanceAllowed
+    ? await evaluateWorkersForRange(ids, board.weekStart, board.weekEnd, now)
+    : new Map();
+  const selectedDates = Array.from({ length: 7 }, (_, i) =>
+    addCalendarDays(board.weekStart, i),
+  );
+  const restVersions = new Map(
+    await Promise.all(
+      board.workers.map(async (worker) => {
+        const dates = (
+          worker as typeof worker & {
+            weeklyRestDaysByDate?: Record<string, number | null>;
+          }
+        ).weeklyRestDaysByDate;
+        return [
+          worker.id,
+          dates
+            ? new Map(Object.entries(dates))
+            : await getEffectiveWorkerRestDaysByDate(
+                worker.id,
+                selectedDates,
+                worker.weeklyRestDay,
+              ),
+        ] as const;
+      }),
+    ),
+  );
   for (const worker of board.workers)
     counts.set(worker.employeeId, (counts.get(worker.employeeId) ?? 0) + 1);
   const centerId = selectedCenter?.id;
@@ -186,6 +216,7 @@ export async function getShiftsBoard(
       const days: ShiftDayView[] = Array.from({ length: 7 }, (_, index) => {
         const date = addCalendarDays(board.weekStart, index),
           calendar = worker.calendar.find((item) => item.date === date);
+        const evaluated = policyEvaluations.get(worker.id)?.get(date);
         const code = calendar?.code?.toUpperCase() ?? null;
         const allPeriods = board.assignments.filter(
           (period) => period.workerId === worker.id && period.workDate === date,
@@ -233,8 +264,17 @@ export async function getShiftsBoard(
             supervisorName: period.supervisorName,
             startTime: period.startTime,
             endTime: period.endTime,
-            breakMinutes: period.breakMinutes ?? 0,
-            plannedMinutes: period.plannedMinutes,
+            breakMinutes:
+              evaluated?.result.periods.find(
+                (row: { id: number }) => row.id === period.id,
+              )?.expectedBreakMinutes ??
+              period.breakMinutes ??
+              0,
+            originalBreakMinutes: period.breakMinutes ?? 0,
+            plannedMinutes:
+              evaluated?.result.periods.find(
+                (row: { id: number }) => row.id === period.id,
+              )?.plannedMinutes ?? period.plannedMinutes,
             status: period.status,
             costCenterId: period.costCenterId,
             locationId: period.locationId,
@@ -251,7 +291,10 @@ export async function getShiftsBoard(
                 ? unknown("attendance_out_of_scope")
                 : counts.get(worker.employeeId) !== 1
                   ? unknown("ambiguous_worker_identity")
-                  : (match.periods.get(period.id) ??
+                  : (evaluated?.result.periods.find(
+                      (row: { id: number }) => row.id === period.id,
+                    ) ??
+                    match.periods.get(period.id) ??
                     unknown("unmatched_period")),
             overtime: inDateScope
               ? overtimes
@@ -287,17 +330,26 @@ export async function getShiftsBoard(
               period.attendance.extraMinutes = null;
             }
           }
-        let kind: ShiftDayView["kind"] = code
-          ? restCodes.has(code)
-            ? "weekly_rest"
-            : holidayCodes.has(code)
-              ? "holiday"
-              : "leave"
-          : new Date(`${date}T00:00:00Z`).getUTCDay() === worker.weeklyRestDay
-            ? "weekly_rest"
-            : allPeriods.length
+        let kind: ShiftDayView["kind"] =
+          code === "WORKDAY_OVERRIDE"
+            ? allPeriods.length
               ? "work"
-              : "unplanned";
+              : "unplanned"
+            : code
+              ? restCodes.has(code)
+                ? "weekly_rest"
+                : holidayCodes.has(code)
+                  ? "holiday"
+                  : "leave"
+              : policyCalendarRest(
+                    date,
+                    restVersions.get(worker.id)?.get(date),
+                    code,
+                  )
+                ? "weekly_rest"
+                : allPeriods.length
+                  ? "work"
+                  : "unplanned";
         return {
           date,
           kind,
@@ -341,7 +393,9 @@ export async function getShiftsBoard(
         jobTitleName: worker.jobTitleName,
         requiredDailyMinutes: worker.requiredDailyMinutes,
         plannedMinutes: periods.reduce(
-          (sum, period) => sum + period.plannedMinutes,
+          (sum, period) =>
+            sum +
+            (period.attendance.isTakeoverBackup ? 0 : period.plannedMinutes),
           0,
         ),
         actualMinutes: actuals.length

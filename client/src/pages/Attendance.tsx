@@ -404,7 +404,7 @@ export default function Attendance() {
                                 {record.checkOutTime ? format(new Date(record.checkOutTime), 'HH:mm') : "-"}
                               </div>
                             </TableCell>
-                            <TableCell>{record.actualHours || 0} {text("ساعة", "hours", "گھنٹے")}</TableCell>
+                            <TableCell>{record.policyPending ? text("للمراجعة", "Under review", "جائزے کے لیے") : <>{record.actualHours ?? "—"} {text("ساعة", "hours", "گھنٹے")}</>}</TableCell>
                             <TableCell>
                               <Badge className={getStatusColor(record.status)}>
                                 {statusLabel(record.status)}

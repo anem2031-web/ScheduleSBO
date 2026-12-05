@@ -1,20 +1,35 @@
 import { createAuditLog } from "../../shared/audit";
 import { getDb } from "../../shared/db";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, gte, lte } from "drizzle-orm";
 import {
   shiftAssignments,
   workerScheduleSettings,
   schedulePeriods,
+  workerCalendar,
+  dayTypes,
 } from "../../../drizzle/schema";
 import { assertCostCenterScope } from "../../shared/worker-scope";
 import type { AuthorizedUser } from "../../shared/rbac";
 import { approvedOvertimeForWorkers } from "../overtime/approved-overtime";
+import { operationalDate } from "../../../shared/operational-day";
+import {
+  getEffectiveWorkerMinutesByDate,
+  getEffectiveWorkerRestDaysByDate,
+  getEffectiveWorkerBreakMinutesByDate,
+  getPolicyForDate,
+} from "../policies/policy-storage";
+import { isCostCenterAllowed } from "../../shared/rbac";
 import {
   intervalWorkMinutes,
   isCalendarDate,
   sundayOf,
 } from "../../../shared/weekly-schedule";
 import * as repo from "./schedules.repository";
+import { deriveMorningTakeover } from "../../../shared/work-policy";
+import {
+  policyCalendarRest,
+  latestDatedEntries,
+} from "../../../shared/policy-scheduling";
 
 /**
  * ============================================================================
@@ -252,6 +267,7 @@ export async function publishPeriod(input: {
 }) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
+  let supervisorPublished = false;
   const period = await db.transaction(async (tx) => {
     const [period] = await tx
       .select()
@@ -260,7 +276,7 @@ export async function publishPeriod(input: {
       .for("update");
     if (!period) throw new ScheduleError("NOT_FOUND", "الأسبوع غير موجود");
     assertTransition(period.status as PeriodStatus, "published");
-    const assignments = await tx
+    const allAssignments = await tx
       .select()
       .from(shiftAssignments)
       .where(
@@ -273,18 +289,37 @@ export async function publishPeriod(input: {
           ]),
         ),
       );
+    const dateKey = (value: Date | string) =>
+      value instanceof Date
+        ? value.toISOString().slice(0, 10)
+        : value.slice(0, 10);
+    const policyForPublication = await getPolicyForDate(
+      dateKey(period.endDate),
+      tx,
+    );
+    const currentPolicy = await getPolicyForDate(operationalDate(), tx);
+    supervisorPublished =
+      (!!policyForPublication || !!currentPolicy) &&
+      input.actor?.role === "supervisor";
+    const assignments = supervisorPublished
+      ? allAssignments.filter(
+          (assignment) =>
+            assignment.supervisorId === input.actor!.id &&
+            dateKey(assignment.workDate) >= operationalDate(),
+        )
+      : allAssignments;
     if (!assignments.length)
       throw new ScheduleError(
         "BAD_REQUEST",
-        "أضف فترات العمل قبل اعتماد الأسبوع",
+        supervisorPublished
+          ? "لا توجد فترات تخصك لليوم الحالي أو الأيام القادمة لنشرها"
+          : "أضف فترات العمل قبل اعتماد الأسبوع",
       );
     const ids = Array.from(new Set(assignments.map((a) => a.workerId)));
     const settings = await tx
       .select()
       .from(workerScheduleSettings)
       .where(inArray(workerScheduleSettings.workerId, ids));
-    const dateKey = (value: Date | string) =>
-      value instanceof Date ? value.toISOString().slice(0, 10) : value;
     const overtime = await approvedOvertimeForWorkers(
       ids,
       dateKey(period.startDate),
@@ -292,10 +327,52 @@ export async function publishPeriod(input: {
       tx,
     );
     if (input.actor)
-      for (const setting of settings)
-        await assertCostCenterScope(input.actor, setting.branch);
+      for (const assignment of assignments) {
+        if (assignment.costCenterId != null) {
+          if (!isCostCenterAllowed(input.actor, assignment.costCenterId))
+            throw new ScheduleError(
+              "FORBIDDEN_STATE",
+              "إحدى الفترات خارج مراكز التكلفة المسموحة لحسابك",
+            );
+        } else
+          await assertCostCenterScope(
+            input.actor,
+            settings.find((setting) => setting.workerId === assignment.workerId)
+              ?.branch,
+          );
+      }
     const groups = new Map<string, typeof assignments>();
-    for (const assignment of assignments) {
+    const calendarHistory =
+      policyForPublication || currentPolicy
+        ? await tx
+            .select({ entry: workerCalendar, code: dayTypes.code })
+            .from(workerCalendar)
+            .innerJoin(dayTypes, eq(dayTypes.id, workerCalendar.dayTypeId))
+            .where(
+              and(
+                inArray(workerCalendar.workerId, ids),
+                gte(
+                  workerCalendar.date,
+                  new Date(`${dateKey(period.startDate)}T00:00:00Z`),
+                ),
+                lte(
+                  workerCalendar.date,
+                  new Date(`${dateKey(period.endDate)}T00:00:00Z`),
+                ),
+              ),
+            )
+        : [];
+    const calendar = latestDatedEntries(
+      calendarHistory,
+      (row) => `${row.entry.workerId}:${dateKey(row.entry.date)}`,
+      (row) => row.entry.id,
+    );
+    for (const assignment of allAssignments.filter(
+      (assignment) =>
+        ids.includes(assignment.workerId) &&
+        (!supervisorPublished ||
+          dateKey(assignment.workDate) >= operationalDate()),
+    )) {
       const key = `${assignment.workerId}:${String(assignment.workDate instanceof Date ? assignment.workDate.toISOString().slice(0, 10) : assignment.workDate)}`;
       groups.set(key, [...(groups.get(key) ?? []), assignment]);
     }
@@ -306,31 +383,101 @@ export async function publishPeriod(input: {
           "BAD_REQUEST",
           "أكمل إعدادات جميع العمال قبل الاعتماد",
         );
-      const work = day.reduce((sum, a) => sum + a.plannedMinutes, 0),
-        rest = day.reduce((sum, a) => sum + a.breakMinutes, 0);
+      const workDate = dateKey(day[0].workDate);
+      const policy = await getPolicyForDate(workDate, tx);
+      const expectedBreak = policy
+        ? ((
+            await getEffectiveWorkerBreakMinutesByDate(
+              day[0].workerId,
+              [workDate],
+              config.breakMinutes ?? null,
+              tx,
+            )
+          ).get(workDate) ?? policy.rules.breakMinutes)
+        : 30;
+      const required = (
+        await getEffectiveWorkerMinutesByDate(
+          day[0].workerId,
+          [workDate],
+          Math.round(Number(config.requiredHoursPerDay) * 60),
+          tx,
+        )
+      ).get(workDate)!;
+      const usualRestDay = (
+        await getEffectiveWorkerRestDaysByDate(
+          day[0].workerId,
+          [workDate],
+          config.weeklyRestDay,
+          tx,
+        )
+      ).get(workDate);
+      const calendarCode = calendar.find(
+        (entry) =>
+          entry.entry.workerId === day[0].workerId &&
+          dateKey(entry.entry.date) === workDate,
+      )?.code;
+      const takeover =
+        policy && !policyCalendarRest(workDate, usualRestDay, calendarCode)
+          ? deriveMorningTakeover(day, required, expectedBreak)
+          : null;
+      const backupIds = new Set(takeover?.backupEveningPeriodIds ?? []);
+      const committed = day.filter(
+        (assignment) => !backupIds.has(assignment.id),
+      );
+      const work = committed.reduce(
+          (sum, assignment) => sum + assignment.plannedMinutes,
+          0,
+        ),
+        rest = committed.reduce(
+          (sum, assignment) => sum + assignment.breakMinutes,
+          0,
+        );
+      const limit =
+        Number(config.maxDailyHours) === Number(config.requiredHoursPerDay)
+          ? required
+          : Math.round(Number(config.maxDailyHours) * 60);
       if (
         work >
-        Math.round(Number(config.maxDailyHours) * 60) +
+        limit +
           (overtime.get(day[0].workerId)?.get(dateKey(day[0].workDate)) ?? 0)
       )
         throw new ScheduleError("CONFLICT", `تجاوز السقف اليومي للعامل ${key}`);
-      if (
-        rest > 30 ||
-        (work >= Number(config.requiredHoursPerDay) * 60 && rest !== 30)
-      )
+      if (rest > expectedBreak || (work >= required && rest !== expectedBreak))
         throw new ScheduleError(
           "CONFLICT",
-          `حدد نصف ساعة راحة منفصلة عن ساعات العمل للعامل ${key}`,
+          `حدد ${expectedBreak} دقيقة راحة منفصلة عن ساعات العمل للعامل ${key}`,
         );
     }
-    await tx
-      .update(schedulePeriods)
-      .set({
-        status: "published",
-        publishedBy: input.publishedBy,
-        publishedAt: new Date(),
-      })
-      .where(eq(schedulePeriods.id, period.id));
+    if (supervisorPublished)
+      await tx
+        .update(shiftAssignments)
+        .set({ status: "confirmed", updatedBy: input.publishedBy })
+        .where(
+          and(
+            inArray(
+              shiftAssignments.id,
+              assignments.map((assignment) => assignment.id),
+            ),
+            eq(shiftAssignments.supervisorId, input.actor!.id),
+            eq(shiftAssignments.status, "planned"),
+          ),
+        );
+    const ownedIds = new Set(assignments.map((assignment) => assignment.id));
+    const unpublishedOthers =
+      supervisorPublished &&
+      allAssignments.some(
+        (assignment) =>
+          assignment.status === "planned" && !ownedIds.has(assignment.id),
+      );
+    if (!unpublishedOthers)
+      await tx
+        .update(schedulePeriods)
+        .set({
+          status: "published",
+          publishedBy: input.publishedBy,
+          publishedAt: new Date(),
+        })
+        .where(eq(schedulePeriods.id, period.id));
     return period;
   });
   await createAuditLog(
@@ -339,9 +486,16 @@ export async function publishPeriod(input: {
     "approve",
     input.publishedBy,
     { status: period.status },
-    { status: "published" },
+    supervisorPublished
+      ? {
+          supervisorId: input.actor!.id,
+          status: "confirmed",
+          scope: "own_current_and_future_assignments",
+        }
+      : { status: "published" },
   );
-  return repo.findPeriodById(period.id);
+  const saved = await repo.findPeriodById(period.id);
+  return { ...saved, supervisorPublished };
 }
 
 export async function cancelPeriod(input: {

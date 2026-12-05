@@ -1,19 +1,69 @@
 import { TRPCError } from "@trpc/server";
-import { and, count, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import {
-  branches, branchLocations, dayTypes, departments, jobTitles, locationDepartments, locations, requests,
-  schedulePeriods, shiftAssignments, supervisorAssignments, users, workerCalendar,
-  workers, workerScheduleSettings,
+  and,
+  count,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import {
+  branches,
+  branchLocations,
+  dayTypes,
+  departments,
+  jobTitles,
+  locationDepartments,
+  locations,
+  requests,
+  schedulePeriods,
+  shiftAssignments,
+  supervisorAssignments,
+  users,
+  workerCalendar,
+  workers,
+  workerScheduleSettings,
 } from "../../../drizzle/schema";
-import { addCalendarDays, isCalendarDate, sundayOf } from "../../../shared/weekly-schedule";
+import {
+  addCalendarDays,
+  isCalendarDate,
+  sundayOf,
+} from "../../../shared/weekly-schedule";
 import { getDb } from "../../shared/db";
 import * as rbac from "../../shared/rbac";
-import { approvedAbsencesForWorkers, type ApprovedAbsence } from "../leaves/approved-absence";
-import { authorizedDestinations, centerMatches, destinationLabels, primaryDestination, resolveStoredDestination, type DestinationCatalog } from "./work-destination";
+import {
+  approvedAbsencesForWorkers,
+  type ApprovedAbsence,
+} from "../leaves/approved-absence";
+import {
+  authorizedDestinations,
+  centerMatches,
+  destinationLabels,
+  primaryDestination,
+  resolveStoredDestination,
+  type DestinationCatalog,
+} from "./work-destination";
 import { enrichAnnualLeaveCalendar } from "../leaves/annual-leave-display";
 import { alias } from "drizzle-orm/mysql-core";
+import {
+  getEffectiveWorkerMinutesByDate,
+  getEffectiveWorkerRestDaysByDate,
+  getEffectiveWorkerBreakMinutesByDate,
+  getPolicyForDate,
+} from "../policies/policy-storage";
+import { operationalDate } from "../../../shared/operational-day";
+import { deriveMorningTakeover } from "../../../shared/work-policy";
+import { policyCalendarRest } from "../../../shared/policy-scheduling";
 
-type Actor = Pick<rbac.AuthorizedUser, "id" | "role" | "permissions" | "accessScope">;
+type Actor = Pick<
+  rbac.AuthorizedUser,
+  "id" | "role" | "permissions" | "accessScope"
+>;
 type CostCenter = Pick<typeof branches.$inferSelect, "id" | "code" | "nameAr">;
 export type WeeklyBoardPageInput = {
   center?: string;
@@ -26,43 +76,111 @@ export type WeeklyBoardPageInput = {
   departmentId?: number;
 };
 const blockingCodes = new Set([
-  "EMERGENCY_LEAVE", "LEAVE", "ANNUAL_LEAVE", "SICK_LEAVE", "UNPAID_LEAVE",
-  "REST", "REST_DAY", "WEEKLY_REST", "HOLIDAY", "PUBLIC_HOLIDAY",
+  "EMERGENCY_LEAVE",
+  "LEAVE",
+  "ANNUAL_LEAVE",
+  "SICK_LEAVE",
+  "UNPAID_LEAVE",
+  "REST",
+  "REST_DAY",
+  "WEEKLY_REST",
+  "HOLIDAY",
+  "PUBLIC_HOLIDAY",
 ]);
 const date = (value: string) => new Date(`${value}T00:00:00Z`);
-const dateString = (value: string | Date) => typeof value === "string" ? value.slice(0, 10) : value.toISOString().slice(0, 10);
-const centerKeys = (center: CostCenter) => [String(center.id), center.code, center.nameAr];
-const centerLabel = (value: string | null, centers: CostCenter[]) => centers.find((center) => centerKeys(center).includes(value ?? ""))?.nameAr ?? value ?? "مركز غير محدد";
+const dateString = (value: string | Date) =>
+  typeof value === "string"
+    ? value.slice(0, 10)
+    : value.toISOString().slice(0, 10);
+const centerKeys = (center: CostCenter) => [
+  String(center.id),
+  center.code,
+  center.nameAr,
+];
+const centerLabel = (value: string | null, centers: CostCenter[]) =>
+  centers.find((center) => centerKeys(center).includes(value ?? ""))?.nameAr ??
+  value ??
+  "مركز غير محدد";
 
 export function normalizeWeeklyPage(input: WeeklyBoardPageInput = {}) {
-  const offset = input.offset ?? 0, limit = input.limit ?? 32;
-  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100)
-    throw new TRPCError({ code: "BAD_REQUEST", message: "اختر عددًا من 1 إلى 100 عامل في الصفحة ورقم بداية صالحًا" });
-  const search = input.search?.trim() ?? "", center = input.center?.trim() ?? "";
+  const offset = input.offset ?? 0,
+    limit = input.limit ?? 32;
+  if (
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 100
+  )
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "اختر عددًا من 1 إلى 100 عامل في الصفحة ورقم بداية صالحًا",
+    });
+  const search = input.search?.trim() ?? "",
+    center = input.center?.trim() ?? "";
   if (search.length > 100 || center.length > 255)
-    throw new TRPCError({ code: "BAD_REQUEST", message: "نص البحث أو اسم المركز أطول من المسموح" });
-  if (input.workerIds !== undefined && (!Array.isArray(input.workerIds) || input.workerIds.length > 100 || input.workerIds.some((id) => !Number.isSafeInteger(id) || id < 1)))
-    throw new TRPCError({ code: "BAD_REQUEST", message: "حدد حتى 100 رقم عامل صالح" });
-  for (const id of [input.locationId, input.departmentId]) if (id !== undefined && (!Number.isSafeInteger(id) || id < 1))
-    throw new TRPCError({ code: "BAD_REQUEST", message: "اختر موقعًا وقسمًا صالحين" });
-  return { offset, limit, search, center, ...(input.workerIds === undefined ? {} : { workerIds: Array.from(new Set(input.workerIds)) }),
-    ...(input.locationId === undefined ? {} : { locationId: input.locationId }), ...(input.departmentId === undefined ? {} : { departmentId: input.departmentId }) };
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "نص البحث أو اسم المركز أطول من المسموح",
+    });
+  if (
+    input.workerIds !== undefined &&
+    (!Array.isArray(input.workerIds) ||
+      input.workerIds.length > 100 ||
+      input.workerIds.some((id) => !Number.isSafeInteger(id) || id < 1))
+  )
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "حدد حتى 100 رقم عامل صالح",
+    });
+  for (const id of [input.locationId, input.departmentId])
+    if (id !== undefined && (!Number.isSafeInteger(id) || id < 1))
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "اختر موقعًا وقسمًا صالحين",
+      });
+  return {
+    offset,
+    limit,
+    search,
+    center,
+    ...(input.workerIds === undefined
+      ? {}
+      : { workerIds: Array.from(new Set(input.workerIds)) }),
+    ...(input.locationId === undefined ? {} : { locationId: input.locationId }),
+    ...(input.departmentId === undefined
+      ? {}
+      : { departmentId: input.departmentId }),
+  };
 }
 
 /** The very same SQL scope is applied to counts, pages and metadata, before any weekly data is read. */
-export function weeklyWorkerScopeCondition(actor: Actor, centers: CostCenter[], weekStart: string, weekEnd: string) {
+export function weeklyWorkerScopeCondition(
+  actor: Actor,
+  centers: CostCenter[],
+  weekStart: string,
+  weekEnd: string,
+) {
   // Workers on leave stay visible so their V day counters can be followed across weeks.
-  const clauses: SQL[] = [eq(workers.isActive, true), inArray(workers.status, ["active", "on_leave"])];
+  const clauses: SQL[] = [
+    eq(workers.isActive, true),
+    inArray(workers.status, ["active", "on_leave"]),
+  ];
   if (actor.role !== "admin" && actor.accessScope != null) {
-    const allowed = centers.filter((center) => actor.accessScope!.costCenterIds.includes(center.id)).flatMap(centerKeys);
+    const allowed = centers
+      .filter((center) => actor.accessScope!.costCenterIds.includes(center.id))
+      .flatMap(centerKeys);
     if (!allowed.length) clauses.push(sql`1 = 0`);
-    else if (actor.role !== "supervisor") clauses.push(or(
-      inArray(workerScheduleSettings.branch, allowed),
-      sql`exists (select 1 from ${shiftAssignments} where ${shiftAssignments.workerId} = ${workers.id}
+    else if (actor.role !== "supervisor")
+      clauses.push(
+        or(
+          inArray(workerScheduleSettings.branch, allowed),
+          sql`exists (select 1 from ${shiftAssignments} where ${shiftAssignments.workerId} = ${workers.id}
         and ${shiftAssignments.workDate} >= ${weekStart} and ${shiftAssignments.workDate} <= ${weekEnd}
         and ${shiftAssignments.status} in ('planned','confirmed','completed')
         and ${inArray(shiftAssignments.costCenterId, actor.accessScope!.costCenterIds)})`,
-    )!);
+        )!,
+      );
   }
   if (actor.role === "supervisor") {
     clauses.push(sql`exists (select 1 from ${supervisorAssignments}
@@ -76,62 +194,164 @@ export function weeklyWorkerScopeCondition(actor: Actor, centers: CostCenter[], 
   return and(...clauses)!;
 }
 
-export function weeklyWorkerFilterCondition(input: Pick<WeeklyBoardPageInput, "center" | "search" | "workerIds" | "locationId" | "departmentId">, centers: CostCenter[], weekStart?: string, weekEnd?: string, mode: "planning" | "export" | "operational" = "planning", includeLinkedCandidates = false) {
+export function weeklyWorkerFilterCondition(
+  input: Pick<
+    WeeklyBoardPageInput,
+    "center" | "search" | "workerIds" | "locationId" | "departmentId"
+  >,
+  centers: CostCenter[],
+  weekStart?: string,
+  weekEnd?: string,
+  mode: "planning" | "export" | "operational" = "planning",
+  includeLinkedCandidates = false,
+) {
   const clauses: SQL[] = [];
   if (input.workerIds !== undefined)
-    clauses.push(input.workerIds.length ? inArray(workers.id, input.workerIds) : sql`1 = 0`);
+    clauses.push(
+      input.workerIds.length
+        ? inArray(workers.id, input.workerIds)
+        : sql`1 = 0`,
+    );
   // A supervisor's already-linked workers remain candidates for their first shift
   // in the selected authorized center. The separate SQL scope still enforces links.
-  if (mode === "operational" && weekStart && weekEnd && (input.center || input.locationId || input.departmentId)) {
-    const center = centers.find(item => centerKeys(item).includes(input.center ?? ""));
-    const primaryCenter = !input.center ? undefined : center ? inArray(workerScheduleSettings.branch, centerKeys(center)) : eq(workerScheduleSettings.branch, input.center);
+  if (
+    mode === "operational" &&
+    weekStart &&
+    weekEnd &&
+    (input.center || input.locationId || input.departmentId)
+  ) {
+    const center = centers.find((item) =>
+      centerKeys(item).includes(input.center ?? ""),
+    );
+    const primaryCenter = !input.center
+      ? undefined
+      : center
+        ? inArray(workerScheduleSettings.branch, centerKeys(center))
+        : eq(workerScheduleSettings.branch, input.center);
     // Exactly mirror primaryDestination: explicit site, otherwise the single site
     // shared by the primary department and center. Legacy rows often have no site ID.
-    const primaryCenterId = centers.length ? sql`case ${sql.join(centers.map(item=>sql`when ${inArray(workerScheduleSettings.branch, centerKeys(item))} then ${item.id}`),sql` `)} else null end` : sql`null`;
-    const siteName="shifts_filter_site",departmentName="shifts_filter_department",branchName="shifts_filter_branch";
-    const site=alias(locations,siteName),department=alias(locationDepartments,departmentName),branch=alias(branchLocations,branchName);
-    const inferredSite=sql`(select case when count(*) = 1 then min(${site.id}) else null end from ${locations} as ${sql.identifier(siteName)}
+    const primaryCenterId = centers.length
+      ? sql`case ${sql.join(
+          centers.map(
+            (item) =>
+              sql`when ${inArray(workerScheduleSettings.branch, centerKeys(item))} then ${item.id}`,
+          ),
+          sql` `,
+        )} else null end`
+      : sql`null`;
+    const siteName = "shifts_filter_site",
+      departmentName = "shifts_filter_department",
+      branchName = "shifts_filter_branch";
+    const site = alias(locations, siteName),
+      department = alias(locationDepartments, departmentName),
+      branch = alias(branchLocations, branchName);
+    const inferredSite = sql`(select case when count(*) = 1 then min(${site.id}) else null end from ${locations} as ${sql.identifier(siteName)}
       where exists (select 1 from ${locationDepartments} as ${sql.identifier(departmentName)} where ${department.locationId} = ${site.id} and ${department.departmentId} = ${workers.departmentId})
       and (${primaryCenterId} is null or exists (select 1 from ${branchLocations} as ${sql.identifier(branchName)} where ${branch.locationId} = ${site.id} and ${branch.branchId} = ${primaryCenterId})))`;
-    const primaryLocation=sql`coalesce(${workers.locationId}, ${inferredSite})`;
-    const primary = and(primaryCenter, input.locationId ? sql`${primaryLocation} = ${input.locationId}` : undefined, input.departmentId ? eq(workers.departmentId, input.departmentId) : undefined);
-    const destination = and(input.center ? or(center ? eq(shiftAssignments.costCenterId, center.id) : sql`1 = 0`, and(isNull(shiftAssignments.costCenterId), primaryCenter)) : undefined,
-      input.locationId ? sql`coalesce(${shiftAssignments.locationId}, ${primaryLocation}) = ${input.locationId}` : undefined,
-      input.departmentId ? sql`coalesce(${shiftAssignments.departmentId}, ${workers.departmentId}) = ${input.departmentId}` : undefined);
-    clauses.push(or(sql`exists (select 1 from ${shiftAssignments} where ${shiftAssignments.workerId} = ${workers.id}
+    const primaryLocation = sql`coalesce(${workers.locationId}, ${inferredSite})`;
+    const primary = and(
+      primaryCenter,
+      input.locationId
+        ? sql`${primaryLocation} = ${input.locationId}`
+        : undefined,
+      input.departmentId
+        ? eq(workers.departmentId, input.departmentId)
+        : undefined,
+    );
+    const destination = and(
+      input.center
+        ? or(
+            center ? eq(shiftAssignments.costCenterId, center.id) : sql`1 = 0`,
+            and(isNull(shiftAssignments.costCenterId), primaryCenter),
+          )
+        : undefined,
+      input.locationId
+        ? sql`coalesce(${shiftAssignments.locationId}, ${primaryLocation}) = ${input.locationId}`
+        : undefined,
+      input.departmentId
+        ? sql`coalesce(${shiftAssignments.departmentId}, ${workers.departmentId}) = ${input.departmentId}`
+        : undefined,
+    );
+    clauses.push(
+      or(
+        sql`exists (select 1 from ${shiftAssignments} where ${shiftAssignments.workerId} = ${workers.id}
       and ${shiftAssignments.workDate} >= ${weekStart} and ${shiftAssignments.workDate} <= ${weekEnd}
       and ${shiftAssignments.status} in ('planned','confirmed','completed') and ${destination})`,
-      and(primary, sql`not exists (select 1 from ${shiftAssignments} where ${shiftAssignments.workerId} = ${workers.id}
+        and(
+          primary,
+          sql`not exists (select 1 from ${shiftAssignments} where ${shiftAssignments.workerId} = ${workers.id}
         and ${shiftAssignments.workDate} >= ${weekStart} and ${shiftAssignments.workDate} <= ${weekEnd}
-        and ${shiftAssignments.status} in ('planned','confirmed','completed'))`))!);
-  } else if (input.center && !(mode === "planning" && includeLinkedCandidates)) {
-    const center = centers.find((item) => centerKeys(item).includes(input.center!));
-    const primary = center ? inArray(workerScheduleSettings.branch, centerKeys(center)) : input.center === "مركز غير محدد" ? isNull(workerScheduleSettings.branch) : eq(workerScheduleSettings.branch, input.center);
+        and ${shiftAssignments.status} in ('planned','confirmed','completed'))`,
+        ),
+      )!,
+    );
+  } else if (
+    input.center &&
+    !(mode === "planning" && includeLinkedCandidates)
+  ) {
+    const center = centers.find((item) =>
+      centerKeys(item).includes(input.center!),
+    );
+    const primary = center
+      ? inArray(workerScheduleSettings.branch, centerKeys(center))
+      : input.center === "مركز غير محدد"
+        ? isNull(workerScheduleSettings.branch)
+        : eq(workerScheduleSettings.branch, input.center);
     if (weekStart && weekEnd) {
-      const matchingDestination = center ? or(eq(shiftAssignments.costCenterId, center.id), and(isNull(shiftAssignments.costCenterId), primary))! : and(isNull(shiftAssignments.costCenterId), primary)!;
-      clauses.push(or(
-        sql`exists (select 1 from ${shiftAssignments} where ${shiftAssignments.workerId} = ${workers.id}
+      const matchingDestination = center
+        ? or(
+            eq(shiftAssignments.costCenterId, center.id),
+            and(isNull(shiftAssignments.costCenterId), primary),
+          )!
+        : and(isNull(shiftAssignments.costCenterId), primary)!;
+      clauses.push(
+        or(
+          sql`exists (select 1 from ${shiftAssignments} where ${shiftAssignments.workerId} = ${workers.id}
           and ${shiftAssignments.workDate} >= ${weekStart} and ${shiftAssignments.workDate} <= ${weekEnd}
           and ${shiftAssignments.status} in ('planned','confirmed','completed') and ${matchingDestination})`,
-        mode === "planning" ? primary : and(primary, sql`not exists (select 1 from ${shiftAssignments} where ${shiftAssignments.workerId} = ${workers.id}
+          mode === "planning"
+            ? primary
+            : and(
+                primary,
+                sql`not exists (select 1 from ${shiftAssignments} where ${shiftAssignments.workerId} = ${workers.id}
           and ${shiftAssignments.workDate} >= ${weekStart} and ${shiftAssignments.workDate} <= ${weekEnd}
-          and ${shiftAssignments.status} in ('planned','confirmed','completed'))`),
-      )!);
+          and ${shiftAssignments.status} in ('planned','confirmed','completed'))`,
+              ),
+        )!,
+      );
     } else clauses.push(primary);
   }
   if (input.search) {
     // LOCATE treats %, _ and backslashes as literal text rather than SQL wildcard syntax.
     const search = input.search.toLowerCase();
-    clauses.push(or(...[workers.nameAr, workers.nameEn, workers.nameUr, workers.employeeId, departments.nameAr].map((column) => sql`locate(${search}, lower(${column})) > 0`))!);
+    clauses.push(
+      or(
+        ...[
+          workers.nameAr,
+          workers.nameEn,
+          workers.nameUr,
+          workers.employeeId,
+          departments.nameAr,
+        ].map((column) => sql`locate(${search}, lower(${column})) > 0`),
+      )!,
+    );
   }
   return clauses.length ? and(...clauses) : undefined;
 }
 
-export async function getWeeklyBoardPage(actor: Actor, weekStart: string, input: WeeklyBoardPageInput = {}) {
+export async function getWeeklyBoardPage(
+  actor: Actor,
+  weekStart: string,
+  input: WeeklyBoardPageInput = {},
+) {
   return loadWeeklyBoard(actor, weekStart, input, false);
 }
 /** Public read model for Shifts; existing planning/export response behavior stays unchanged. */
-export async function getOperationalShiftsPage(actor: Actor, weekStart: string, input: WeeklyBoardPageInput = {}) {
+export async function getOperationalShiftsPage(
+  actor: Actor,
+  weekStart: string,
+  input: WeeklyBoardPageInput = {},
+) {
   return loadWeeklyBoard(actor, weekStart, input, false, true);
 }
 /** Legacy full-board read shares exactly the paged board's scope and destination resolution. */
@@ -140,110 +360,562 @@ export async function getWeeklyBoardComplete(actor: Actor, weekStart: string) {
 }
 
 /** Explicit export is the only new path that loads an entire center. Paging and UI search never truncate it. */
-export async function getWeeklyBoardExport(actor: Actor, weekStart: string, input: Pick<WeeklyBoardPageInput, "center"> = {}) {
+export async function getWeeklyBoardExport(
+  actor: Actor,
+  weekStart: string,
+  input: Pick<WeeklyBoardPageInput, "center"> = {},
+) {
   if (!rbac.hasPermission(actor, rbac.SCHEDULE_EXPORT))
-    throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تصدير الجدول الأسبوعي" });
-  if (!input.center?.trim()) throw new TRPCError({ code: "BAD_REQUEST", message: "اختر مركز تكلفة واحدًا لتصدير جدوله" });
-  return loadWeeklyBoard(actor, weekStart, { center: input.center.trim() }, true);
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "ليس لديك صلاحية تصدير الجدول الأسبوعي",
+    });
+  if (!input.center?.trim())
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "اختر مركز تكلفة واحدًا لتصدير جدوله",
+    });
+  return loadWeeklyBoard(
+    actor,
+    weekStart,
+    { center: input.center.trim() },
+    true,
+  );
 }
 
-async function loadWeeklyBoard(actor: Actor, weekStart: string, input: WeeklyBoardPageInput, exporting: boolean, operational = false) {
+async function loadWeeklyBoard(
+  actor: Actor,
+  weekStart: string,
+  input: WeeklyBoardPageInput,
+  exporting: boolean,
+  operational = false,
+) {
   if (!rbac.hasPermission(actor, rbac.SCHEDULE_READ))
-    throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية عرض الجدول الأسبوعي" });
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "ليس لديك صلاحية عرض الجدول الأسبوعي",
+    });
   if (!isCalendarDate(weekStart) || sundayOf(weekStart) !== weekStart)
-    throw new TRPCError({ code: "BAD_REQUEST", message: "اختر أسبوعًا يبدأ يوم الأحد" });
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "اختر أسبوعًا يبدأ يوم الأحد",
+    });
   const options = normalizeWeeklyPage(input);
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   const weekEnd = addCalendarDays(weekStart, 6);
   const orgBranches = await db.select().from(branches);
-  if (exporting && options.center && !orgBranches.some((center) => centerMatches(center, options.center)))
-    throw new TRPCError({ code: "BAD_REQUEST", message: "اختر مركز تكلفة موجودًا لتصدير الجدول" });
+  if (
+    exporting &&
+    options.center &&
+    !orgBranches.some((center) => centerMatches(center, options.center))
+  )
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "اختر مركز تكلفة موجودًا لتصدير الجدول",
+    });
   if (options.center && actor.role !== "admin" && actor.accessScope != null) {
-    const requestedCenter = orgBranches.find((center) => centerMatches(center, options.center));
-    if (!requestedCenter || !rbac.isCostCenterAllowed(actor, requestedCenter.id))
-      throw new TRPCError({ code: "FORBIDDEN", message: "مركز الجدول المطلوب خارج نطاق صلاحيات حسابك" });
+    const requestedCenter = orgBranches.find((center) =>
+      centerMatches(center, options.center),
+    );
+    if (
+      !requestedCenter ||
+      !rbac.isCostCenterAllowed(actor, requestedCenter.id)
+    )
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "مركز الجدول المطلوب خارج نطاق صلاحيات حسابك",
+      });
   }
-  const scope = weeklyWorkerScopeCondition(actor, orgBranches, weekStart, weekEnd);
-  const filteredScope = and(scope, weeklyWorkerFilterCondition(options, orgBranches, weekStart, weekEnd, operational ? "operational" : exporting ? "export" : "planning", !exporting && actor.role === "supervisor"));
-  const workerQuery = db.select({ worker: workers, settings: workerScheduleSettings, departmentName: departments.nameAr })
+  const scope = weeklyWorkerScopeCondition(
+    actor,
+    orgBranches,
+    weekStart,
+    weekEnd,
+  );
+  const filteredScope = and(
+    scope,
+    weeklyWorkerFilterCondition(
+      options,
+      orgBranches,
+      weekStart,
+      weekEnd,
+      operational ? "operational" : exporting ? "export" : "planning",
+      !exporting && actor.role === "supervisor",
+    ),
+  );
+  const workerQuery = db
+    .select({
+      worker: workers,
+      settings: workerScheduleSettings,
+      departmentName: departments.nameAr,
+    })
     .from(workers)
-    .leftJoin(workerScheduleSettings, eq(workerScheduleSettings.workerId, workers.id))
+    .leftJoin(
+      workerScheduleSettings,
+      eq(workerScheduleSettings.workerId, workers.id),
+    )
     .leftJoin(departments, eq(departments.id, workers.departmentId))
     .leftJoin(locations, eq(locations.id, workers.locationId))
     .where(filteredScope)
-    .orderBy(workerScheduleSettings.branch, locations.nameAr, departments.nameAr, workers.nameAr, workers.id)
+    .orderBy(
+      workerScheduleSettings.branch,
+      locations.nameAr,
+      departments.nameAr,
+      workers.nameAr,
+      workers.id,
+    )
     .$dynamic();
-  const [selectedWorkers, totals, centerRows, supervisors, periods] = await Promise.all([
-    exporting ? workerQuery : workerQuery.limit(options.limit).offset(options.offset),
-    db.select({ count: count() }).from(workers)
-      .leftJoin(workerScheduleSettings, eq(workerScheduleSettings.workerId, workers.id))
-      .leftJoin(departments, eq(departments.id, workers.departmentId)).where(filteredScope),
-    db.selectDistinct({ branch: workerScheduleSettings.branch }).from(workers)
-      .leftJoin(workerScheduleSettings, eq(workerScheduleSettings.workerId, workers.id)).where(scope),
-    db.selectDistinct({ id: users.id, name: users.name, isActive: users.isActive }).from(supervisorAssignments)
-      .innerJoin(workers, eq(workers.id, supervisorAssignments.workerId))
-      .leftJoin(workerScheduleSettings, eq(workerScheduleSettings.workerId, workers.id))
-      .innerJoin(users, eq(users.id, supervisorAssignments.supervisorId))
-      .where(and(scope, lte(supervisorAssignments.effectiveFrom, date(weekEnd)), or(isNull(supervisorAssignments.effectiveTo), gte(supervisorAssignments.effectiveTo, date(weekStart)))))
-      .orderBy(users.name, users.id),
-    db.select().from(schedulePeriods).where(and(lte(schedulePeriods.startDate, date(weekEnd)), gte(schedulePeriods.endDate, date(weekStart)), ne(schedulePeriods.status, "cancelled"))),
-  ]);
+  const [selectedWorkers, totals, centerRows, supervisors, periods] =
+    await Promise.all([
+      exporting
+        ? workerQuery
+        : workerQuery.limit(options.limit).offset(options.offset),
+      db
+        .select({ count: count() })
+        .from(workers)
+        .leftJoin(
+          workerScheduleSettings,
+          eq(workerScheduleSettings.workerId, workers.id),
+        )
+        .leftJoin(departments, eq(departments.id, workers.departmentId))
+        .where(filteredScope),
+      db
+        .selectDistinct({ branch: workerScheduleSettings.branch })
+        .from(workers)
+        .leftJoin(
+          workerScheduleSettings,
+          eq(workerScheduleSettings.workerId, workers.id),
+        )
+        .where(scope),
+      db
+        .selectDistinct({
+          id: users.id,
+          name: users.name,
+          isActive: users.isActive,
+        })
+        .from(supervisorAssignments)
+        .innerJoin(workers, eq(workers.id, supervisorAssignments.workerId))
+        .leftJoin(
+          workerScheduleSettings,
+          eq(workerScheduleSettings.workerId, workers.id),
+        )
+        .innerJoin(users, eq(users.id, supervisorAssignments.supervisorId))
+        .where(
+          and(
+            scope,
+            lte(supervisorAssignments.effectiveFrom, date(weekEnd)),
+            or(
+              isNull(supervisorAssignments.effectiveTo),
+              gte(supervisorAssignments.effectiveTo, date(weekStart)),
+            ),
+          ),
+        )
+        .orderBy(users.name, users.id),
+      db
+        .select()
+        .from(schedulePeriods)
+        .where(
+          and(
+            lte(schedulePeriods.startDate, date(weekEnd)),
+            gte(schedulePeriods.endDate, date(weekStart)),
+            ne(schedulePeriods.status, "cancelled"),
+          ),
+        ),
+    ]);
   const ids = selectedWorkers.map(({ worker }) => worker.id);
-  const [links, assignments, calendar, orgLocations, orgBranchLocations, orgLocationDepartments, absences, orgDepartments, orgJobTitles] = await Promise.all([
-    ids.length ?
-    db.select({ link: supervisorAssignments, name: users.name, isActive: users.isActive }).from(supervisorAssignments)
-      .innerJoin(users, eq(users.id, supervisorAssignments.supervisorId))
-      .where(and(inArray(supervisorAssignments.workerId, ids), lte(supervisorAssignments.effectiveFrom, date(weekEnd)), or(isNull(supervisorAssignments.effectiveTo), gte(supervisorAssignments.effectiveTo, date(weekStart))))) : [],
+  const [
+    links,
+    assignments,
+    calendarRows,
+    orgLocations,
+    orgBranchLocations,
+    orgLocationDepartments,
+    absences,
+    orgDepartments,
+    orgJobTitles,
+  ] = await Promise.all([
+    ids.length
+      ? db
+          .select({
+            link: supervisorAssignments,
+            name: users.name,
+            isActive: users.isActive,
+          })
+          .from(supervisorAssignments)
+          .innerJoin(users, eq(users.id, supervisorAssignments.supervisorId))
+          .where(
+            and(
+              inArray(supervisorAssignments.workerId, ids),
+              lte(supervisorAssignments.effectiveFrom, date(weekEnd)),
+              or(
+                isNull(supervisorAssignments.effectiveTo),
+                gte(supervisorAssignments.effectiveTo, date(weekStart)),
+              ),
+            ),
+          )
+      : [],
     // Include all supervisors' periods for these workers so cross-center budgets and overlap checks stay correct.
-    ids.length ? db.select().from(shiftAssignments).where(and(inArray(shiftAssignments.workerId, ids), gte(shiftAssignments.workDate, date(weekStart)), lte(shiftAssignments.workDate, date(weekEnd)), inArray(shiftAssignments.status, ["planned", "confirmed", "completed"]))) : [],
-    ids.length ? db.select({ entry: workerCalendar, code: dayTypes.code, label: dayTypes.nameAr }).from(workerCalendar)
-      .innerJoin(dayTypes, eq(dayTypes.id, workerCalendar.dayTypeId))
-      .where(and(inArray(workerCalendar.workerId, ids), gte(workerCalendar.date, date(weekStart)), lte(workerCalendar.date, date(weekEnd)))) : [],
-    db.select().from(locations), db.select().from(branchLocations), db.select().from(locationDepartments),
-    ids.length ? approvedAbsencesForWorkers(ids, weekStart, weekEnd) : new Map<number, ApprovedAbsence>(),
-    db.select().from(departments), db.select().from(jobTitles),
+    ids.length
+      ? db
+          .select()
+          .from(shiftAssignments)
+          .where(
+            and(
+              inArray(shiftAssignments.workerId, ids),
+              gte(shiftAssignments.workDate, date(weekStart)),
+              lte(shiftAssignments.workDate, date(weekEnd)),
+              inArray(shiftAssignments.status, [
+                "planned",
+                "confirmed",
+                "completed",
+              ]),
+            ),
+          )
+      : [],
+    ids.length
+      ? db
+          .select({
+            entry: workerCalendar,
+            code: dayTypes.code,
+            label: dayTypes.nameAr,
+          })
+          .from(workerCalendar)
+          .innerJoin(dayTypes, eq(dayTypes.id, workerCalendar.dayTypeId))
+          .where(
+            and(
+              inArray(workerCalendar.workerId, ids),
+              gte(workerCalendar.date, date(weekStart)),
+              lte(workerCalendar.date, date(weekEnd)),
+            ),
+          )
+      : [],
+    db.select().from(locations),
+    db.select().from(branchLocations),
+    db.select().from(locationDepartments),
+    ids.length
+      ? approvedAbsencesForWorkers(ids, weekStart, weekEnd)
+      : new Map<number, ApprovedAbsence>(),
+    db.select().from(departments),
+    db.select().from(jobTitles),
   ]);
-  const catalog: DestinationCatalog = { centers: orgBranches, locations: orgLocations, departments: orgDepartments, jobTitles: orgJobTitles, branchLocations: orgBranchLocations, locationDepartments: orgLocationDepartments };
-  const primariesByWorker = new Map(selectedWorkers.map(({ worker, settings }) => [worker.id, primaryDestination(worker, settings?.branch, catalog)]));
-  const supervisorNames = new Map(links.map(({ link, name }) => [link.supervisorId, name]));
-  const annualRequestIds = Array.from(new Set(calendar.filter((row) => row.code.toUpperCase() === "ANNUAL_LEAVE").map((row) => row.entry.requestId).filter((id): id is number => id != null)));
-  const annualRequests = annualRequestIds.length ? await db.select().from(requests).where(and(inArray(requests.id, annualRequestIds), inArray(requests.workerId, ids), eq(requests.leaveKind, "annual"), eq(requests.status, "approved"))) : [];
-  const enrichedCalendar = enrichAnnualLeaveCalendar(calendar.map(({ entry, code, label }) => ({ workerId: entry.workerId, requestId: entry.requestId, date: dateString(entry.date), code, label })), annualRequests);
+  // Calendar changes append history. Only the latest dated decision is operative.
+  const latestCalendar = new Map<string, (typeof calendarRows)[number]>();
+  for (const row of calendarRows) {
+    const key = `${row.entry.workerId}:${dateString(row.entry.date)}`;
+    if (
+      !latestCalendar.has(key) ||
+      (latestCalendar.get(key)!.entry.id ?? 0) <= (row.entry.id ?? 0)
+    )
+      latestCalendar.set(key, row);
+  }
+  const calendar = [...latestCalendar.values()];
+  const policyDates = Array.from({ length: 7 }, (_, index) =>
+    addCalendarDays(weekStart, index),
+  );
+  const datedPolicies = new Map(
+    ids.length
+      ? await Promise.all(
+          policyDates.map(
+            async (day) => [day, await getPolicyForDate(day)] as const,
+          ),
+        )
+      : [],
+  );
+  const policyActiveDates = policyDates.filter(
+    (day) => !!datedPolicies.get(day),
+  );
+  const today = operationalDate();
+  const policyControlsActive =
+    ids.length > 0 &&
+    !!(datedPolicies.has(today)
+      ? datedPolicies.get(today)
+      : await getPolicyForDate(today));
+  const breakMinutesByWorker = new Map(
+    await Promise.all(
+      selectedWorkers.map(async ({ worker, settings }) => {
+        const overrides = await getEffectiveWorkerBreakMinutesByDate(
+          worker.id,
+          policyDates,
+          settings?.breakMinutes ?? null,
+        );
+        return [
+          worker.id,
+          Object.fromEntries(
+            policyActiveDates.map((day) => [
+              day,
+              overrides.get(day) ?? datedPolicies.get(day)!.rules.breakMinutes,
+            ]),
+          ),
+        ] as const;
+      }),
+    ),
+  );
+  const requiredByWorker = new Map(
+    await Promise.all(
+      selectedWorkers
+        .filter(({ settings }) => !!settings)
+        .map(
+          async ({ worker, settings }) =>
+            [
+              worker.id,
+              await getEffectiveWorkerMinutesByDate(
+                worker.id,
+                policyDates,
+                Math.round(Number(settings!.requiredHoursPerDay) * 60),
+              ),
+            ] as const,
+        ),
+    ),
+  );
+  const restDaysByWorker = new Map(
+    await Promise.all(
+      selectedWorkers
+        .filter(({ settings }) => !!settings)
+        .map(
+          async ({ worker, settings }) =>
+            [
+              worker.id,
+              await getEffectiveWorkerRestDaysByDate(
+                worker.id,
+                policyDates,
+                settings!.weeklyRestDay,
+              ),
+            ] as const,
+        ),
+    ),
+  );
+  const backupPeriodIds = new Set<number>();
+  for (const { worker, settings } of selectedWorkers)
+    for (const day of policyDates) {
+      const policy = datedPolicies.get(day);
+      const calendarCode = calendar.find(
+        (entry) =>
+          entry.entry.workerId === worker.id &&
+          dateString(entry.entry.date) === day,
+      )?.code;
+      const restDays = restDaysByWorker.get(worker.id);
+      const usualRestDay = restDays?.has(day)
+        ? restDays.get(day)
+        : settings?.weeklyRestDay;
+      if (
+        !policy ||
+        policyCalendarRest(day, usualRestDay, calendarCode) ||
+        /LEAVE|HOLIDAY/.test(calendarCode?.toUpperCase() ?? "")
+      )
+        continue;
+      const takeover = deriveMorningTakeover(
+        assignments.filter(
+          (assignment) =>
+            assignment.workerId === worker.id &&
+            dateString(assignment.workDate) === day,
+        ),
+        requiredByWorker.get(worker.id)?.get(day) ?? 0,
+        breakMinutesByWorker.get(worker.id)![day],
+      );
+      for (const id of takeover?.backupEveningPeriodIds ?? [])
+        backupPeriodIds.add(id);
+    }
+  const catalog: DestinationCatalog = {
+    centers: orgBranches,
+    locations: orgLocations,
+    departments: orgDepartments,
+    jobTitles: orgJobTitles,
+    branchLocations: orgBranchLocations,
+    locationDepartments: orgLocationDepartments,
+  };
+  const primariesByWorker = new Map(
+    selectedWorkers.map(({ worker, settings }) => [
+      worker.id,
+      primaryDestination(worker, settings?.branch, catalog),
+    ]),
+  );
+  const supervisorNames = new Map(
+    links.map(({ link, name }) => [link.supervisorId, name]),
+  );
+  const annualRequestIds = Array.from(
+    new Set(
+      calendar
+        .filter((row) => row.code.toUpperCase() === "ANNUAL_LEAVE")
+        .map((row) => row.entry.requestId)
+        .filter((id): id is number => id != null),
+    ),
+  );
+  const annualRequests = annualRequestIds.length
+    ? await db
+        .select()
+        .from(requests)
+        .where(
+          and(
+            inArray(requests.id, annualRequestIds),
+            inArray(requests.workerId, ids),
+            eq(requests.leaveKind, "annual"),
+            eq(requests.status, "approved"),
+          ),
+        )
+    : [];
+  const enrichedCalendar = enrichAnnualLeaveCalendar(
+    calendar.map(({ entry, code, label }) => ({
+      workerId: entry.workerId,
+      requestId: entry.requestId,
+      date: dateString(entry.date),
+      code,
+      label,
+    })),
+    annualRequests,
+  );
   const linksByWorker = Map.groupBy(links, ({ link }) => link.workerId);
-  const calendarByWorker = Map.groupBy(enrichedCalendar, (entry) => entry.workerId);
-  const locationsById = new Map(orgLocations.map((location) => [location.id, location]));
+  const calendarByWorker = Map.groupBy(
+    enrichedCalendar,
+    (entry) => entry.workerId,
+  );
+  const locationsById = new Map(
+    orgLocations.map((location) => [location.id, location]),
+  );
   return {
-    weekStart, weekEnd, periods,
+    policyControlsActive,
+    weekStart,
+    weekEnd,
+    periods,
     totalWorkers: Number(totals[0]?.count ?? 0),
     offset: exporting ? 0 : options.offset,
     limit: exporting ? ids.length : options.limit,
-    centers: Array.from(new Set([...orgBranches.filter((item) => rbac.isCostCenterAllowed(actor, item.id)).map((item) => item.nameAr), ...centerRows.map(({ branch }) => centerLabel(branch, orgBranches)).filter((label) => actor.role === "admin" || actor.accessScope == null || orgBranches.some((center) => center.nameAr === label && actor.accessScope!.costCenterIds.includes(center.id)))])).sort((a, b) => a.localeCompare(b, "ar")),
+    centers: Array.from(
+      new Set([
+        ...orgBranches
+          .filter((item) => rbac.isCostCenterAllowed(actor, item.id))
+          .map((item) => item.nameAr),
+        ...centerRows
+          .map(({ branch }) => centerLabel(branch, orgBranches))
+          .filter(
+            (label) =>
+              actor.role === "admin" ||
+              actor.accessScope == null ||
+              orgBranches.some(
+                (center) =>
+                  center.nameAr === label &&
+                  actor.accessScope!.costCenterIds.includes(center.id),
+              ),
+          ),
+      ]),
+    ).sort((a, b) => a.localeCompare(b, "ar")),
     destinations: authorizedDestinations(actor, catalog),
     supervisors,
     workers: selectedWorkers.map(({ worker, settings, departmentName }) => {
-      const center = orgBranches.find((item) => centerKeys(item).includes(settings?.branch ?? ""));
-      const departmentLocations = orgLocationDepartments.filter((link) => link.departmentId === worker.departmentId).map((link) => link.locationId);
-      const centerLocations = center ? orgBranchLocations.filter((link) => link.branchId === center.id).map((link) => link.locationId) : [];
-      const inferredLocations = orgLocations.filter((site) => departmentLocations.includes(site.id) && (!center || centerLocations.includes(site.id)));
-      const explicitLocation = worker.locationId ? locationsById.get(worker.locationId) : undefined;
+      const center = orgBranches.find((item) =>
+        centerKeys(item).includes(settings?.branch ?? ""),
+      );
+      const departmentLocations = orgLocationDepartments
+        .filter((link) => link.departmentId === worker.departmentId)
+        .map((link) => link.locationId);
+      const centerLocations = center
+        ? orgBranchLocations
+            .filter((link) => link.branchId === center.id)
+            .map((link) => link.locationId)
+        : [];
+      const inferredLocations = orgLocations.filter(
+        (site) =>
+          departmentLocations.includes(site.id) &&
+          (!center || centerLocations.includes(site.id)),
+      );
+      const explicitLocation = worker.locationId
+        ? locationsById.get(worker.locationId)
+        : undefined;
       return {
-        id: worker.id, employeeId: worker.employeeId, name: worker.nameAr,
-        ...(operational ? {nameEn:worker.nameEn,nameUr:worker.nameUr}:{}),
-        departmentId: worker.departmentId, departmentName: departmentName ?? "قسم غير محدد",
-        costCenterId: center?.id ?? null, locationId: primariesByWorker.get(worker.id)!.locationId, jobTitleId: worker.jobTitleId,
-        jobTitleName: orgJobTitles.find((item) => item.id === worker.jobTitleId)?.titleAr ?? "مهمة غير محددة",
+        id: worker.id,
+        employeeId: worker.employeeId,
+        name: worker.nameAr,
+        ...(operational
+          ? { nameEn: worker.nameEn, nameUr: worker.nameUr }
+          : {}),
+        departmentId: worker.departmentId,
+        departmentName: departmentName ?? "قسم غير محدد",
+        costCenterId: center?.id ?? null,
+        locationId: primariesByWorker.get(worker.id)!.locationId,
+        jobTitleId: worker.jobTitleId,
+        jobTitleName:
+          orgJobTitles.find((item) => item.id === worker.jobTitleId)?.titleAr ??
+          "مهمة غير محددة",
         costCenter: centerLabel(settings?.branch ?? null, orgBranches),
-        locationName: explicitLocation?.nameAr ?? (inferredLocations.length === 1 ? inferredLocations[0].nameAr : inferredLocations.length ? "مواقع متعددة — يلزم تحديد الموقع" : "موقع غير محدد"),
-        requiredDailyMinutes: settings ? Math.round(Number(settings.requiredHoursPerDay) * 60) : null,
-        weeklyRestDay: settings?.weeklyRestDay ?? null,
+        locationName:
+          explicitLocation?.nameAr ??
+          (inferredLocations.length === 1
+            ? inferredLocations[0].nameAr
+            : inferredLocations.length
+              ? "مواقع متعددة — يلزم تحديد الموقع"
+              : "موقع غير محدد"),
+        requiredDailyMinutes: settings
+          ? (requiredByWorker.get(worker.id)?.get(weekStart) ??
+            Math.round(Number(settings.requiredHoursPerDay) * 60))
+          : null,
+        requiredMinutesByDate: Object.fromEntries(
+          requiredByWorker.get(worker.id) ?? [],
+        ),
+        policyActiveDates,
+        policyControlsActive,
+        policyBreakMinutesByDate: breakMinutesByWorker.get(worker.id) ?? {},
+        weeklyRestDay: restDaysByWorker.get(worker.id)?.has(weekStart)
+          ? restDaysByWorker.get(worker.id)!.get(weekStart)!
+          : (settings?.weeklyRestDay ?? null),
+        weeklyRestDaysByDate: Object.fromEntries(
+          restDaysByWorker.get(worker.id) ?? [],
+        ),
         permissions: absences.get(worker.id)?.permissions ?? [],
-        supervisors: (linksByWorker.get(worker.id) ?? []).map(({ link, name, isActive }) => ({ id: link.supervisorId, name: name ?? `مشرف ${link.supervisorId}`, isActive, effectiveFrom: dateString(link.effectiveFrom), effectiveTo: link.effectiveTo ? dateString(link.effectiveTo) : null })),
-        calendar: (calendarByWorker.get(worker.id) ?? []).filter((row) => blockingCodes.has(row.code.toUpperCase())).map((row) => ({ date: dateString(row.date), label: row.label, annualLeaveStartDate: row.annualLeaveStartDate, annualLeaveDay: row.annualLeaveDay, ...(operational ? { code: row.code } : {}) })),
+        supervisors: (linksByWorker.get(worker.id) ?? []).map(
+          ({ link, name, isActive }) => ({
+            id: link.supervisorId,
+            name: name ?? `مشرف ${link.supervisorId}`,
+            isActive,
+            effectiveFrom: dateString(link.effectiveFrom),
+            effectiveTo: link.effectiveTo ? dateString(link.effectiveTo) : null,
+          }),
+        ),
+        calendar: (calendarByWorker.get(worker.id) ?? [])
+          .filter(
+            (row) =>
+              blockingCodes.has(row.code.toUpperCase()) ||
+              (row.code.toUpperCase() === "WORKDAY_OVERRIDE" &&
+                (operational || policyActiveDates.includes(row.date))),
+          )
+          .map((row) => ({
+            date: dateString(row.date),
+            ...(operational || policyActiveDates.includes(row.date)
+              ? { code: row.code }
+              : {}),
+            label: row.label,
+            annualLeaveStartDate: row.annualLeaveStartDate,
+            annualLeaveDay: row.annualLeaveDay,
+          })),
       };
     }),
-    assignments: assignments.map((assignment) => {
-      return { ...assignment, ...destinationLabels(resolveStoredDestination(assignment, primariesByWorker.get(assignment.workerId)!), catalog), supervisorName: supervisorNames.get(assignment.supervisorId) ?? `مشرف ${assignment.supervisorId}`, workDate: dateString(assignment.workDate), startTime: assignment.startTime.slice(0, 5), endTime: assignment.endTime.slice(0, 5) };
-    }).filter((assignment) => !exporting || !options.center || (orgBranches.find((center) => centerMatches(center, options.center))?.id === assignment.costCenterId) || (options.center === "مركز غير محدد" && assignment.costCenterId == null)),
+    assignments: assignments
+      .map((assignment) => {
+        return {
+          ...assignment,
+          takeoverBackup: backupPeriodIds.has(assignment.id),
+          ...destinationLabels(
+            resolveStoredDestination(
+              assignment,
+              primariesByWorker.get(assignment.workerId)!,
+            ),
+            catalog,
+          ),
+          supervisorName:
+            supervisorNames.get(assignment.supervisorId) ??
+            `مشرف ${assignment.supervisorId}`,
+          workDate: dateString(assignment.workDate),
+          startTime: assignment.startTime.slice(0, 5),
+          endTime: assignment.endTime.slice(0, 5),
+        };
+      })
+      .filter(
+        (assignment) =>
+          !exporting ||
+          !options.center ||
+          orgBranches.find((center) => centerMatches(center, options.center))
+            ?.id === assignment.costCenterId ||
+          (options.center === "مركز غير محدد" &&
+            assignment.costCenterId == null),
+      ),
   };
 }

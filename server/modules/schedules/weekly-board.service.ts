@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { randomUUID } from "node:crypto";
 import { and, eq, gte, inArray, isNull, lte, ne, or } from "drizzle-orm";
 import {
   auditLogs,
@@ -39,10 +40,38 @@ import {
   validateApprovedPermissionOverlap,
 } from "../leaves/approved-absence";
 import { approvedOvertimeForWorkers } from "../overtime/approved-overtime";
+import { operationalDate } from "../../../shared/operational-day";
+import {
+  advanceScheduledStart,
+  policyCalendarRest,
+  scheduleEditProblem,
+} from "../../../shared/policy-scheduling";
+import {
+  assertPolicyOperationalInterval,
+  policyIntervalWorkMinutes,
+  deriveMorningTakeover,
+  takeoverBackupPair,
+} from "../../../shared/work-policy";
+import {
+  getEffectiveWorkerMinutesByDate,
+  getEffectiveWorkerRestDaysByDate,
+  getEffectiveWorkerBreakMinutesByDate,
+  getPolicyForDate,
+  policyContentHash,
+  queuePolicyAction,
+} from "../policies/policy-storage";
 
-export { getWeeklyBoardPage, getWeeklyBoardExport } from "./weekly-board-page.service";
+export {
+  getWeeklyBoardPage,
+  getWeeklyBoardExport,
+} from "./weekly-board-page.service";
 import { getWeeklyBoardComplete } from "./weekly-board-page.service";
-import { primaryDestination, resolveStoredDestination, validateWorkDestination, type DestinationCatalog } from "./work-destination";
+import {
+  primaryDestination,
+  resolveStoredDestination,
+  validateWorkDestination,
+  type DestinationCatalog,
+} from "./work-destination";
 
 type Actor = Pick<
   rbac.AuthorizedUser,
@@ -66,6 +95,20 @@ const ds = (value: string | Date) =>
     ? value.slice(0, 10)
     : value.toISOString().slice(0, 10);
 const date = (value: string) => new Date(`${value}T00:00:00Z`);
+function latestCalendar<
+  T extends { entry: { workerId: number; date: Date | string; id?: number } },
+>(rows: T[]) {
+  const latest = new Map<string, T>();
+  for (const row of rows) {
+    const key = `${row.entry.workerId}:${ds(row.entry.date)}`;
+    if (
+      !latest.has(key) ||
+      (latest.get(key)!.entry.id ?? 0) <= (row.entry.id ?? 0)
+    )
+      latest.set(key, row);
+  }
+  return [...latest.values()];
+}
 function fail(
   message: string,
   code:
@@ -107,10 +150,18 @@ export async function saveWeeklyCells(
     weekStart: string;
     supervisorId?: number;
     changes: WeeklyCellChange[];
+    reason?: string;
   },
 ) {
   assertActor(actor, true);
   assertWeek(input.weekStart);
+  input = {
+    ...input,
+    changes: input.changes.map((cell) => ({
+      ...cell,
+      intervals: cell.intervals.map((interval) => ({ ...interval })),
+    })),
+  };
   const weekEnd = addCalendarDays(input.weekStart, 6),
     ownerId = actor.role === "supervisor" ? actor.id : input.supervisorId;
   if (!ownerId) fail("اختر المشرف المسؤول عن هذه الفترات");
@@ -130,7 +181,14 @@ export async function saveWeeklyCells(
     if (cell.intervals.length > 6) fail("الحد الأقصى ست فترات للعامل في اليوم");
     for (const interval of cell.intervals) {
       try {
-        assertOperationalInterval(interval);
+        // Validate clocks before querying the database; the effective policy validates its break later.
+        assertOperationalInterval({ ...interval, breakMinutes: 0 });
+        if (
+          !Number.isInteger(interval.breakMinutes ?? 0) ||
+          (interval.breakMinutes ?? 0) < 0 ||
+          (interval.breakMinutes ?? 0) > 120
+        )
+          throw new Error("مدة الراحة غير صحيحة");
       } catch (e) {
         fail((e as Error).message);
       }
@@ -193,33 +251,62 @@ export async function saveWeeklyCells(
       .select()
       .from(workerScheduleSettings)
       .where(inArray(workerScheduleSettings.workerId, ids));
-    const [orgBranches, orgLocations, orgDepartments, orgJobTitles, orgBranchLocations, orgLocationDepartments] = await Promise.all([
-      tx.select().from(branches), tx.select().from(locations), tx.select().from(departments),
-      tx.select().from(jobTitles), tx.select().from(branchLocations), tx.select().from(locationDepartments),
+    const [
+      orgBranches,
+      orgLocations,
+      orgDepartments,
+      orgJobTitles,
+      orgBranchLocations,
+      orgLocationDepartments,
+    ] = await Promise.all([
+      tx.select().from(branches),
+      tx.select().from(locations),
+      tx.select().from(departments),
+      tx.select().from(jobTitles),
+      tx.select().from(branchLocations),
+      tx.select().from(locationDepartments),
     ]);
-    const catalog: DestinationCatalog = { centers: orgBranches, locations: orgLocations, departments: orgDepartments, jobTitles: orgJobTitles, branchLocations: orgBranchLocations, locationDepartments: orgLocationDepartments };
-    const primaries = new Map(lockedWorkers.map((worker) => [worker.id, primaryDestination(worker, settings.find((config) => config.workerId === worker.id)?.branch, catalog)]));
+    const catalog: DestinationCatalog = {
+      centers: orgBranches,
+      locations: orgLocations,
+      departments: orgDepartments,
+      jobTitles: orgJobTitles,
+      branchLocations: orgBranchLocations,
+      locationDepartments: orgLocationDepartments,
+    };
+    const primaries = new Map(
+      lockedWorkers.map((worker) => [
+        worker.id,
+        primaryDestination(
+          worker,
+          settings.find((config) => config.workerId === worker.id)?.branch,
+          catalog,
+        ),
+      ]),
+    );
     const overtime = await approvedOvertimeForWorkers(
       ids,
       input.weekStart,
       weekEnd,
       tx,
     );
-    const calendar = await tx
-      .select({
-        entry: workerCalendar,
-        code: dayTypes.code,
-        label: dayTypes.nameAr,
-      })
-      .from(workerCalendar)
-      .innerJoin(dayTypes, eq(dayTypes.id, workerCalendar.dayTypeId))
-      .where(
-        and(
-          inArray(workerCalendar.workerId, ids),
-          gte(workerCalendar.date, date(input.weekStart)),
-          lte(workerCalendar.date, date(weekEnd)),
+    const calendar = latestCalendar(
+      await tx
+        .select({
+          entry: workerCalendar,
+          code: dayTypes.code,
+          label: dayTypes.nameAr,
+        })
+        .from(workerCalendar)
+        .innerJoin(dayTypes, eq(dayTypes.id, workerCalendar.dayTypeId))
+        .where(
+          and(
+            inArray(workerCalendar.workerId, ids),
+            gte(workerCalendar.date, date(input.weekStart)),
+            lte(workerCalendar.date, date(weekEnd)),
+          ),
         ),
-      );
+    );
     const all = await tx
       .select()
       .from(shiftAssignments)
@@ -240,21 +327,175 @@ export async function saveWeeklyCells(
         seen.has(`${a.workerId}:${ds(a.workDate)}`) &&
         activeStatuses.includes(a.status as any),
     );
+    const policyByDate = new Map<
+      string,
+      Awaited<ReturnType<typeof getPolicyForDate>>
+    >();
+    const policyAt = async (workDate: string) => {
+      if (!policyByDate.has(workDate))
+        policyByDate.set(workDate, await getPolicyForDate(workDate, tx));
+      return policyByDate.get(workDate)!;
+    };
+    const breakMinutesByWorkerDate = new Map<string, number>();
+    const breakAt = async (workerId: number, workDate: string) => {
+      const key = `${workerId}:${workDate}`;
+      if (!breakMinutesByWorkerDate.has(key)) {
+        const policy = await policyAt(workDate);
+        const config = settings.find(
+          (setting) => setting.workerId === workerId,
+        );
+        const override = policy
+          ? (
+              await getEffectiveWorkerBreakMinutesByDate(
+                workerId,
+                [workDate],
+                config?.breakMinutes ?? null,
+                tx,
+              )
+            ).get(workDate)
+          : null;
+        breakMinutesByWorkerDate.set(
+          key,
+          override ?? policy?.rules.breakMinutes ?? 30,
+        );
+      }
+      return breakMinutesByWorkerDate.get(key)!;
+    };
+    const today = operationalDate();
+    const controlPolicy = await policyAt(today);
+    const policyChanges = [] as WeeklyCellChange[];
+    for (const cell of input.changes) {
+      const policy = await policyAt(cell.workDate);
+      const prior = old
+        .filter(
+          (assignment) =>
+            assignment.workerId === cell.workerId &&
+            ds(assignment.workDate) === cell.workDate,
+        )
+        .sort((a, b) => a.startTime.localeCompare(b.startTime));
+      if (policy || controlPolicy) {
+        policyChanges.push(cell);
+        const problem = scheduleEditProblem({
+          role: actor.role,
+          workDate: cell.workDate,
+          today,
+          existing: prior.length > 0,
+          reason: input.reason,
+        });
+        if (problem) fail(problem, "FORBIDDEN");
+        if (prior.length === cell.intervals.length)
+          cell.intervals = cell.intervals.map((interval) => {
+            if (interval.preserveEndTime) return interval;
+            const matchingEnd = prior.filter(
+              (previous) =>
+                previous.endTime.slice(0, 5) === interval.endTime &&
+                (previous.breakMinutes ?? 0) === (interval.breakMinutes ?? 0),
+            );
+            return matchingEnd.length === 1
+              ? advanceScheduledStart(
+                  {
+                    startTime: matchingEnd[0].startTime.slice(0, 5),
+                    endTime: matchingEnd[0].endTime.slice(0, 5),
+                  },
+                  interval,
+                )
+              : interval;
+          });
+      }
+      for (const interval of cell.intervals) {
+        try {
+          if (policy)
+            assertPolicyOperationalInterval(
+              interval,
+              await breakAt(cell.workerId, cell.workDate),
+            );
+          else assertOperationalInterval(interval);
+        } catch (error) {
+          fail((error as Error).message);
+        }
+      }
+    }
+    if (
+      actor.role === "supervisor" &&
+      new Set(policyChanges.map((cell) => cell.workDate)).size > 1
+    ) {
+      const initialFutureWeek =
+        input.weekStart > sundayOf(today) &&
+        policyChanges.every(
+          (cell) =>
+            !old.some(
+              (assignment) =>
+                assignment.workerId === cell.workerId &&
+                ds(assignment.workDate) === cell.workDate,
+            ),
+        );
+      if (!initialFutureWeek)
+        fail(
+          "تعديل المشرف يخص يومًا مختارًا واحدًا في كل عملية حفظ",
+          "FORBIDDEN",
+        );
+    }
     // A linked supervisor may schedule their shared worker into an allowed center,
     // even when the worker's primary employment belongs to another center.
     // Other scoped users must already have a primary or an actual assignment in scope.
     if (actor.role !== "admin" && actor.accessScope != null) {
-      if (!actor.accessScope.costCenterIds.length) fail("لا توجد مراكز تكلفة مسموحة لهذا الحساب", "FORBIDDEN");
-      if (actor.role !== "supervisor") for (const workerId of ids) {
-        if (!rbac.isCostCenterAllowed(actor, primaries.get(workerId)!.costCenterId) && !all.some((assignment) => assignment.workerId === workerId && ds(assignment.workDate) >= input.weekStart && ds(assignment.workDate) <= weekEnd && activeStatuses.includes(assignment.status as any) && rbac.isCostCenterAllowed(actor, resolveStoredDestination(assignment, primaries.get(workerId)!).costCenterId)))
-          fail("العامل خارج نطاق مراكز التكلفة المتاحة لحسابك", "FORBIDDEN");
-      }
-      if (old.some((assignment) => !rbac.isCostCenterAllowed(actor, resolveStoredDestination(assignment, primaries.get(assignment.workerId)!).costCenterId)))
-        fail("هذا اليوم يتضمن فترات لك في مركز خارج نطاقك؛ تحتاج الإدارة إلى تعديل هذا اليوم", "FORBIDDEN");
+      if (!actor.accessScope.costCenterIds.length)
+        fail("لا توجد مراكز تكلفة مسموحة لهذا الحساب", "FORBIDDEN");
+      if (actor.role !== "supervisor")
+        for (const workerId of ids) {
+          if (
+            !rbac.isCostCenterAllowed(
+              actor,
+              primaries.get(workerId)!.costCenterId,
+            ) &&
+            !all.some(
+              (assignment) =>
+                assignment.workerId === workerId &&
+                ds(assignment.workDate) >= input.weekStart &&
+                ds(assignment.workDate) <= weekEnd &&
+                activeStatuses.includes(assignment.status as any) &&
+                rbac.isCostCenterAllowed(
+                  actor,
+                  resolveStoredDestination(assignment, primaries.get(workerId)!)
+                    .costCenterId,
+                ),
+            )
+          )
+            fail("العامل خارج نطاق مراكز التكلفة المتاحة لحسابك", "FORBIDDEN");
+        }
+      if (
+        old.some(
+          (assignment) =>
+            !rbac.isCostCenterAllowed(
+              actor,
+              resolveStoredDestination(
+                assignment,
+                primaries.get(assignment.workerId)!,
+              ).costCenterId,
+            ),
+        )
+      )
+        fail(
+          "هذا اليوم يتضمن فترات لك في مركز خارج نطاقك؛ تحتاج الإدارة إلى تعديل هذا اليوم",
+          "FORBIDDEN",
+        );
     }
-    const destinations = new Map<DirectInterval, ReturnType<typeof validateWorkDestination>>();
-    for (const cell of input.changes) for (const interval of cell.intervals)
-      destinations.set(interval, validateWorkDestination(actor, interval, primaries.get(cell.workerId)!, catalog, cell.workDate));
+    const destinations = new Map<
+      DirectInterval,
+      ReturnType<typeof validateWorkDestination>
+    >();
+    for (const cell of input.changes)
+      for (const interval of cell.intervals)
+        destinations.set(
+          interval,
+          validateWorkDestination(
+            actor,
+            interval,
+            primaries.get(cell.workerId)!,
+            catalog,
+            cell.workDate,
+          ),
+        );
     for (const cell of input.changes) {
       const existing = old.some(
         (a) => a.workerId === cell.workerId && ds(a.workDate) === cell.workDate,
@@ -268,7 +509,18 @@ export async function saveWeeklyCells(
       )
         fail("ليس لديك صلاحية إضافة فترات جديدة", "FORBIDDEN");
     }
-    if (old.some((a) => a.status === "completed"))
+    if (
+      old.some(
+        (a) =>
+          a.status === "completed" &&
+          !(
+            (policyByDate.get(ds(a.workDate)) || controlPolicy) &&
+            ["admin", "hr_admin"].includes(actor.role) &&
+            ds(a.workDate) < today &&
+            (input.reason?.trim().length ?? 0) >= 3
+          ),
+      )
+    )
       fail("لا يمكن تغيير فترة منفذة من شاشة الجدولة", "PRECONDITION_FAILED");
     const oldIds = new Set(old.map((a) => a.id));
     const proposed: Array<{
@@ -298,60 +550,118 @@ export async function saveWeeklyCells(
       const config = settings.find((s) => s.workerId === cell.workerId);
       if (!config)
         fail("أكمل ساعات العامل ويوم راحته في بطاقته قبل إعداد الجدول");
+      const policy = await policyAt(cell.workDate);
+      const effectiveBreak = await breakAt(cell.workerId, cell.workDate);
+      const effectiveRequired = (
+        await getEffectiveWorkerMinutesByDate(
+          cell.workerId,
+          [cell.workDate],
+          Math.round(Number(config.requiredHoursPerDay) * 60),
+          tx,
+        )
+      ).get(cell.workDate)!;
+      const effectiveRest = (
+        await getEffectiveWorkerRestDaysByDate(
+          cell.workerId,
+          [cell.workDate],
+          config.weeklyRestDay,
+          tx,
+        )
+      ).get(cell.workDate);
       await validateApprovedPermissionOverlap(
         cell.workerId,
         cell.workDate,
         cell.intervals,
         tx,
       );
+      const dayCalendar = calendar.filter(
+        (entry) =>
+          entry.entry.workerId === cell.workerId &&
+          ds(entry.entry.date) === cell.workDate,
+      );
+      const leaveBlocked = dayCalendar.some(
+        (entry) =>
+          blockingCodes.has(entry.code.toUpperCase()) &&
+          !["REST", "REST_DAY", "WEEKLY_REST"].includes(
+            entry.code.toUpperCase(),
+          ),
+      );
       if (
         cell.intervals.length &&
-        (config.weeklyRestDay ===
-          new Date(`${cell.workDate}T00:00:00Z`).getUTCDay() ||
-          calendar.some(
-            (c) =>
-              c.entry.workerId === cell.workerId &&
-              ds(c.entry.date) === cell.workDate &&
-              blockingCodes.has(c.code.toUpperCase()),
-          ))
+        (policy
+          ? leaveBlocked
+          : effectiveRest ===
+              new Date(`${cell.workDate}T00:00:00Z`).getUTCDay() ||
+            calendar.some(
+              (c) =>
+                c.entry.workerId === cell.workerId &&
+                ds(c.entry.date) === cell.workDate &&
+                blockingCodes.has(c.code.toUpperCase()),
+            ))
       )
         fail(
           "لا يمكن إضافة دوام في يوم الراحة أو الإجازة. عدّل الراحة أو الإجازة أولًا",
           "CONFLICT",
         );
-      for (const interval of cell.intervals) {
-        const candidate = {
-          ...interval,
-          workDate: cell.workDate,
-          crossesMidnight: interval.endTime < interval.startTime,
-        };
+      const candidates = cell.intervals.map((interval, index) => ({
+        ...interval,
+        id: -proposed.length - index - 1,
+        workerId: cell.workerId,
+        plannedMinutes: policy
+          ? policyIntervalWorkMinutes(interval, effectiveBreak)
+          : intervalWorkMinutes(interval),
+        workDate: cell.workDate,
+        crossesMidnight: interval.endTime < interval.startTime,
+      }));
+      const dayPlans = [
+        ...proposed.filter(
+          (assignment) =>
+            assignment.workerId === cell.workerId &&
+            assignment.workDate === cell.workDate,
+        ),
+        ...candidates,
+      ];
+      const dayCode = dayCalendar.at(-1)?.code;
+      const takeover =
+        policy && !policyCalendarRest(cell.workDate, effectiveRest, dayCode)
+          ? deriveMorningTakeover(dayPlans, effectiveRequired, effectiveBreak)
+          : null;
+      const backupIds = new Set(takeover?.backupEveningPeriodIds ?? []);
+      for (const candidate of candidates) {
         if (
           findConflict(
             candidate,
-            proposed.filter((a) => a.workerId === cell.workerId),
+            proposed.filter(
+              (a) =>
+                a.workerId === cell.workerId &&
+                !(
+                  a.workDate === cell.workDate &&
+                  takeoverBackupPair(candidate.id, a.id, takeover)
+                ),
+            ),
           )
         )
           fail(
             `تداخل فترات العامل يوم ${cell.workDate}، بما فيها فترات المشرفين الآخرين`,
             "CONFLICT",
           );
-        const plannedMinutes = intervalWorkMinutes(interval);
-        proposed.push({
-          ...candidate,
-          plannedMinutes,
-          workerId: cell.workerId,
-          id: -proposed.length - 1,
-        });
+        proposed.push(candidate);
       }
       const total = proposed
         .filter(
-          (a) => a.workerId === cell.workerId && a.workDate === cell.workDate,
+          (a) =>
+            a.workerId === cell.workerId &&
+            a.workDate === cell.workDate &&
+            !backupIds.has(a.id),
         )
         .reduce((sum, a) => sum + a.plannedMinutes, 0);
+      const effectiveLimit =
+        Number(config.maxDailyHours) === Number(config.requiredHoursPerDay)
+          ? effectiveRequired
+          : Number(config.maxDailyHours) * 60;
       if (
         total >
-        Number(config.maxDailyHours) * 60 +
-          (overtime.get(cell.workerId)?.get(cell.workDate) ?? 0)
+        effectiveLimit + (overtime.get(cell.workerId)?.get(cell.workDate) ?? 0)
       )
         fail(
           `إجمالي فترات يوم ${cell.workDate} يتجاوز الحد اليومي الأقصى المسجل للعامل`,
@@ -359,10 +669,14 @@ export async function saveWeeklyCells(
         );
       const breaks = proposed
         .filter(
-          (a) => a.workerId === cell.workerId && a.workDate === cell.workDate,
+          (a) =>
+            a.workerId === cell.workerId &&
+            a.workDate === cell.workDate &&
+            !backupIds.has(a.id),
         )
         .reduce((sum, a) => sum + (a.breakMinutes ?? 0), 0);
-      if (breaks > 30) fail("إجمالي الراحة اليومية نصف ساعة فقط", "CONFLICT");
+      if (breaks > effectiveBreak)
+        fail(`إجمالي الراحة اليومية ${effectiveBreak} دقيقة فقط`, "CONFLICT");
       const allowed = Array.isArray(config.allowedShifts)
         ? config.allowedShifts.map(String)
         : [];
@@ -376,7 +690,8 @@ export async function saveWeeklyCells(
                 t.endTime.slice(0, 5) === interval.endTime &&
                 (t.breakMinutes ?? 0) === (interval.breakMinutes ?? 0) &&
                 (!t.departmentId ||
-                  t.departmentId === destinations.get(interval)!.departmentId) &&
+                  t.departmentId ===
+                    destinations.get(interval)!.departmentId) &&
                 (!t.effectiveFrom || ds(t.effectiveFrom) <= cell.workDate) &&
                 (!t.effectiveTo || ds(t.effectiveTo) >= cell.workDate) &&
                 (allowed.includes(String(t.id)) || allowed.includes(t.code)),
@@ -506,7 +821,12 @@ export async function saveWeeklyCells(
           startTime: interval.startTime,
           endTime: interval.endTime,
           crossesMidnight: interval.endTime < interval.startTime,
-          plannedMinutes: intervalWorkMinutes(interval),
+          plannedMinutes: policyByDate.get(cell.workDate)
+            ? policyIntervalWorkMinutes(
+                interval,
+                await breakAt(cell.workerId, cell.workDate),
+              )
+            : intervalWorkMinutes(interval),
           breakMinutes: interval.breakMinutes ?? 0,
           status: "planned" as const,
           cancelReason: null,
@@ -515,7 +835,13 @@ export async function saveWeeklyCells(
         if (slot) {
           if (
             slot.supervisorId !== ownerId ||
-            slot.status === "completed" ||
+            (slot.status === "completed" &&
+              !(
+                (policyByDate.get(cell.workDate) || controlPolicy) &&
+                ["admin", "hr_admin"].includes(actor.role) &&
+                cell.workDate < today &&
+                (input.reason?.trim().length ?? 0) >= 3
+              )) ||
             slot.status === "transferred"
           )
             fail(
@@ -534,33 +860,70 @@ export async function saveWeeklyCells(
     for (const workerId of ids) {
       const config = settings.find((s) => s.workerId === workerId)!;
       // A legacy multi-week period still retains its full balance range.
-      const periodCalendar = await tx
-        .select({ entry: workerCalendar, code: dayTypes.code })
-        .from(workerCalendar)
-        .innerJoin(dayTypes, eq(dayTypes.id, workerCalendar.dayTypeId))
-        .where(
-          and(
-            eq(workerCalendar.workerId, workerId),
-            gte(workerCalendar.date, period.startDate),
-            lte(workerCalendar.date, period.endDate),
+      const periodCalendar = latestCalendar(
+        await tx
+          .select({ entry: workerCalendar, code: dayTypes.code })
+          .from(workerCalendar)
+          .innerJoin(dayTypes, eq(dayTypes.id, workerCalendar.dayTypeId))
+          .where(
+            and(
+              eq(workerCalendar.workerId, workerId),
+              gte(workerCalendar.date, period.startDate),
+              lte(workerCalendar.date, period.endDate),
+            ),
           ),
-        );
-      let days = 0;
+      );
+      const balanceDates: string[] = [];
       for (
         let cursor = ds(period.startDate);
         cursor <= ds(period.endDate);
         cursor = addCalendarDays(cursor, 1)
       )
-        if (
-          new Date(`${cursor}T00:00:00Z`).getUTCDay() !==
-            config.weeklyRestDay &&
-          !periodCalendar.some(
-            (c) =>
-              ds(c.entry.date) === cursor &&
-              blockingCodes.has(c.code.toUpperCase()),
+        balanceDates.push(cursor);
+      for (const cursor of balanceDates) await policyAt(cursor);
+      const effectiveRequiredByDate = await getEffectiveWorkerMinutesByDate(
+        workerId,
+        balanceDates,
+        Math.round(Number(config.requiredHoursPerDay) * 60),
+        tx,
+      );
+      const effectiveRestByDate = await getEffectiveWorkerRestDaysByDate(
+        workerId,
+        balanceDates,
+        config.weeklyRestDay,
+        tx,
+      );
+      const workingDate = (cursor: string) => {
+        const entries = periodCalendar.filter(
+          (entry) => ds(entry.entry.date) === cursor,
+        );
+        if (policyByDate.get(cursor)) {
+          if (
+            entries.some(
+              (entry) =>
+                blockingCodes.has(entry.code.toUpperCase()) &&
+                !["REST", "REST_DAY", "WEEKLY_REST"].includes(
+                  entry.code.toUpperCase(),
+                ),
+            )
           )
-        )
-          days++;
+            return false;
+          const code =
+            entries.find(
+              (entry) => entry.code.toUpperCase() === "WORKDAY_OVERRIDE",
+            )?.code ?? entries.at(-1)?.code;
+          return !policyCalendarRest(
+            cursor,
+            effectiveRestByDate.get(cursor),
+            code,
+          );
+        }
+        return (
+          new Date(`${cursor}T00:00:00Z`).getUTCDay() !==
+            effectiveRestByDate.get(cursor) &&
+          !entries.some((entry) => blockingCodes.has(entry.code.toUpperCase()))
+        );
+      };
       const current = await tx
         .select()
         .from(shiftAssignments)
@@ -577,46 +940,46 @@ export async function saveWeeklyCells(
         ds(period.endDate),
         tx,
       );
+      const backupPeriodIds = new Set<number>();
+      for (const cursor of balanceDates) {
+        const policy = policyByDate.get(cursor);
+        if (!policy || !workingDate(cursor)) continue;
+        const takeover = deriveMorningTakeover(
+          current.filter((assignment) => ds(assignment.workDate) === cursor),
+          effectiveRequiredByDate.get(cursor)!,
+          await breakAt(workerId, cursor),
+        );
+        for (const id of takeover?.backupEveningPeriodIds ?? [])
+          backupPeriodIds.add(id);
+      }
       const scheduledMinutes = current.reduce(
           (sum, a) =>
             sum +
-            Math.max(
-              0,
-              a.plannedMinutes -
-                permissionOverlapMinutes(
-                  a.startTime,
-                  a.endTime,
-                  absence.permissions.filter(
-                    (p) => p.workDate === ds(a.workDate),
-                  ),
-                ),
-            ),
+            (backupPeriodIds.has(a.id)
+              ? 0
+              : Math.max(
+                  0,
+                  a.plannedMinutes -
+                    (policyByDate.get(ds(a.workDate))
+                      ? 0
+                      : permissionOverlapMinutes(
+                          a.startTime,
+                          a.endTime,
+                          absence.permissions.filter(
+                            (p) => p.workDate === ds(a.workDate),
+                          ),
+                        )),
+                )),
           0,
         ),
-        requiredMinutes = Math.max(
-          0,
-          Math.round(Number(config.requiredHoursPerDay) * 60) * days -
-            Array.from(absence.excusedMinutesByDate.entries())
-              .filter(
-                ([d]) =>
-                  new Date(`${d}T00:00:00Z`).getUTCDay() !==
-                    config.weeklyRestDay &&
-                  !periodCalendar.some(
-                    (c) =>
-                      ds(c.entry.date) === d &&
-                      blockingCodes.has(c.code.toUpperCase()),
-                  ),
-              )
-              .reduce(
-                (sum, [, minutes]) =>
-                  sum +
-                  Math.min(
-                    minutes,
-                    Math.round(Number(config.requiredHoursPerDay) * 60),
-                  ),
-                0,
-              ),
-        );
+        requiredMinutes = balanceDates.reduce((sum, cursor) => {
+          if (!workingDate(cursor)) return sum;
+          const daily = effectiveRequiredByDate.get(cursor)!;
+          // In policy-era data, only a whole-period exemption enters this map;
+          // an in-shift departure is retained separately without reducing the target.
+          const excused = absence.excusedMinutesByDate.get(cursor) ?? 0;
+          return sum + Math.max(0, daily - Math.min(daily, excused));
+        }, 0);
       await tx
         .insert(timeBalances)
         .values({
@@ -674,20 +1037,141 @@ export async function saveWeeklyCells(
         recipients.map((userId) => ({
           userId,
           title: "تعديل جدول عامل مشترك",
-          message: `عُدلت فترات عامل مرتبط بك في أسبوع ${input.weekStart}. راجع الجدول والرصيد المتبقي.`,
-          actionUrl: "/schedules",
+          message: `عُدل جدول ${input.changes
+            .filter((cell) =>
+              affectedLinks.some(
+                (link) =>
+                  link.supervisorId === userId &&
+                  link.workerId === cell.workerId &&
+                  activeSupervisorLink(
+                    {
+                      effectiveFrom: ds(link.effectiveFrom),
+                      effectiveTo: link.effectiveTo
+                        ? ds(link.effectiveTo)
+                        : null,
+                    },
+                    cell.workDate,
+                  ),
+              ),
+            )
+            .map((cell) => {
+              const worker = lockedWorkers.find(
+                (person) => person.id === cell.workerId,
+              )!;
+              return `${worker.nameAr} (${worker.employeeId}) يوم ${cell.workDate}`;
+            })
+            .join("؛ ")}. راجع التغطية والوردية المتأثرة.`,
+          actionUrl: `/schedules?weekStart=${input.weekStart}`,
           type: "info" as const,
         })),
       );
+    for (const cell of input.changes) {
+      if (!policyByDate.get(cell.workDate)) continue;
+      const prior = old.filter(
+        (assignment) =>
+          assignment.workerId === cell.workerId &&
+          ds(assignment.workDate) === cell.workDate,
+      );
+      const previousTimes = prior
+        .map((assignment) => [
+          assignment.startTime.slice(0, 5),
+          assignment.endTime.slice(0, 5),
+          assignment.breakMinutes ?? 0,
+        ])
+        .sort();
+      const nextTimes = cell.intervals
+        .map((interval) => [
+          interval.startTime,
+          interval.endTime,
+          interval.breakMinutes ?? 0,
+        ])
+        .sort();
+      if (JSON.stringify(previousTimes) === JSON.stringify(nextTimes)) continue;
+      const dayRecipients = new Set(
+        affectedLinks
+          .filter(
+            (link) =>
+              link.workerId === cell.workerId &&
+              activeSupervisorLink(
+                {
+                  effectiveFrom: ds(link.effectiveFrom),
+                  effectiveTo: link.effectiveTo ? ds(link.effectiveTo) : null,
+                },
+                cell.workDate,
+              ),
+          )
+          .map((link) => link.supervisorId),
+      );
+      for (const recipientId of dayRecipients)
+        await queuePolicyAction(
+          {
+            workerId: cell.workerId,
+            workDate: cell.workDate,
+            action: "notify_supervisor",
+            eventKey: policyContentHash({
+              kind: "shared_schedule_changed",
+              workerId: cell.workerId,
+              workDate: cell.workDate,
+              recipientId,
+              previousTimes,
+              nextTimes,
+            }),
+            payload: {
+              recipientId,
+              channel: "whatsapp",
+              title: "تعديل جدول عامل مشترك",
+              message: `عُدل دوام ${lockedWorkers.find((worker) => worker.id === cell.workerId)?.nameAr ?? "العامل"} (${lockedWorkers.find((worker) => worker.id === cell.workerId)?.employeeId ?? ""}) يوم ${cell.workDate}. راجع التغطية والوردية المتأثرة.`,
+              actionUrl: `/shifts?workerId=${cell.workerId}&date=${cell.workDate}`,
+            },
+          },
+          tx,
+        );
+    }
+    const savedRevision = randomUUID();
     await tx.insert(auditLogs).values({
       entityType: "weekly_schedule",
       entityId: period.id,
       action: "update",
       performedBy: actor.id,
       oldValues: old,
-      newValues: { supervisorId: ownerId, changes: input.changes },
-      reason: "إعداد الجدول الأسبوعي المباشر",
+      newValues: {
+        supervisorId: ownerId,
+        revision: savedRevision,
+        changes: input.changes,
+      },
+      reason: input.reason?.trim() || "إعداد الجدول الأسبوعي المباشر",
     });
+    for (const workerId of ids) {
+      const changes = input.changes.filter(
+        (cell) =>
+          cell.workerId === workerId &&
+          (controlPolicy || policyByDate.get(cell.workDate)),
+      );
+      if (!changes.length) continue;
+      const dates = [...new Set(changes.map((cell) => cell.workDate))].sort();
+      await queuePolicyAction(
+        {
+          workerId,
+          workDate: dates.at(-1)!,
+          action: "refresh_worker_balances",
+          eventKey: policyContentHash({
+            action: "refresh_worker_balances",
+            workerId,
+            changes,
+            reason: input.reason?.trim() ?? "",
+            actorId: actor.id,
+            revision: savedRevision,
+          }),
+          payload: {
+            dates,
+            revision: savedRevision,
+            actorId: actor.id,
+            reason: input.reason?.trim() ?? "تحديث الجدول",
+          },
+        },
+        tx,
+      );
+    }
     return {
       savedCells: input.changes.length,
       periodId: period.id,

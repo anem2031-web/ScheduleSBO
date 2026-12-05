@@ -1,4 +1,18 @@
 import { createAuditLog } from "../../shared/audit";
+import {
+  getEffectiveWorkerMinutesByDate,
+  getEffectiveWorkerRestDaysByDate,
+  getEffectiveWorkerBreakMinutesByDate,
+  getPolicyForDate,
+} from "../policies/policy-storage";
+import {
+  assertPolicyOperationalInterval,
+  policyIntervalWorkMinutes,
+} from "../../../shared/work-policy";
+import {
+  policyCalendarRest,
+  latestDatedEntries,
+} from "../../../shared/policy-scheduling";
 import * as repo from "./assignments.repository";
 import * as schedRepo from "./schedules.repository";
 import {
@@ -10,6 +24,7 @@ import {
 import { findConflict, type ExistingAssignment } from "./assignments.conflict";
 import {
   assertOperationalInterval,
+  addCalendarDays,
   intervalWorkMinutes,
 } from "../../../shared/weekly-schedule";
 import {
@@ -129,25 +144,34 @@ async function runPreAssignmentChecks(input: {
     }
   }
 
-  // يوم الراحة الأسبوعية من البطاقة
-  const restDay = (settings as any)?.weeklyRestDay;
-  if (restDay !== null && restDay !== undefined) {
-    const dow = new Date(input.workDate + "T00:00:00Z").getUTCDay();
-    if (dow === restDay) {
-      throw new ScheduleError(
-        "CONFLICT",
-        `يوم ${input.workDate} هو يوم الراحة الأسبوعية للعامل ${worker.employeeId}`,
-      );
-    }
-  }
-
   // الإجازات وأيام الراحة
   const calendar = await repo.findWorkerCalendarForDate(
     input.workerId,
     input.workDate,
   );
-  const blocking = calendar.find((c) =>
-    BLOCKING_DAY_TYPE_CODES.includes(c.dayTypeCode.toUpperCase()),
+  const policy = await getPolicyForDate(input.workDate);
+  const restDay = (
+    await getEffectiveWorkerRestDaysByDate(
+      input.workerId,
+      [input.workDate],
+      settings?.weeklyRestDay ?? null,
+    )
+  ).get(input.workDate);
+  if (
+    !policy &&
+    policyCalendarRest(input.workDate, restDay, calendar[0]?.dayTypeCode)
+  )
+    throw new ScheduleError(
+      "CONFLICT",
+      `يوم ${input.workDate} هو يوم الراحة الأسبوعية للعامل ${worker.employeeId}`,
+    );
+  const blocking = calendar.find(
+    (c) =>
+      BLOCKING_DAY_TYPE_CODES.includes(c.dayTypeCode.toUpperCase()) &&
+      (!policy ||
+        !["REST", "REST_DAY", "WEEKLY_REST"].includes(
+          c.dayTypeCode.toUpperCase(),
+        )),
   );
   if (blocking) {
     throw new ScheduleError(
@@ -192,6 +216,7 @@ export async function createAssignment(input: {
   jobTitleId?: number | null;
   workDate: string;
   createdBy: number;
+  reason?: string;
 }) {
   const { worker, template, settings, existing } =
     await runPreAssignmentChecks(input);
@@ -199,13 +224,29 @@ export async function createAssignment(input: {
   const startTime = tstr(template.startTime);
   const endTime = tstr(template.endTime);
   const crossesMidnight = template.crossesMidnight;
-  const plannedMinutes = intervalWorkMinutes({
+  const policy = await getPolicyForDate(input.workDate);
+  const expectedBreak = policy
+    ? ((
+        await getEffectiveWorkerBreakMinutesByDate(
+          input.workerId,
+          [input.workDate],
+          settings?.breakMinutes ?? null,
+        )
+      ).get(input.workDate) ?? policy.rules.breakMinutes)
+    : 30;
+  const interval = {
     startTime,
     endTime,
     breakMinutes: template.breakMinutes,
-  });
+  };
+  const plannedMinutes = policy
+    ? policyIntervalWorkMinutes(interval, expectedBreak)
+    : intervalWorkMinutes(interval);
   try {
-    assertOperationalInterval({
+    (policy
+      ? (value: typeof interval) =>
+          assertPolicyOperationalInterval(value, expectedBreak)
+      : assertOperationalInterval)({
       startTime,
       endTime,
       breakMinutes: template.breakMinutes,
@@ -231,8 +272,17 @@ export async function createAssignment(input: {
 
   // الحد اليومي الأقصى
   if (settings?.maxDailyHours) {
+    const datedRequired = (
+      await getEffectiveWorkerMinutesByDate(
+        input.workerId,
+        [input.workDate],
+        Math.round(Number(settings.requiredHoursPerDay) * 60),
+      )
+    ).get(input.workDate)!;
     const maxMinutes =
-      Math.round(Number(settings.maxDailyHours) * 60) +
+      (Number(settings.maxDailyHours) === Number(settings.requiredHoursPerDay)
+        ? datedRequired
+        : Math.round(Number(settings.maxDailyHours) * 60)) +
       (await approvedOvertimeMinutes(input.workerId, input.workDate));
     const sameDayTotal =
       plannedMinutes +
@@ -279,6 +329,7 @@ export async function createAssignment(input: {
       workDate: input.workDate,
       plannedMinutes,
     },
+    input.reason,
   );
 
   await recalcTimeBalance(input.workerId, input.periodId);
@@ -500,10 +551,18 @@ export async function recalcTimeBalance(workerId: number, periodId: number) {
     const endStr = dstr(period.endDate);
     const restDay = (settings as any).weeklyRestDay;
 
-    const calendar = await repo.findWorkerCalendarInRange(
+    const calendarHistory = await repo.findWorkerCalendarInRange(
       workerId,
       startStr,
       endStr,
+    );
+    const calendar = latestDatedEntries(
+      calendarHistory,
+      (row) =>
+        typeof row.date === "string"
+          ? String(row.date).slice(0, 10)
+          : dstr(row.date),
+      (row) => (row as { id?: number }).id ?? 0,
     );
     const leaveDates = new Set(
       calendar
@@ -512,17 +571,39 @@ export async function recalcTimeBalance(workerId: number, periodId: number) {
     );
 
     let workingMinutes = 0;
+    const dates: string[] = [];
+    for (let date = startStr; date <= endStr; date = addCalendarDays(date, 1))
+      dates.push(date);
+    const datedMinutes = await getEffectiveWorkerMinutesByDate(
+      workerId,
+      dates,
+      dailyMinutes,
+    );
+    const datedRestDays = await getEffectiveWorkerRestDaysByDate(
+      workerId,
+      dates,
+      restDay,
+    );
     const cursor = new Date(startStr + "T00:00:00Z");
     const end = new Date(endStr + "T00:00:00Z");
     while (cursor <= end) {
       const ds = cursor.toISOString().slice(0, 10);
       const dow = cursor.getUTCDay();
-      const isRest =
-        restDay !== null && restDay !== undefined && dow === restDay;
+      const isRest = policyCalendarRest(
+        ds,
+        datedRestDays.get(ds),
+        calendar.find(
+          (row) =>
+            (typeof row.date === "string"
+              ? String(row.date).slice(0, 10)
+              : dstr(row.date)) === ds,
+        )?.dayTypeCode,
+      );
       if (!isRest && !leaveDates.has(ds))
         workingMinutes += Math.max(
           0,
-          dailyMinutes - (absence.excusedMinutesByDate.get(ds) ?? 0),
+          (datedMinutes.get(ds) ?? dailyMinutes) -
+            (absence.excusedMinutesByDate.get(ds) ?? 0),
         );
       cursor.setUTCDate(cursor.getUTCDate() + 1);
     }

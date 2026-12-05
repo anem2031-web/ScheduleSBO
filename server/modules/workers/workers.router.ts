@@ -7,6 +7,10 @@ import * as rbac from "../../shared/rbac";
 import * as db from "./workers.repository";
 import { workerBiometricRouter } from "./worker-biometric.router";
 import { revisedDailyLimit } from "./work-budget";
+import { administrativeRole } from "../../../shared/policy-scheduling";
+import { addCalendarDays, riyadhToday } from "../../../shared/weekly-schedule";
+import { operationalDate } from "../../../shared/operational-day";
+import { normalizeWorkerDuty } from "../../../shared/worker-duty";
 import { getNameTranslationAttempt, getNameTranslationConfiguration, scheduleWorkerNameTranslation } from "../translations/worker-name-translation";
 import { assertWorkerInScope, assertCostCenterScope, getScopedWorkerIds } from "../../shared/worker-scope";
 import {
@@ -144,16 +148,20 @@ export const workersRouter = router({
     .input(workerDutySettingsSchema)
     .mutation(async ({ ctx, input }) => {
       rbac.requirePermission(ctx.user as any, "workers:update");
+      if (!administrativeRole(ctx.user.role)) throw new TRPCError({code:"FORBIDDEN",message:"الساعات الأساسية في بطاقة العامل من صلاحية الشؤون الإدارية فقط؛ عدّل وقت اليوم من الجدول الأسبوعي"});
+      const effectiveFrom = input.effectiveFrom ?? addCalendarDays(operationalDate(), 1);
+      if (effectiveFrom <= operationalDate()) throw new TRPCError({code:"BAD_REQUEST",message:"اختر تاريخ سريان مستقبلي؛ ساعات الأيام السابقة محفوظة"});
       await assertWorkerInScope(ctx.user, input.workerId);
       await assertCostCenterScope(ctx.user, input.branch);
       const worker = await db.getWorkerById(input.workerId);
       if (!worker)
         throw new TRPCError({ code: "NOT_FOUND", message: "العامل غير موجود" });
       const previous = await db.getDutySettings(input.workerId);
+      const duty=normalizeWorkerDuty(input);
       const maxDailyHours = revisedDailyLimit(
-        previous ? Number(previous.requiredHoursPerDay) : null,
-        previous ? Number(previous.maxDailyHours) : null,
-        input.requiredDailyHours,
+        previous ? Math.round(Number(previous.requiredHoursPerDay)*60)/60 : null,
+        previous ? Math.round(Number(previous.maxDailyHours)*60)/60 : null,
+        duty.requiredHoursPerDay,
       );
       if (maxDailyHours === null)
         throw new TRPCError({
@@ -170,7 +178,7 @@ export const workersRouter = router({
       }
       const saved = await db.saveDutySettings(
         input.workerId,
-        input,
+        {...input, effectiveFrom, changedBy:ctx.user.id},
         maxDailyHours,
       );
       await createAuditLog(
@@ -343,7 +351,9 @@ export const workersRouter = router({
       }
 
       try {
-        const { sourceLanguage, ...workerInput } = input;
+        const { sourceLanguage, requiredDailyHours, hoursIncludeBreak,breakMinutes,...workerInput } = input;
+        if((requiredDailyHours!==undefined||hoursIncludeBreak!==undefined||breakMinutes!==undefined)&&!administrativeRole(ctx.user.role))throw new TRPCError({code:"FORBIDDEN",message:"تحديد الساعات الأساسية من صلاحية الشؤون الإدارية فقط"});
+        const duty=normalizeWorkerDuty({requiredDailyHours:requiredDailyHours??9,hoursIncludeBreak,breakMinutes});
         const worker = await db.insertWorker({
           ...workerInput,
           employeeId,
@@ -358,7 +368,7 @@ export const workersRouter = router({
             message: "تعذر إنشاء العامل",
           });
         }
-        if (selectedCenter) await db.saveDutySettings(worker.id, {requiredDailyHours:9,weeklyRestDay:5,branch:selectedCenter.code}, 9);
+        await db.saveDutySettings(worker.id, {requiredDailyHours:requiredDailyHours??9,hoursIncludeBreak,breakMinutes,weeklyRestDay:5,branch:selectedCenter?.code??null}, duty.requiredHoursPerDay);
 
         await createAuditLog(
           "worker",

@@ -16,6 +16,9 @@ export interface ShiftAttendanceView {
   issues: string[];
   /** References to observed source movements/records, limited to the authorized worker. */
   eventIds?: string[];
+  isTakeoverBackup?: boolean;
+  takeoverState?: null | "awaiting_morning_checkout" | "released_with_remaining" | "cancel_recommended";
+  regularQuotaMinutes?: number;
 }
 
 export interface ShiftOvertimeView {
@@ -30,7 +33,7 @@ export interface ShiftPermissionView {
   id: number;
   startTime: string;
   endTime: string;
-  mode: "excused" | "make_up" | null;
+  mode: "excused" | "make_up" | "departure" | null;
   minutes: number;
 }
 
@@ -47,6 +50,7 @@ export interface ShiftPeriodView {
   startTime: string;
   endTime: string;
   breakMinutes: number;
+  originalBreakMinutes?: number;
   plannedMinutes: number;
   status: string;
   costCenterId: number | null;

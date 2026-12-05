@@ -47,6 +47,8 @@ const icons = {
   whatsappDelivery: MessageCircle,
   overtime: Timer,
   reviews: CheckSquare,
+  policyReviews: ClipboardCheck,
+  policies: Settings,
   setup: Settings,
 };
 const roleLabels: Record<string, Record<Language, string>> = {
@@ -71,6 +73,8 @@ const navigationLabels: Record<string, Record<Language, string>> = {
   whatsappDelivery: { ar: "متابعة رسائل واتساب", en: "WhatsApp delivery", ur: "واٹس ایپ پیغامات" },
   overtime: { ar: "العمل الإضافي", en: "Overtime", ur: "اضافی کام" },
   reviews: { ar: "المراجعات والاعتمادات", en: "Reviews and approvals", ur: "جائزے اور منظوری" },
+  policyReviews: { ar: "تحتاج إلى تفسيرك", en: "Needs your explanation", ur: "آپ کی وضاحت درکار ہے" },
+  policies: { ar: "مركز السياسات", en: "Policy center", ur: "پالیسی مرکز" },
   setup: { ar: "التهيئة", en: "Setup", ur: "ترتیبات" },
 };
 

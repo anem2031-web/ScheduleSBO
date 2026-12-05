@@ -35,6 +35,9 @@ import * as workerScope from "./worker-scope";
 import * as assignmentRepository from "./assignments.repository";
 import { ScheduleError } from "./schedules.service";
 import { assertCostCenterScope } from "../../shared/worker-scope";
+import { getPolicyForDate } from "../policies/policy-storage";
+import { operationalDate } from "../../../shared/operational-day";
+import { administrativeRole, scheduleEditProblem } from "../../../shared/policy-scheduling";
 
 async function assertPrimaryWorkerWrite(user: rbac.AuthorizedUser, workerId: number) {
   const settings = await assignmentRepository.findWorkerScheduleSettings(workerId);
@@ -72,6 +75,7 @@ function requireWorkerScheduleRead(user: rbac.AuthorizedUser, workerId: number) 
 }
 
 function requireGlobalPeriod(user: rbac.AuthorizedUser) {
+  if(user.role==="supervisor"||user.role==="worker"||user.role==="guard")throw new TRPCError({code:"FORBIDDEN",message:"هذا الإجراء شامل؛ استخدم الجدول الأسبوعي المحدد بنطاق مشرفك"});
   if (user.role !== "admin" && user.accessScope != null)
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -98,6 +102,13 @@ async function assertAssignmentWrite(
     assignment.workDate instanceof Date
       ? assignment.workDate.toISOString().slice(0, 10)
       : String(assignment.workDate);
+  if(await getPolicyForDate(operationalDate())||await getPolicyForDate(workDate)){
+    if(workDate<operationalDate()&&!administrativeRole(user.role))throw new TRPCError({code:"FORBIDDEN",message:"تعديل الأيام المنتهية للشؤون الإدارية فقط"});
+    if(user.role==="supervisor"){
+      const problem=scheduleEditProblem({role:user.role,workDate,today:operationalDate(),existing:true});
+      if(problem)throw new TRPCError({code:"FORBIDDEN",message:problem});
+    }
+  }
   await workerScope.assertScheduleWorkerRead(
     user,
     assignment.workerId,
@@ -241,7 +252,8 @@ export const schedulesRouter = router({
                   z.object({
                     startTime: timeStr,
                     endTime: timeStr,
-                    breakMinutes: z.number().int().min(0).max(30).optional(),
+                    breakMinutes: z.number().int().min(0).max(120).optional(),
+                    preserveEndTime: z.boolean().optional(),
                     costCenterId: z.number().int().positive().optional(),
                     locationId: z.number().int().positive().optional(),
                     departmentId: z.number().int().positive().optional(),
@@ -253,6 +265,7 @@ export const schedulesRouter = router({
           )
           .min(1)
           .max(350),
+        reason: z.string().trim().min(3).max(2000).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -355,17 +368,17 @@ export const schedulesRouter = router({
   publishPeriod: protectedProcedure
     .input(z.object({ periodId: z.number().int().positive() }))
     .mutation(async ({ ctx, input }) => {
-      requirePerm(
-        ctx.user,
-        rbac.SCHEDULE_APPROVE,
-        "ليس لديك صلاحية نشر فترة الجدول",
-      );
+      const ownPolicyPublication = ctx.user.role === "supervisor" &&
+        (rbac.hasPermission(ctx.user,rbac.SCHEDULE_UPDATE)||rbac.hasPermission(ctx.user,rbac.SCHEDULE_CREATE)) &&
+        !!await getPolicyForDate(operationalDate());
+      if(!ownPolicyPublication) requirePerm(ctx.user,rbac.SCHEDULE_APPROVE,"ليس لديك صلاحية نشر فترة الجدول");
       try {
         const period = await scheduleService.publishPeriod({
           periodId: input.periodId,
           publishedBy: ctx.user.id,
           actor: ctx.user,
         });
+        if ("supervisorPublished" in period && period.supervisorPublished) return {...period,whatsappTrial:{mode:"disabled" as const,eligible:0,sent:0,failed:0,skipped:0,note:"نُشرت فتراتك فقط؛ بقيت فترات المشرفين الآخرين محفوظة بحالاتها."}};
         if (!trialConfig().autoSend)
           return { ...period, whatsappTrial: {
             mode: "disabled" as const, eligible: 0, sent: 0, failed: 0, skipped: 0,
@@ -597,6 +610,7 @@ export const schedulesRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      if (ctx.user.role !== "admin" && ctx.user.role !== "hr_admin") throw new TRPCError({code:"FORBIDDEN",message:"تعديل بطاقة الدوام من صلاحية الشؤون الإدارية فقط"});
       requirePerm(
         ctx.user,
         rbac.SCHEDULE_UPDATE,
@@ -605,6 +619,9 @@ export const schedulesRouter = router({
       try {
         await workerScope.assertScheduleWorkerRead(ctx.user, input.workerId);
         await assertPrimaryWorkerWrite(ctx.user, input.workerId);
+        const currentCard = await workerCardService.getWorkerCard(input.workerId);
+        if (!currentCard || Number(currentCard.requiredHoursPerDay) !== input.requiredDailyHours)
+          throw new TRPCError({code:"BAD_REQUEST",message:"لتغيير الساعات الأساسية استخدم حفظ الساعات في بطاقة العامل مع تاريخ سريان مستقبلي"});
         return await workerCardService.saveWorkerCard({
           ...input,
           savedBy: ctx.user.id,
@@ -762,6 +779,7 @@ export const schedulesRouter = router({
     .input(
       z.object({
         periodId: z.number().int().positive(),
+        reason: z.string().trim().min(3).max(2000).optional(),
         workerId: z.number().int().positive(),
         shiftTemplateId: z.number().int().positive(),
         supervisorId: z.number().int().positive().optional(),
@@ -783,6 +801,10 @@ export const schedulesRouter = router({
         );
         // This legacy endpoint has no destination picker; it creates at the primary center.
         await assertPrimaryWorkerWrite(ctx.user, input.workerId);
+        if(await getPolicyForDate(operationalDate())||await getPolicyForDate(input.workDate)){
+          const problem=scheduleEditProblem({role:ctx.user.role,workDate:input.workDate,today:operationalDate(),existing:false,reason:input.reason});
+          if(problem)throw new TRPCError({code:input.workDate<operationalDate()&&!administrativeRole(ctx.user.role)?"FORBIDDEN":"BAD_REQUEST",message:problem});
+        }
         if (
           ctx.user.role === "supervisor" &&
           input.supervisorId &&
