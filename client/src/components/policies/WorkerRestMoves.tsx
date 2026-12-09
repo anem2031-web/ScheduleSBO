@@ -78,11 +78,15 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
     onError: (error) => toast.error(normalizeDigits(error.message)),
   });
   const pendingApproval = replacementDate > weekEnd;
+  const importWindow = query.data?.importWindow;
+  const importMove = Boolean(importWindow && originalDate >= importWindow.from &&
+    originalDate <= importWindow.to && replacementDate >= importWindow.from &&
+    replacementDate <= importWindow.to);
   const valid = Boolean(
-    originalDate >= today &&
+    (importMove || (originalDate >= today &&
     originalDate <= weekEnd &&
     replacementDate >= today &&
-    replacementDate <= nextWeekEnd &&
+    replacementDate <= nextWeekEnd)) &&
     originalDate !== replacementDate &&
     reason.trim().length >= 3,
   );
@@ -261,7 +265,7 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
                 id={`rest-original-${workerId}`}
                 type="date"
                 required
-                min={today}
+                min={importWindow?.from ?? today}
                 max={weekEnd}
                 value={originalDate}
                 onChange={(e) => setOriginalDate(e.target.value)}
@@ -279,7 +283,7 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
                 id={`rest-replacement-${workerId}`}
                 type="date"
                 required
-                min={today}
+                min={importWindow?.from ?? today}
                 max={nextWeekEnd}
                 value={replacementDate}
                 onChange={(e) => setReplacementDate(e.target.value)}
@@ -289,7 +293,13 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
               role="status"
               className="rounded-lg bg-muted/50 p-3 text-sm leading-6"
             >
-              {pendingApproval
+              {importMove
+                ? text(
+                    "استثناء إدخال مؤقت للأدمن لأسبوع 6–12 ديسمبر فقط. يُسجل النقل وسببه، وينتهي الاستثناء تلقائيًا بنهاية 12 ديسمبر بتوقيت الرياض.",
+                    "Temporary administrator import exception for December 6–12 only. The move and reason are recorded. Expires at the end of December 12, Riyadh time.",
+                    "صرف 6–12 دسمبر کے لیے عارضی ایڈمن استثنا۔ منتقلی اور وجہ محفوظ ہوں گے۔ 12 دسمبر کے اختتام پر ریاض وقت کے مطابق ختم ہوگا۔",
+                  )
+                : pendingApproval
                 ? text(
                     "النقل إلى الأسبوع القادم يحتاج موافقة الشؤون الإدارية. يبقى الجدول الحالي حتى الموافقة.",
                     "Moving rest to next week requires administration approval. The current schedule remains until approval.",

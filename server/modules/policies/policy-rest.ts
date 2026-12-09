@@ -13,6 +13,7 @@ import { shiftBounds } from "../shifts/shift-attendance.rules";
 import { requirePolicyRead, type PolicyActor } from "./policy-access";
 import { getEffectiveWorkerRestDaysByDate, isPolicySchemaMissing, policyContentHash, queuePolicyAction, requirePolicyDb, type PolicyClient } from "./policy-storage";
 import { getDb } from "../../shared/db";
+import { restImportWindow, isRestImportMove } from "./rest-import-window";
 
 const canRequestRest = (actor: PolicyActor) => ["admin", "hr_admin", "supervisor"].includes(actor.role) && hasPermission(actor, "schedule:update");
 const canDecideRest = (actor: PolicyActor) => ["admin", "hr_admin"].includes(actor.role) && hasPermission(actor, "schedule:approve");
@@ -31,18 +32,19 @@ export function restMoveTiming(originalDate: string, replacementDate: string, to
 
 export async function listRestMoves(actor: PolicyActor, input: { workerId?: number; fromDate: string; toDate: string }) {
   requirePolicyRead(actor);
+  const importWindow = restImportWindow(actor.role);
   const base = { ready: false, items: [] as (typeof workPolicyRestMoves.$inferSelect & { name: string; employeeId: string })[], canRequest: canRequestRest(actor), canDecide: canDecideRest(actor), truncated: false };
-  const db = await getDb(); if (!db) return base;
+  const db = await getDb(); if (!db) return { ...base, importWindow };
   const ids = await getScopedWorkerIdsInRange(actor, input.fromDate, input.toDate);
   if (input.workerId) await assertWorkerInScope(actor, input.workerId, input.fromDate);
-  if (ids && !ids.length) return { ...base, ready: true };
+  if (ids && !ids.length) return { ...base, importWindow, ready: true };
   try {
     const rows = await db.select({ move: workPolicyRestMoves, name: workers.nameAr, employeeId: workers.employeeId }).from(workPolicyRestMoves).innerJoin(workers, eq(workers.id, workPolicyRestMoves.workerId)).where(and(
       sql`(${workPolicyRestMoves.originalDate} BETWEEN ${input.fromDate} AND ${input.toDate} OR ${workPolicyRestMoves.replacementDate} BETWEEN ${input.fromDate} AND ${input.toDate})`,
       ids ? inArray(workPolicyRestMoves.workerId, ids) : undefined, input.workerId ? eq(workPolicyRestMoves.workerId, input.workerId) : undefined,
     )).orderBy(desc(workPolicyRestMoves.requestedAt)).limit(501);
-    return { ...base, ready: true, items: rows.slice(0, 500).map(({ move, ...person }) => ({ ...move, ...person })), truncated: rows.length > 500 };
-  } catch (error) { if (isPolicySchemaMissing(error)) return base; throw error; }
+    return { ...base, importWindow, ready: true, items: rows.slice(0, 500).map(({ move, ...person }) => ({ ...move, ...person })), truncated: rows.length > 500 };
+  } catch (error) { if (isPolicySchemaMissing(error)) return { ...base, importWindow }; throw error; }
 }
 
 async function restContext(tx: PolicyClient, workerId: number, originalDate: string, replacementDate: string, validate = true) {
@@ -110,7 +112,8 @@ async function applyRestMove(tx: PolicyClient, move: typeof workPolicyRestMoves.
 
 export async function requestRestMove(actor: PolicyActor, input: RestMoveInput) {
   if (!canRequestRest(actor)) throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية نقل الراحة" });
-  const status = restMoveTiming(input.originalDate, input.replacementDate, operationalDate());
+  const importMove = isRestImportMove(restImportWindow(actor.role), input.originalDate, input.replacementDate);
+  const status = importMove ? "approved" : restMoveTiming(input.originalDate, input.replacementDate, operationalDate());
   await assertWorkerInScope(actor, input.workerId, input.originalDate);
   const db = await requirePolicyDb();
   return db.transaction(async (tx) => {
@@ -123,7 +126,7 @@ export async function requestRestMove(actor: PolicyActor, input: RestMoveInput) 
       throw new TRPCError({ code: "CONFLICT", message: "يوجد طلب نقل راحة معلق يتداخل مع أحد اليومين" });
     }
     const id = randomUUID(), now = new Date();
-    const values = { id, workerId: input.workerId, originalDate: input.originalDate, replacementDate: input.replacementDate, status, reason: input.reason.trim(), requestedBy: actor.id, requestedAt: now, decidedBy: status === "approved" ? actor.id : null, decidedAt: status === "approved" ? now : null, decisionNote: status === "approved" ? "نقل الراحة داخل الأسبوع الحالي من صلاحية المشرف" : null, originalSnapshot: { original: context.original ?? null, replacement: context.replacement ?? null, originalRestDay: context.restDays.get(input.originalDate) ?? null, replacementRestDay: context.restDays.get(input.replacementDate) ?? null }, history: [{ action: "requested", actorId: actor.id, status, at: now.toISOString(), reason: input.reason.trim() }] };
+    const values = { id, workerId: input.workerId, originalDate: input.originalDate, replacementDate: input.replacementDate, status, reason: input.reason.trim(), requestedBy: actor.id, requestedAt: now, decidedBy: status === "approved" ? actor.id : null, decidedAt: status === "approved" ? now : null, decisionNote: importMove ? "استثناء إدخال مؤقت للأدمن لأسبوع 6–12 ديسمبر 2026" : status === "approved" ? "نقل الراحة داخل الأسبوع الحالي من صلاحية المشرف" : null, originalSnapshot: { original: context.original ?? null, replacement: context.replacement ?? null, originalRestDay: context.restDays.get(input.originalDate) ?? null, replacementRestDay: context.restDays.get(input.replacementDate) ?? null }, history: [{ action: "requested", actorId: actor.id, status, at: now.toISOString(), reason: input.reason.trim() }] };
     await tx.insert(workPolicyRestMoves).values(values);
     const supervisors = status === "approved" ? await applyRestMove(tx, values, context, actor) : [];
     await tx.insert(auditLogs).values({ entityType: "policy_rest_move", entityId: input.workerId, action: "create", performedBy: actor.id, newValues: JSON.stringify(values), reason: input.reason.trim() });
