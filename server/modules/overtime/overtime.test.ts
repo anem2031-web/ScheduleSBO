@@ -10,6 +10,8 @@ vi.mock("../schedules/assignments.service", () => ({
 vi.mock("../policies/policy-storage", () => ({
   getPolicyForDate: vi.fn(),
   getEffectiveWorkerBreakMinutesByDate: vi.fn(),
+  policyContentHash: (value: unknown) => JSON.stringify(value),
+  getEffectiveWorkerMinutesByDate: async () => new Map([["2026-10-18", 180]]),
 }));
 vi.mock("../policies/policy-evaluation", () => ({
   evaluateWorkersForRange: vi.fn(),
@@ -187,6 +189,15 @@ beforeEach(() => {
 });
 
 describe("overtime accounting against the official period", () => {
+  it("counts only ordinary work plus actually approved settlements, never the planned excess twice",async()=>{
+    const day="2026-10-18";
+    for(const approvedMinutes of [0,60,120]){
+      const responses:any[][]=[[],[],approvedMinutes ? [{overtimeDate:workDate,hours:String(approvedMinutes/60)}] : []];
+      vi.mocked(getDb).mockResolvedValue({select:()=>builder(responses.shift()??[])} as any);
+      vi.mocked(evaluateWorkersForRange).mockResolvedValue(new Map([[21,new Map([[day,{result:{actualMinutes:660,regularMinutes:540,periods:[]}} as any]])]]));
+      expect((await approvedAttendanceForRange(21,day,day)).get(day)).toBe(540+approvedMinutes);
+    }
+  });
   it.each(["10.00", "9.25"])(
     "deducts a worker's 45-minute break once while respecting already-net actual caps (%s)",
     async (actualHours) => {
@@ -217,6 +228,7 @@ describe("overtime accounting against the official period", () => {
                 {
                   result: {
                     actualMinutes: 555,
+                    regularMinutes:555,
                     periods: [
                       {
                         excluded: false,
@@ -269,6 +281,7 @@ describe("overtime accounting against the official period", () => {
                 {
                   result: {
                     actualMinutes: netActual,
+                    regularMinutes:netActual,
                     periods: [
                       {
                         excluded: false,
@@ -534,6 +547,45 @@ describe("two-stage overtime approval", () => {
       decideOvertime(admin, { id: 5, approved: true, note: "اعتماد نهائي" }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(writes).toEqual([]);
+  });
+  it("approves excess already included in the plan without extending or paying it again", async () => {
+    const fingerprint = JSON.stringify({
+      required: 180,
+      periods: [[11, "06:00:00", "10:00:00", 240, 0, 12, 8]],
+    });
+    const generated = {
+      ...sourceEvent,
+      newValues: JSON.stringify({
+        stage: "request_created",
+        origin: "schedule_excess",
+        scheduleFingerprint: fingerprint,
+        sourceSnapshot: source,
+      }),
+    };
+    const writes = mockDatabase(
+      [request],
+      [
+        [{ id: 21 }],
+        [request],
+        [generated],
+        [assignment],
+        [{ requiredHoursPerDay: "3" }],
+        [assignment],
+      ],
+    );
+    await decideOvertime(admin, {
+      id: 5,
+      approved: true,
+      note: "اعتماد الزيادة داخل الجدول",
+    });
+    expect(writes.find((w) => w.table === overtimes)?.values.status).toBe(
+      "approved",
+    );
+    expect(writes.some((w) => w.table === shiftAssignments)).toBe(false);
+    expect(writes.some((w) => w.table === attendance)).toBe(false);
+    expect(
+      writes.find((w) => w.table === overtimes)?.values.totalAmount,
+    ).toBeUndefined();
   });
   it("extends the official period only at final approval and requires republication", async () => {
     const writes = mockDatabase(

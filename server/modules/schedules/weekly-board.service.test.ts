@@ -9,6 +9,10 @@ import {
   type ObservedPunch,
 } from "../shifts/shift-attendance.rules";
 import { calculatePolicyDay } from "../policies/policy-engine";
+import { syncScheduleExcess } from "../overtime/schedule-excess";
+vi.mock("../overtime/schedule-excess", () => ({
+  syncScheduleExcess: vi.fn(async () => {}),
+}));
 const mocks = vi.hoisted(() => ({
   getDb: vi.fn(),
   policy: vi.fn(),
@@ -519,6 +523,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
     calendar: unknown[] = [],
     periodStart = "2026-11-29",
     setting = settings,
+    templateOverride?: Record<string, unknown>,
   ) =>
     transactionFixture([
       [worker],
@@ -536,6 +541,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
           departmentId: 1,
           effectiveFrom: null,
           effectiveTo: null,
+          ...templateOverride,
         },
       ],
       [
@@ -1002,22 +1008,36 @@ describe("effective policy enforcement in actual weekly saves", () => {
       workDate: "2026-12-03",
       intervals: [{ startTime: "15:00", endTime: "01:30", breakMinutes: 30 }],
     };
-    const fixture = prepare([target], [], [], "2026-11-29", {
-      ...settings,
-      requiredHoursPerDay: "10",
-      maxDailyHours: "10",
-    });
+    const fixture = prepare(
+      [target],
+      [],
+      [],
+      "2026-11-29",
+      {
+        ...settings,
+        requiredHoursPerDay: "10",
+        maxDailyHours: "10",
+      },
+      { startTime: "15:00:00", endTime: "01:30:00", breakMinutes: 30 },
+    );
     mocks.hours.mockImplementation(
       async (_id: number, dates: string[]) =>
         new Map(dates.map((day) => [day, 540])),
     );
-    await expect(
-      saveWeeklyCells(
-        { id: 12, role: "supervisor" },
-        { weekStart: "2026-11-29", changes: [target] },
-      ),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(fixture.tx.insert).not.toHaveBeenCalled();
+    writes(fixture.tx);
+    await saveWeeklyCells(
+      { id: 12, role: "supervisor" },
+      { weekStart: "2026-11-29", changes: [target] },
+    );
+    expect(syncScheduleExcess).toHaveBeenCalledWith(
+      fixture.tx,
+      expect.objectContaining({
+        workerId: 7,
+        workDate: target.workDate,
+        requiredMinutes: 540,
+      }),
+    );
+    expect(fixture.tx.insert).toHaveBeenCalled();
   });
   it("corrects a completed past assignment only administratively, preserving its history and advancing its unchanged end", async () => {
     const target = {

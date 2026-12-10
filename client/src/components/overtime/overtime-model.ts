@@ -28,6 +28,7 @@ export type OvertimeRow = {
   employeeId: string;
   workDate: string;
   kind: "planned" | "actual";
+  settlementPart?: "planned" | "overrun";
   minutes: number;
   extraStart: string | null;
   extraEnd: string | null;
@@ -84,10 +85,21 @@ export function clockRange(start: string | null, end: string | null) {
   return `${clockLabel(start)} — ${clockLabel(end, true)}`;
 }
 export function periodLabel(start: string | null, language: Language = "ar") {
-  if (!start) return language === "en" ? "Shift" : language === "ur" ? "شفٹ" : "فترة عمل";
+  if (!start)
+    return language === "en" ? "Shift" : language === "ur" ? "شفٹ" : "فترة عمل";
   const minutes = Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5));
   const morning = minutes >= OPERATIONAL_DAY_START_MINUTES && minutes < 12 * 60;
-  return language === "en" ? (morning ? "Morning" : "Evening") : language === "ur" ? (morning ? "صبح" : "شام") : (morning ? "صباحية" : "مسائية");
+  return language === "en"
+    ? morning
+      ? "Morning"
+      : "Evening"
+    : language === "ur"
+      ? morning
+        ? "صبح"
+        : "شام"
+      : morning
+        ? "صباحية"
+        : "مسائية";
 }
 export function durationParts(minutes: number) {
   const whole = Math.max(0, Math.round(minutes));
@@ -100,10 +112,17 @@ export function durationLabel(minutes: number, language: Language = "ar") {
   return `${parts.hours} ساعة و${parts.minutes} دقيقة`;
 }
 export function dayLabel(workDate: string, language: Language = "ar") {
-  return new Intl.DateTimeFormat(language === "en" ? "en-US" : language === "ur" ? "ur-PK-u-nu-latn" : "ar-SA-u-ca-gregory-nu-latn", {
-    weekday: "long",
-    timeZone: "UTC",
-  }).format(new Date(`${workDate}T12:00:00Z`));
+  return new Intl.DateTimeFormat(
+    language === "en"
+      ? "en-US"
+      : language === "ur"
+        ? "ur-PK-u-nu-latn"
+        : "ar-SA-u-ca-gregory-nu-latn",
+    {
+      weekday: "long",
+      timeZone: "UTC",
+    },
+  ).format(new Date(`${workDate}T12:00:00Z`));
 }
 export function monthRange(day: string) {
   const month = day.slice(0, 7);
@@ -117,15 +136,36 @@ export function monthRange(day: string) {
   };
 }
 export function statusLabel(row: OvertimeRow, language: Language = "ar") {
-  const label = (ar: string, en: string, ur: string) => language === "en" ? en : language === "ur" ? ur : ar;
-  if (row.status === "approved") return label("معتمد نهائيًا", "Finally approved", "حتمی منظور شدہ");
+  const label = (ar: string, en: string, ur: string) =>
+    language === "en" ? en : language === "ur" ? ur : ar;
+  if (row.status === "approved" && row.kind === "planned")
+    return label(
+      "موافقة تخطيطية فقط",
+      "Planning approval only",
+      "صرف منصوبہ بندی کی منظوری",
+    );
+  if (row.status === "approved")
+    return label("معتمد نهائيًا", "Finally approved", "حتمی منظور شدہ");
   if (row.status === "rejected")
     return row.reviewStatus === "rejected"
       ? label("رفض المشرف", "Rejected by supervisor", "سپروائزر نے مسترد کیا")
-      : label("رفض الشؤون الإدارية", "Rejected by administration", "انتظامیہ نے مسترد کیا");
-  if (row.reopened) return label("بانتظار إعادة قرار الشؤون", "Awaiting new administrative decision", "انتظامیہ کے نئے فیصلے کا انتظار");
+      : label(
+          "رفض الشؤون الإدارية",
+          "Rejected by administration",
+          "انتظامیہ نے مسترد کیا",
+        );
+  if (row.reopened)
+    return label(
+      "بانتظار إعادة قرار الشؤون",
+      "Awaiting new administrative decision",
+      "انتظامیہ کے نئے فیصلے کا انتظار",
+    );
   return row.reviewStatus === "approved"
-    ? label("بانتظار الشؤون الإدارية", "Awaiting administration", "انتظامیہ کا انتظار")
+    ? label(
+        "بانتظار الشؤون الإدارية",
+        "Awaiting administration",
+        "انتظامیہ کا انتظار",
+      )
     : label("بانتظار المشرف", "Awaiting supervisor", "سپروائزر کا انتظار");
 }
 export function rowNeedsAction(row: OvertimeRow) {
@@ -182,6 +222,7 @@ export function overtimeRows(data: OvertimeList | undefined): OvertimeRow[] {
     employeeId: item.employeeId,
     workDate: item.overtimeDate,
     kind: item.overtimeKind,
+    settlementPart: item.settlementPart,
     minutes: item.totalMinutes,
     extraStart: item.requestedStartTime,
     extraEnd: item.requestedEndTime,
@@ -206,7 +247,7 @@ export function overtimeRows(data: OvertimeList | undefined): OvertimeRow[] {
     history: item.history,
   }));
   const candidates: OvertimeRow[] = data.candidates.map((candidate) => ({
-    key: `candidate-${candidate.attendanceId}-${candidate.assignmentId}`,
+    key: `candidate-${candidate.attendanceId}-${candidate.assignmentId}-${candidate.settlementPart ?? "legacy"}`,
     id: null,
     attendanceId: candidate.attendanceId,
     assignmentId: candidate.assignmentId,
@@ -215,6 +256,7 @@ export function overtimeRows(data: OvertimeList | undefined): OvertimeRow[] {
     employeeId: candidate.employeeId,
     workDate: candidate.workDate,
     kind: "actual",
+    settlementPart: candidate.settlementPart,
     minutes: candidate.totalMinutes,
     extraStart: candidate.plannedEnd,
     extraEnd: clock(candidate.actualEnd),
@@ -231,7 +273,12 @@ export function overtimeRows(data: OvertimeList | undefined): OvertimeRow[] {
     decisionNote: null,
     reopened: false,
     requiresApprovalReason: false,
-    reason: null,
+    reason:
+      candidate.settlementPart === "planned"
+        ? "مراجعة الزيادة المخططة التي أثبتتها بصمة الانصراف"
+        : candidate.settlementPart === "overrun"
+          ? "مراجعة زيادة فعلية تجاوزت الخطة بعد خصم الاستراحة"
+          : null,
     canReview: candidate.canCreate && candidate.canReview,
     canSubmit: candidate.canCreate && !candidate.canReview,
     canDecide: false,

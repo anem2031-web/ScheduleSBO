@@ -60,6 +60,8 @@ import {
 } from "../policies/policy-storage";
 import { assertPolicyOperationalInterval } from "../../../shared/work-policy";
 import { evaluateWorkersForRange } from "../policies/policy-evaluation";
+import { scheduleExcessEvent, validateScheduleExcess } from "./schedule-excess";
+import { settlementEvidence, actualSettlementEvent, assertSettlementCurrent, createActualSettlement, type SettlementPart } from "./actual-settlement";
 type Actor = Pick<User, "id" | "role"> & {
   name?: string | null;
   permissions?: string[];
@@ -394,9 +396,12 @@ export async function listOvertime(
     db
       .select({
         assignment: shiftAssignments,
+        workerName: workers.nameAr,
+        employeeId: workers.employeeId,
         primaryBranch: workerScheduleSettings.branch,
       })
       .from(shiftAssignments)
+      .innerJoin(workers, eq(workers.id,shiftAssignments.workerId))
       .leftJoin(
         workerScheduleSettings,
         eq(workerScheduleSettings.workerId, shiftAssignments.workerId),
@@ -486,6 +491,8 @@ export async function listOvertime(
       return [
         {
           ...overtime,
+          planningOnly: overtime.overtimeKind === "planned",
+          settlementPart: actualSettlementEvent(history)?.settlementPart as SettlementPart | undefined,
           ...row,
           ...origin,
           overtimeDate: key(overtime.overtimeDate),
@@ -546,9 +553,27 @@ export async function listOvertime(
       (row) => `${row.overtime.attendanceId}:${row.overtime.assignmentId}`,
     ),
   );
+  const evaluations = assignments.length ? await evaluateWorkersForRange(Array.from(new Set(assignments.map(x=>x.assignment.workerId))),input.fromDate,input.toDate) : undefined;
+  const settlementCandidates = assignments.flatMap(({assignment,primaryBranch,workerName,employeeId})=>{
+    if(!["confirmed","completed"].includes(assignment.status)) return [];
+    const workDate=key(assignment.workDate);
+    const evidence=settlementEvidence(evaluations?.get(assignment.workerId)?.get(workDate),assignment.id);
+    const origin=source(assignment,primaryBranch);
+    if(!evidence || !allowed(origin))return [];
+    const person=records.find(x=>x.overtime.workerId===assignment.workerId) ?? punches.find(x=>x.punch.workerId===assignment.workerId);
+    const actualRecords=records.filter(x=>x.overtime.assignmentId===assignment.id && x.overtime.overtimeKind==="actual");
+    return (["planned","overrun"] as const).flatMap(part=>{
+      if(evidence[part]<=0 || actualRecords.some(({overtime})=>{
+        const event=actualSettlementEvent(eventsById.get(overtime.id)??[]); return !event || event.settlementPart===part;
+      }))return [];
+      return [{attendanceId:null,assignmentId:assignment.id,workerId:assignment.workerId,name:workerName??person?.name??`عامل #${assignment.workerId}`,employeeId:employeeId??person?.employeeId??String(assignment.workerId),workDate,
+        plannedEnd:assignment.startTime.slice(0,5),actualEnd:riyadhParts(new Date(evidence.checkOutUtc)).minutes,minutes:evidence[part],totalMinutes:evidence[part],settlementPart:part,...origin,canCreate:capabilities.canCreate,canReview:capabilities.canReview}];
+    });
+  });
   const candidates = punches.flatMap(({ punch, name, employeeId }) => {
     if (!punch.checkInTime || !punch.checkOutTime) return [];
     const workDate = key(punch.attendanceDate);
+    if(evaluations?.get(punch.workerId)?.has(workDate)) return [];
     const matching = (byWorkerDay.get(`${punch.workerId}:${workDate}`) ?? [])
       .filter(
         ({ assignment: a }) =>
@@ -574,6 +599,7 @@ export async function listOvertime(
     if (minutes <= 0 || recorded.has(`${punch.id}:${assignment.id}`)) return [];
     return [
       {
+        settlementPart: undefined as SettlementPart | undefined,
         attendanceId: punch.id,
         assignmentId: assignment.id,
         workerId: punch.workerId,
@@ -592,7 +618,7 @@ export async function listOvertime(
   });
   return {
     items,
-    candidates,
+    candidates: [...candidates,...settlementCandidates],
     centers: centers
       .filter((center) => isCostCenterAllowed(actor, center.id))
       .map(({ id, nameAr, nameEn }) => ({ id, nameAr, nameEn })),
@@ -609,6 +635,7 @@ export async function createOvertime(
     attendanceId?: number;
     reason: string;
     initialDecision?: boolean;
+    settlementPart?: SettlementPart;
   },
 ) {
   requirePermission(actor, "overtime:create");
@@ -650,6 +677,15 @@ export async function createOvertime(
       sourceSnapshot,
     );
     const performedByName = await actorName(tx, actor);
+    if (input.overtimeKind === "actual" && !input.settlementPart) {
+      const evaluated = await evaluateWorkersForRange([assignment.workerId],key(assignment.workDate),key(assignment.workDate));
+      if(evaluated?.get(assignment.workerId)?.has(key(assignment.workDate))) throw new TRPCError({code:"BAD_REQUEST",message:"استخدم بند تسوية الإضافي الفعلي بعد الانصراف لهذا اليوم"});
+    }
+    if (input.settlementPart) {
+      if(input.overtimeKind!=="actual") throw new TRPCError({code:"BAD_REQUEST",message:"التسوية تخص الإضافي الفعلي فقط"});
+      if(input.initialDecision!==undefined && !hasPermission(actor as User,"overtime:review")) throw new TRPCError({code:"FORBIDDEN",message:"ليس لديك صلاحية مراجعة الإضافي"});
+      return createActualSettlement(tx,{assignment,part:input.settlementPart,actorId:actor.id,reason:reasonText,initialDecision:input.initialDecision,sourceSnapshot});
+    }
     const [period] = await tx
       .select()
       .from(schedulePeriods)
@@ -864,6 +900,8 @@ export async function reviewOvertime(
       key(row.overtimeDate),
       sourceSnapshot,
     );
+    const actualSettlement = actualSettlementEvent(events);
+    if (input.approved && actualSettlement) await assertSettlementCurrent(row,actualSettlement);
     const performedByName = await actorName(tx, actor),
       reviewedAt = new Date();
     const updates = {
@@ -954,7 +992,9 @@ export async function decideOvertime(
     );
     const performedByName = await actorName(tx, actor);
     let periodId: number | undefined;
-    if (input.approved && row.overtimeKind === "actual") {
+    const actualSettlement = actualSettlementEvent(events);
+    if (input.approved && actualSettlement) await assertSettlementCurrent(row,actualSettlement);
+    if (input.approved && row.overtimeKind === "actual" && !actualSettlement) {
       const assignment = sourceAssignment;
       if (
         !assignment ||
@@ -1031,7 +1071,9 @@ export async function decideOvertime(
             "الزيادة تتداخل مع فترة رسمية أخرى؛ لا يمكن احتساب نفس الوقت مرتين",
         });
     }
-    if (input.approved && row.overtimeKind === "planned") {
+    const scheduleExcess = scheduleExcessEvent(events);
+    if (input.approved && scheduleExcess) await validateScheduleExcess(tx, row, scheduleExcess);
+    if (input.approved && row.overtimeKind === "planned" && !scheduleExcess) {
       const assignment = sourceAssignment;
       if (
         !assignment ||
@@ -1379,7 +1421,9 @@ export async function approvedAttendanceForRange(
   const evaluations = (
     await evaluateWorkersForRange([workerId], fromDate, toDate)
   ).get(workerId);
-  result.forEach((minutes, day) => {
+  const daysToCount = new Set([...result.keys(), ...Array.from(evaluations?.keys() ?? [])]);
+  daysToCount.forEach(day => {
+    const minutes = result.get(day) ?? 0;
     const evaluation = evaluations?.get(day);
     if (evaluation) {
       const netActual = evaluation.result.actualMinutes;
@@ -1397,8 +1441,8 @@ export async function approvedAttendanceForRange(
           0,
           Math.min(
             netActual,
-            recordedCaps.get(day) ?? 0,
-            (eligibleGross.get(day) ?? 0) - rest,
+            recordedCaps.get(day) ?? netActual,
+            (evaluation.result.regularMinutes ?? 0) + approved.filter(a=>key(a.overtimeDate)===day).reduce((sum,a)=>sum+Math.round(Number(a.hours)*60),0),
           ),
         ),
       );

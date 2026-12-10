@@ -39,7 +39,7 @@ import {
   permissionOverlapMinutes,
   validateApprovedPermissionOverlap,
 } from "../leaves/approved-absence";
-import { approvedOvertimeForWorkers } from "../overtime/approved-overtime";
+import { syncScheduleExcess } from "../overtime/schedule-excess";
 import { operationalDate } from "../../../shared/operational-day";
 import {
   advanceScheduledStart,
@@ -283,12 +283,6 @@ export async function saveWeeklyCells(
           catalog,
         ),
       ]),
-    );
-    const overtime = await approvedOvertimeForWorkers(
-      ids,
-      input.weekStart,
-      weekEnd,
-      tx,
     );
     const calendar = latestCalendar(
       await tx
@@ -546,6 +540,14 @@ export async function saveWeeklyCells(
       .select()
       .from(shiftTemplates)
       .where(eq(shiftTemplates.isActive, true));
+    const excessContext = new Map<
+      string,
+      {
+        requiredMinutes: number;
+        takeoverEnabled: boolean;
+        breakMinutes: number;
+      }
+    >();
     for (const cell of input.changes) {
       const config = settings.find((s) => s.workerId === cell.workerId);
       if (!config)
@@ -622,6 +624,12 @@ export async function saveWeeklyCells(
         ...candidates,
       ];
       const dayCode = dayCalendar.at(-1)?.code;
+      const isRest = policyCalendarRest(cell.workDate, effectiveRest, dayCode);
+      excessContext.set(`${cell.workerId}:${cell.workDate}`, {
+        requiredMinutes: isRest ? 0 : effectiveRequired,
+        takeoverEnabled: Boolean(policy && !isRest),
+        breakMinutes: effectiveBreak,
+      });
       const takeover =
         policy && !policyCalendarRest(cell.workDate, effectiveRest, dayCode)
           ? deriveMorningTakeover(dayPlans, effectiveRequired, effectiveBreak)
@@ -647,26 +655,6 @@ export async function saveWeeklyCells(
           );
         proposed.push(candidate);
       }
-      const total = proposed
-        .filter(
-          (a) =>
-            a.workerId === cell.workerId &&
-            a.workDate === cell.workDate &&
-            !backupIds.has(a.id),
-        )
-        .reduce((sum, a) => sum + a.plannedMinutes, 0);
-      const effectiveLimit =
-        Number(config.maxDailyHours) === Number(config.requiredHoursPerDay)
-          ? effectiveRequired
-          : Number(config.maxDailyHours) * 60;
-      if (
-        total >
-        effectiveLimit + (overtime.get(cell.workerId)?.get(cell.workDate) ?? 0)
-      )
-        fail(
-          `إجمالي فترات يوم ${cell.workDate} يتجاوز الحد اليومي الأقصى المسجل للعامل`,
-          "CONFLICT",
-        );
       const breaks = proposed
         .filter(
           (a) =>
@@ -857,6 +845,14 @@ export async function saveWeeklyCells(
             .insert(shiftAssignments)
             .values({ ...values, createdBy: actor.id });
       }
+    for (const cell of input.changes) {
+      await syncScheduleExcess(tx, {
+        workerId: cell.workerId,
+        workDate: cell.workDate,
+        actorId: actor.id,
+        ...excessContext.get(`${cell.workerId}:${cell.workDate}`)!,
+      });
+    }
     for (const workerId of ids) {
       const config = settings.find((s) => s.workerId === workerId)!;
       // A legacy multi-week period still retains its full balance range.

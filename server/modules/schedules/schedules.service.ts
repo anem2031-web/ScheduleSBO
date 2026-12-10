@@ -1,4 +1,5 @@
 import { createAuditLog } from "../../shared/audit";
+import { syncScheduleExcess } from "../overtime/schedule-excess";
 import { getDb } from "../../shared/db";
 import { and, eq, inArray, gte, lte } from "drizzle-orm";
 import {
@@ -10,7 +11,7 @@ import {
 } from "../../../drizzle/schema";
 import { assertCostCenterScope } from "../../shared/worker-scope";
 import type { AuthorizedUser } from "../../shared/rbac";
-import { approvedOvertimeForWorkers } from "../overtime/approved-overtime";
+
 import { operationalDate } from "../../../shared/operational-day";
 import {
   getEffectiveWorkerMinutesByDate,
@@ -320,12 +321,6 @@ export async function publishPeriod(input: {
       .select()
       .from(workerScheduleSettings)
       .where(inArray(workerScheduleSettings.workerId, ids));
-    const overtime = await approvedOvertimeForWorkers(
-      ids,
-      dateKey(period.startDate),
-      dateKey(period.endDate),
-      tx,
-    );
     if (input.actor)
       for (const assignment of assignments) {
         if (assignment.costCenterId != null) {
@@ -432,21 +427,27 @@ export async function publishPeriod(input: {
           (sum, assignment) => sum + assignment.breakMinutes,
           0,
         );
-      const limit =
-        Number(config.maxDailyHours) === Number(config.requiredHoursPerDay)
-          ? required
-          : Math.round(Number(config.maxDailyHours) * 60);
-      if (
-        work >
-        limit +
-          (overtime.get(day[0].workerId)?.get(dateKey(day[0].workDate)) ?? 0)
-      )
-        throw new ScheduleError("CONFLICT", `تجاوز السقف اليومي للعامل ${key}`);
       if (rest > expectedBreak || (work >= required && rest !== expectedBreak))
         throw new ScheduleError(
           "CONFLICT",
           `حدد ${expectedBreak} دقيقة راحة منفصلة عن ساعات العمل للعامل ${key}`,
         );
+      await syncScheduleExcess(tx, {
+        workerId: day[0].workerId,
+        workDate,
+        actorId: input.publishedBy,
+        requiredMinutes: policyCalendarRest(
+          workDate,
+          usualRestDay,
+          calendarCode,
+        )
+          ? 0
+          : required,
+        takeoverEnabled: Boolean(
+          policy && !policyCalendarRest(workDate, usualRestDay, calendarCode),
+        ),
+        breakMinutes: expectedBreak,
+      });
     }
     if (supervisorPublished)
       await tx

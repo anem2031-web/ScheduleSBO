@@ -144,7 +144,7 @@ export default function Overtime() {
   const selected = rows.find((row) => row.key === selectedKey) ?? null;
   const actionableCount = rows.filter(rowNeedsAction).length;
   const approvedMinutes = matching.reduce(
-    (total, row) => total + (row.status === "approved" ? row.minutes : 0),
+    (total, row) => total + (row.status === "approved" && row.kind === "actual" ? row.minutes : 0),
     0,
   );
   useEffect(() => {
@@ -154,10 +154,11 @@ export default function Overtime() {
   const handleDecision = (row: OvertimeRow, decision: OvertimeDecision) => {
     if (decision.kind === "reopen" && row.id !== null)
       reopen.mutate({ id: row.id, reason: decision.note });
-    else if (decision.kind === "submit" && row.assignmentId && row.attendanceId)
+    else if (decision.kind === "submit" && row.assignmentId && (row.attendanceId || row.settlementPart))
       create.mutate({
         assignmentId: row.assignmentId,
-        attendanceId: row.attendanceId,
+        attendanceId: row.attendanceId ?? undefined,
+        settlementPart: row.settlementPart,
         overtimeKind: "actual",
         reason: decision.note,
       });
@@ -165,11 +166,12 @@ export default function Overtime() {
       decision.kind === "review" &&
       row.id === null &&
       row.assignmentId &&
-      row.attendanceId
+      (row.attendanceId || row.settlementPart)
     )
       create.mutate({
         assignmentId: row.assignmentId,
-        attendanceId: row.attendanceId,
+        attendanceId: row.attendanceId ?? undefined,
+        settlementPart: row.settlementPart,
         overtimeKind: "actual",
         reason: decision.note,
         initialDecision: decision.approved,

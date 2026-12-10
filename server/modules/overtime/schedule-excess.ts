@@ -1,0 +1,326 @@
+import { TRPCError } from "@trpc/server";
+import { and, eq, inArray } from "drizzle-orm";
+import {
+  auditLogs,
+  branches,
+  notifications,
+  overtimes,
+  overtimeReasons,
+  shiftAssignments,
+  users,
+} from "../../../drizzle/schema";
+import {
+  type PolicyClient,
+  policyContentHash,
+  getEffectiveWorkerMinutesByDate,
+} from "../policies/policy-storage";
+import { workerScheduleSettings } from "../../../drizzle/schema";
+import { auditObject } from "./overtime-workflow";
+import { shiftInstant } from "./overtime.rules";
+import {
+  allocateScheduleExcess,
+  SCHEDULE_EXCESS,
+} from "./schedule-excess.rules";
+import { deriveMorningTakeover } from "../../../shared/work-policy";
+
+/** Called within the schedule transaction, after locking the worker. Never approves money. */
+export async function syncScheduleExcess(
+  tx: PolicyClient,
+  input: {
+    workerId: number;
+    workDate: string;
+    requiredMinutes: number;
+    actorId: number;
+    excludedIds?: number[];
+    takeoverEnabled?: boolean;
+    breakMinutes?: number;
+  },
+) {
+  const date = new Date(`${input.workDate}T00:00:00Z`);
+  const all = await tx
+    .select()
+    .from(shiftAssignments)
+    .where(
+      and(
+        eq(shiftAssignments.workerId, input.workerId),
+        eq(shiftAssignments.workDate, date),
+        inArray(shiftAssignments.status, ["planned", "confirmed", "completed"]),
+      ),
+    );
+  const takeover = input.takeoverEnabled
+    ? deriveMorningTakeover(
+        all,
+        input.requiredMinutes,
+        input.breakMinutes ?? 30,
+      )
+    : null;
+  const excludedIds =
+    input.excludedIds ?? takeover?.backupEveningPeriodIds ?? [];
+  const periods = all
+    .filter((p) => !excludedIds.includes(p.id))
+    .sort(
+      (a, b) =>
+        shiftInstant(input.workDate, a.startTime) -
+          shiftInstant(input.workDate, b.startTime) || a.id - b.id,
+    );
+  const fingerprint = policyContentHash({
+    required: input.requiredMinutes,
+    periods: periods.map((p) => [
+      p.id,
+      p.startTime,
+      p.endTime,
+      p.plannedMinutes,
+      p.breakMinutes,
+      p.supervisorId,
+      p.costCenterId,
+    ]),
+  });
+  const existing = await tx
+    .select()
+    .from(overtimes)
+    .where(
+      and(
+        eq(overtimes.workerId, input.workerId),
+        eq(overtimes.overtimeDate, date),
+      ),
+    )
+    .for("update");
+  const events = existing.length
+    ? await tx
+        .select()
+        .from(auditLogs)
+        .where(
+          and(
+            eq(auditLogs.entityType, "overtime"),
+            inArray(
+              auditLogs.entityId,
+              existing.map((r) => r.id),
+            ),
+          ),
+        )
+    : [];
+  const generated = existing.flatMap((row) => {
+    const event = events.find(
+      (e) =>
+        e.entityId === row.id &&
+        auditObject(e.newValues).origin === SCHEDULE_EXCESS,
+    );
+    return event ? [{ row, data: auditObject(event.newValues) }] : [];
+  });
+  for (const { row, data } of generated) {
+    if (data.scheduleFingerprint === fingerprint) continue;
+    if (["approved", "paid"].includes(row.status))
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "تغير جدول مرتبط بزيادة معتمدة؛ راجع قرار الإضافي قبل تعديل فتراته",
+      });
+    if (row.status === "pending") {
+      await tx
+        .update(overtimes)
+        .set({
+          status: "rejected",
+          decisionNote: "أُلغي الطلب لأن الجدول تغير؛ راجع طلب الزيادة المحدث",
+        })
+        .where(eq(overtimes.id, row.id));
+      await tx
+        .insert(auditLogs)
+        .values({
+          entityType: "overtime",
+          entityId: row.id,
+          action: "reject",
+          performedBy: input.actorId,
+          oldValues: JSON.stringify(row),
+          newValues: JSON.stringify({
+            stage: "schedule_superseded",
+            status: "rejected",
+          }),
+          reason: "تحديث الجدول",
+        });
+    }
+  }
+  const generatedIds = new Set(generated.map((x) => x.row.id));
+  const approvedLegacy = existing
+    .filter(
+      (r) => !generatedIds.has(r.id) && ["approved", "paid"].includes(r.status),
+    )
+    .reduce((sum, r) => sum + Math.round(Number(r.hours) * 60), 0);
+  const excess = allocateScheduleExcess(
+    periods,
+    input.requiredMinutes,
+    approvedLegacy,
+  );
+  if (!excess.length) return;
+  await tx
+    .insert(overtimeReasons)
+    .values({
+      code: "SCHEDULE_EXCESS",
+      reasonAr: "زيادة مخططة من الجدول تحتاج تبرير المشرف",
+    })
+    .onDuplicateKeyUpdate({
+      set: { reasonAr: "زيادة مخططة من الجدول تحتاج تبرير المشرف" },
+    });
+  const [reason] = await tx
+    .select()
+    .from(overtimeReasons)
+    .where(eq(overtimeReasons.code, "SCHEDULE_EXCESS"));
+  for (const { period, minutes } of excess) {
+    if (
+      generated.some(
+        (x) =>
+          x.data.scheduleFingerprint === fingerprint &&
+          x.row.assignmentId === period.id &&
+          x.row.decisionNote !==
+            "أُلغي الطلب لأن الجدول تغير؛ راجع طلب الزيادة المحدث",
+      )
+    )
+      continue;
+    const [center] =
+      period.costCenterId == null
+        ? []
+        : await tx
+            .select()
+            .from(branches)
+            .where(eq(branches.id, period.costCenterId));
+    const [supervisor] = await tx
+      .select()
+      .from(users)
+      .where(eq(users.id, period.supervisorId));
+    const values = {
+      workerId: input.workerId,
+      assignmentId: period.id,
+      overtimeKind: "planned" as const,
+      requestedBy: input.actorId,
+      overtimeDate: date,
+      requestedStartTime: period.startTime,
+      requestedEndTime: period.endTime,
+      originalEndTime: period.endTime,
+      hours: (minutes / 60).toFixed(2),
+      reasonId: reason.id,
+      reasonText: "زيادة مرشحة من الجدول؛ بانتظار تبرير ومراجعة مشرف الفترة",
+      hourlyRate: "0",
+      totalAmount: "0",
+      status: "pending" as const,
+      reviewStatus: "pending" as const,
+    };
+    const [{ id }] = await tx.insert(overtimes).values(values).$returningId();
+    await tx
+      .insert(auditLogs)
+      .values({
+        entityType: "overtime",
+        entityId: id,
+        action: "create",
+        performedBy: input.actorId,
+        newValues: JSON.stringify({
+          ...values,
+          stage: "request_created",
+          origin: SCHEDULE_EXCESS,
+          scheduleFingerprint: fingerprint,
+          excludedIds,
+          restDay: input.requiredMinutes === 0,
+          periodSnapshot: {
+            start: period.startTime,
+            end: period.endTime,
+            minutes: period.plannedMinutes,
+            break: period.breakMinutes,
+          },
+          sourceSnapshot: {
+            costCenterId: period.costCenterId,
+            costCenterName: center?.nameAr ?? "مركز غير محدد",
+            assignmentStartTime: period.startTime.slice(0, 5),
+            assignmentEndTime: period.endTime.slice(0, 5),
+            supervisorId: period.supervisorId,
+            supervisorName: supervisor?.name ?? "المشرف",
+          },
+        }),
+        reason: values.reasonText,
+      });
+    await tx
+      .insert(notifications)
+      .values({
+        userId: period.supervisorId,
+        title: "زيادة مخططة تحتاج تبريرك واعتمادك",
+        message: `العامل #${input.workerId} بتاريخ ${input.workDate}: ${minutes} دقيقة زائدة. راجع الطلب #${id}.`,
+        actionUrl: "/overtime",
+        type: "info",
+      });
+  }
+}
+
+export function scheduleExcessEvent(events: { newValues?: unknown }[]) {
+  return events
+    .map((e) => auditObject(e.newValues))
+    .find((e) => e.origin === SCHEDULE_EXCESS);
+}
+
+/** Approval of an in-plan excess must never extend the schedule a second time. */
+export async function validateScheduleExcess(
+  tx: PolicyClient,
+  row: typeof overtimes.$inferSelect,
+  event: Record<string, any>,
+) {
+  const asDate = (value: string | Date) =>
+    typeof value === "string"
+      ? value.slice(0, 10)
+      : value.toISOString().slice(0, 10);
+  const workDate = asDate(row.overtimeDate);
+  const [settings] = await tx
+    .select()
+    .from(workerScheduleSettings)
+    .where(eq(workerScheduleSettings.workerId, row.workerId));
+  if (!settings)
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "إعداد العامل غير مكتمل",
+    });
+  const required = event.restDay
+    ? 0
+    : (
+        await getEffectiveWorkerMinutesByDate(
+          row.workerId,
+          [workDate],
+          Math.round(Number(settings.requiredHoursPerDay) * 60),
+          tx,
+        )
+      ).get(workDate)!;
+  const periods = (
+    await tx
+      .select()
+      .from(shiftAssignments)
+      .where(
+        and(
+          eq(shiftAssignments.workerId, row.workerId),
+          eq(shiftAssignments.workDate, row.overtimeDate),
+          inArray(shiftAssignments.status, [
+            "planned",
+            "confirmed",
+            "completed",
+          ]),
+        ),
+      )
+  )
+    .filter((p) => !(event.excludedIds ?? []).includes(p.id))
+    .sort(
+      (a, b) =>
+        shiftInstant(workDate, a.startTime) -
+          shiftInstant(workDate, b.startTime) || a.id - b.id,
+    );
+  const fingerprint = policyContentHash({
+    required,
+    periods: periods.map((p) => [
+      p.id,
+      p.startTime,
+      p.endTime,
+      p.plannedMinutes,
+      p.breakMinutes,
+      p.supervisorId,
+      p.costCenterId,
+    ]),
+  });
+  if (fingerprint !== event.scheduleFingerprint)
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "تغير الجدول أو ساعات العامل؛ احفظ الجدول مجددًا لتحديث طلب الزيادة",
+    });
+}

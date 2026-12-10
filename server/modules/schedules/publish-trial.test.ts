@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableName } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
+vi.mock("../overtime/schedule-excess", () => ({
+  syncScheduleExcess: vi.fn(async () => {}),
+}));
 const mocks = vi.hoisted(() => ({
   getDb: vi.fn(),
   policy: vi.fn(),
@@ -217,15 +220,13 @@ describe("weekly approval validates daily work and separate breaks", () => {
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(writes).toEqual([]);
   });
-  it("blocks duplicate daily breaks or exceeding the daily work limit", async () => {
+  it("blocks duplicate daily breaks but permits planned excess for separate review", async () => {
     fixture(60);
     await expect(
       publishPeriod({ periodId: 3, publishedBy: 1 }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     fixture(30, 570);
-    await expect(
-      publishPeriod({ periodId: 3, publishedBy: 1 }),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
+    await publishPeriod({ periodId: 3, publishedBy: 1 });
   });
   it("supports customized 8-hour administrative workers", async () => {
     const writes = fixture(30, 480, "8");
