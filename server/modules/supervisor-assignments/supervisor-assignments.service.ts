@@ -1,7 +1,8 @@
 import { createAuditLog } from "../../shared/audit";
 import { getDb } from "../../shared/db";
-import { users, workers } from "../../../drizzle/schema";
-import { eq } from "drizzle-orm";
+import { auditLogs, supervisorAssignments, users, workers } from "../../../drizzle/schema";
+import { and, eq, ne, sql } from "drizzle-orm";
+import { restImportWindow } from "../policies/rest-import-window";
 import * as repo from "./supervisor-assignments.repository";
 import { getScopedWorkerIds, type ScopeUser } from "../../shared/worker-scope";
 
@@ -25,6 +26,42 @@ export class SupervisorAssignmentError extends Error {
 }
 
 export const listAssignments = repo.listAssignments;
+
+/** Explicit, audited recovery for the owner's one-off December roster import. */
+export async function correctImportStart(actor: ScopeUser, assignmentId: number, reason: string, now = new Date()) {
+  const window = restImportWindow(actor.role, now);
+  if (!window) throw new SupervisorAssignmentError("BAD_REQUEST", "استثناء إدخال الأسبوع غير متاح");
+  if (reason.trim().length < 10) throw new SupervisorAssignmentError("BAD_REQUEST", "اكتب سبب تصحيح بداية الربط");
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.transaction(async (tx) => {
+    const [link] = await tx.select().from(supervisorAssignments).where(eq(supervisorAssignments.id, assignmentId)).for("update");
+    if (!link) throw new SupervisorAssignmentError("NOT_FOUND", "الربط غير موجود");
+    const from = link.effectiveFrom.toISOString().slice(0, 10);
+    if (link.effectiveTo || from > window.to) throw new SupervisorAssignmentError("CONFLICT", "الربط منتهٍ أو خارج أسبوع الإدخال");
+    if (from <= window.from) return { id: link.id, effectiveFrom: link.effectiveFrom };
+    const [supervisor] = await tx.select().from(users).where(eq(users.id, link.supervisorId));
+    if (!supervisor?.isActive || supervisor.role !== "supervisor") throw new SupervisorAssignmentError("BAD_REQUEST", "المشرف غير نشط");
+    if (link.assignmentType === "primary") {
+      const overlapping = await tx.select({ id: supervisorAssignments.id }).from(supervisorAssignments).where(and(
+        eq(supervisorAssignments.workerId, link.workerId), ne(supervisorAssignments.id, link.id),
+        eq(supervisorAssignments.assignmentType, "primary"),
+        sql`DATE(${supervisorAssignments.effectiveFrom}) <= ${from}`,
+        sql`(${supervisorAssignments.effectiveTo} IS NULL OR DATE(${supervisorAssignments.effectiveTo}) >= ${window.from})`,
+      ));
+      if (overlapping.length) throw new SupervisorAssignmentError("CONFLICT", "يوجد ربط أساسي آخر في الفترة؛ راجع سجل الإشراف أولًا");
+    }
+    const effectiveFrom = new Date(`${window.from}T00:00:00.000Z`);
+    await tx.update(supervisorAssignments).set({ effectiveFrom }).where(eq(supervisorAssignments.id, link.id));
+    await tx.insert(auditLogs).values({
+      entityType: "supervisor_assignment", entityId: link.id, action: "update", performedBy: actor.id,
+      oldValues: JSON.stringify({ effectiveFrom: link.effectiveFrom }),
+      newValues: JSON.stringify({ effectiveFrom, importWindow: window, workerId: link.workerId, supervisorId: link.supervisorId }),
+      reason: reason.trim(),
+    });
+    return { id: link.id, effectiveFrom };
+  });
+}
 
 /** A supervisor can see all collaborators for their own workers, without seeing other teams. */
 export async function listAssignmentsForViewer(

@@ -29,6 +29,7 @@ export function WorkerSupervisorLinks({
 }) {
   const utils = trpc.useUtils();
   const [supervisorId, setSupervisorId] = useState("");
+  const importWindow = trpc.supervisorAssignments.importWindow.useQuery(undefined, { enabled: canManage });
   const links = trpc.supervisorAssignments.listAssignments.useQuery({
     activeOnly: true,
   });
@@ -60,6 +61,14 @@ export function WorkerSupervisorLinks({
     },
     onError: (error) => toast.error(normalizeDigits(error.message)),
   });
+  const correctStart = trpc.supervisorAssignments.correctImportStart.useMutation({
+    onSuccess: () => {
+      toast.success("صُححت بداية الربط لأسبوع الإدخال وسُجل السبب");
+      invalidate();
+      utils.schedules.invalidate();
+    },
+    onError: (error) => toast.error(normalizeDigits(error.message)),
+  });
   return (
     <Card>
       <CardHeader>
@@ -81,7 +90,21 @@ export function WorkerSupervisorLinks({
               key={link.id}
               className="flex items-center justify-between gap-3 rounded-lg border p-3"
             >
-              <span>{normalizeDigits(link.supervisorName ?? "")}</span>
+              <div>
+                <span>{normalizeDigits(link.supervisorName ?? "")}</span>
+                <p className="text-xs text-muted-foreground">بداية الربط: {new Date(link.effectiveFrom).toISOString().slice(0, 10)}</p>
+                {canManage && importWindow.data &&
+                  new Date(link.effectiveFrom).toISOString().slice(0, 10) > importWindow.data.from &&
+                  new Date(link.effectiveFrom).toISOString().slice(0, 10) <= importWindow.data.to && (
+                  <Button variant="outline" size="sm" className="mt-2" disabled={correctStart.isPending}
+                    onClick={() => {
+                      const reason = window.prompt(`تصحيح بداية ربط ${link.supervisorName} إلى ${importWindow.data!.from} لإدخال الجدول السابق. اكتب السبب (10 أحرف على الأقل):`);
+                      if (reason && reason.trim().length >= 10) correctStart.mutate({ assignmentId: link.id, reason: reason.trim() });
+                    }}>
+                    تصحيح بداية الربط إلى {importWindow.data.from}
+                  </Button>
+                )}
+              </div>
               {canManage && (
                 <Button
                   variant="ghost"
