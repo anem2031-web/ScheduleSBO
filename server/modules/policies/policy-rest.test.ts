@@ -35,7 +35,7 @@ const settings = { weeklyRestDay: 5, branch: null };
 const request = { workerId: 12, originalDate: "2026-12-04", replacementDate: "2026-12-05", reason: "تغطية العمل ونقل الراحة" };
 
 beforeEach(() => { mocks.db = null; mocks.scope.mockResolvedValue(undefined); vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-03T12:00:00Z")); });
-afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); vi.unstubAllEnvs(); });
 
 describe("Rest-transfer timing and authority", () => {
   it("allows a same-week move immediately and marks a next-week move pending", () => {
@@ -65,6 +65,17 @@ describe("Rest-transfer timing and authority", () => {
 });
 
 describe("Rest-transfer execution and retained evidence", () => {
+  it("executes the explicitly enabled admin import for a past replacement date without bypassing completed-work protection", async () => {
+    vi.setSystemTime(new Date("2026-12-10T10:00:00Z"));
+    vi.stubEnv("REST_IMPORT_20261206_ENABLED","true");
+    const input={...request,originalDate:"2026-12-07",replacementDate:"2026-12-06"};
+    mocks.db=fakeDb([[person],[{...settings,weeklyRestDay:1}],[],[],[],[],[{id:1}],[{id:2}],[],[],[],[],[],[]]);
+    await expect(requestRestMove({id:1,role:"admin"},input)).resolves.toMatchObject({status:"approved"});
+    expect(mocks.db.writes.filter((w:any)=>w.table==="worker_calendar")).toHaveLength(2);
+    mocks.db=fakeDb([[person],[{...settings,weeklyRestDay:1}],[],[],[],[{id:1,periodId:1,status:"completed",startTime:"08:00",endTime:"17:00"}]]);
+    await expect(requestRestMove({id:1,role:"admin"},input)).rejects.toMatchObject({code:"CONFLICT"});
+    expect(mocks.db.writes.some((w:any)=>w.table==="worker_calendar")).toBe(false);
+  });
   it("uses the dated rest weekday rather than the next setting already displayed on the worker card", async () => {
     mocks.db = fakeDb([[person], [{ ...settings, weeklyRestDay: 1 }], [{ id: 1, effectiveFrom: "1000-01-01", weeklyRestDay: 5 }, { id: 2, effectiveFrom: "2026-12-07", weeklyRestDay: 1 }], [], [], []]);
     const result = await requestRestMove(supervisor, { ...request, replacementDate: "2026-12-08" });
