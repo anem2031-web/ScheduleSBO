@@ -86,9 +86,9 @@ const policyDescriptions: {
   {
     title: ["الراحة والإجازات", "Rest and leave", "آرام اور چھٹیاں"],
     body: [
-      "اليوم الكامل يستبعد جميع وردياته، والإذن لوردية يستبعدها وحدها. نقل الراحة إلى الأسبوع القادم يحتاج موافقة الشؤون الإدارية.",
-      "Full-day leave covers every shift; permission for a shift covers only that shift. Moving rest to next week requires administration approval.",
-      "پورے دن کی چھٹی تمام شفٹوں پر، ایک شفٹ کی اجازت صرف اسی پر لاگو ہے۔ آرام اگلے ہفتے منتقل کرنے کے لیے انتظامیہ کی منظوری ضروری ہے۔",
+      "الإجازة الكاملة تستبعد جميع الورديات، والإذن يخص ورديته فقط. نقل الراحة لأسبوع لاحق أو تعويض يوم بدأ يتطلب موافقة المشرف ثم الشؤون الإدارية. تعويض العمل يستلزم بصمات مكتملة أو تصحيح حضور معتمد.",
+      "Full-day leave covers every shift. A permit covers its shift only. Moving rest to a later week or replacing a rest day that has begun requires supervisor then administration approval. Compensatory rest requires complete punches or an approved correction.",
+      "پورے دن کی چھٹی تمام شفٹوں کے لیے ہے۔ اجازت صرف متعلقہ شفٹ کے لیے ہے۔ آئندہ ہفتے میں منتقلی یا شروع ہو چکے دن کے متبادل کے لیے پہلے نگران پھر انتظامیہ کی منظوری ضروری ہے۔ متبادل آرام کے لیے مکمل پنچ یا منظور شدہ تصحیح درکار ہے۔",
     ],
   },
   {

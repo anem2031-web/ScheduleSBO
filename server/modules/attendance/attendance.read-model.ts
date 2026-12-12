@@ -31,6 +31,7 @@ export async function readShiftsBiometricEvidence(
   workerIds: number[],
   fromDate: string,
   toDate: string,
+  options: { refresh?: boolean } = {},
 ): Promise<ShiftsBiometricEvidence> {
   const stream = process.env.BIOMETRIC_SOURCE_STREAM_ID;
   if (
@@ -108,7 +109,7 @@ export async function readShiftsBiometricEvidence(
           }),
     });
     if (cache.pending) return cache.pending;
-    if (now - cache.checked < 10_000) return snapshot();
+    if (!options.refresh && now - cache.checked < 10_000) return snapshot();
     cache.pending = (async () => {
       const result = await readBiometricSourcePage(
         { afterId: cache.cursor, dateRange: { fromDate, toDate } },

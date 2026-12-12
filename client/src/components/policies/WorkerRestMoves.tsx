@@ -1,10 +1,15 @@
+import { RestEvidenceNotice } from "./RestEvidenceNotice";
 import { useState } from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { useLanguage } from "@/lib/i18n";
 import { permits } from "@shared/access-control";
 import { operationalDate } from "@shared/operational-day";
-import { addCalendarDays, sundayOf } from "@shared/weekly-schedule";
+import {
+  addCalendarDays,
+  isCalendarDate,
+  sundayOf,
+} from "@shared/weekly-schedule";
 import { formatDateTime, normalizeDigits } from "@shared/display-format";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,7 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { pickCopy } from "./policy-ui";
+import { approveAndForwardLabel, pickCopy, restMoveLabel } from "./policy-ui";
 import { toast } from "sonner";
 
 export function WorkerRestMoves({ workerId }: { workerId: number }) {
@@ -39,7 +44,11 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
       ].some((permission) => permits(user?.permissions ?? [], permission)));
   const today = operationalDate();
   const weekEnd = addCalendarDays(sundayOf(today), 6);
-  const nextWeekEnd = addCalendarDays(weekEnd, 7);
+  const [historyStart, setHistoryStart] = useState(() =>
+    addCalendarDays(today, -90),
+  );
+  const historyEnd =
+    historyStart < addCalendarDays(weekEnd, -366) ? historyStart : weekEnd;
   const [open, setOpen] = useState(false);
   const [originalDate, setOriginalDate] = useState(today);
   const [replacementDate, setReplacementDate] = useState(() =>
@@ -47,13 +56,18 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
   );
   const [reason, setReason] = useState("");
   const query = trpc.policies.rest.list.useQuery(
-    { workerId, fromDate: addCalendarDays(today, -90), toDate: nextWeekEnd },
+    { workerId, fromDate: historyStart, toDate: historyEnd },
     { enabled: allowed && workerId > 0, retry: false },
   );
   const utils = trpc.useUtils();
   const request = trpc.policies.rest.request.useMutation({
-    onSuccess: async (result) => {
+    onSuccess: async (result, input) => {
       setOpen(false);
+      setHistoryStart(
+        input.originalDate < addCalendarDays(today, -90)
+          ? input.originalDate
+          : addCalendarDays(today, -90),
+      );
       await Promise.all([
         utils.policies.rest.invalidate(),
         utils.schedules.invalidate(),
@@ -62,44 +76,69 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
         utils.workers.invalidate(),
       ]);
       toast.success(
-        result.status === "approved"
+        result.duplicate
           ? text(
-              "نُقل يوم الراحة وحُفظ سجل التغيير",
-              "Rest day moved and recorded",
-              "آرام کا دن منتقل اور ریکارڈ محفوظ ہو گیا",
+              "يوجد طلب مطابق قيد المراجعة. راجع سجل الراحة.",
+              "This request is already pending. Check the rest history.",
+              "درخواست پہلے سے زیر جائزہ ہے۔ آرام کا ریکارڈ دیکھیں۔",
             )
-          : text(
-              "أُرسل الطلب للشؤون الإدارية، وينفّذ النقل بعد الموافقة",
-              "Request sent to administration; the move takes effect after approval",
-              "درخواست انتظامیہ کو بھیج دی گئی؛ منظوری کے بعد منتقلی ہوگی",
-            ),
+          : result.status === "approved"
+            ? text(
+                "نُقل يوم الراحة وحُفظ سجل التغيير",
+                "Rest day moved and recorded",
+                "آرام کا دن منتقل اور ریکارڈ محفوظ ہو گیا",
+              )
+            : result.stage === "supervisor"
+              ? text(
+                  "أُرسل الطلب لموافقة المشرف",
+                  "Sent for supervisor approval",
+                  "نگران کی منظوری کے لیے بھیج دیا گیا",
+                )
+              : text(
+                  "سُجلت موافقتك وأُرسل الطلب للشؤون الإدارية",
+                  "Your approval was recorded and sent to administration",
+                  "آپ کی منظوری درج کر کے درخواست انتظامیہ کو بھیج دی گئی",
+                ),
       );
     },
     onError: (error) => toast.error(normalizeDigits(error.message)),
   });
-  const pendingApproval = replacementDate > weekEnd;
   const importWindow = query.data?.importWindow;
-  const importMove = Boolean(importWindow && originalDate >= importWindow.from &&
-    originalDate <= importWindow.to && replacementDate >= importWindow.from &&
-    replacementDate <= importWindow.to);
+  const importMove = Boolean(
+    importWindow &&
+    replacementDate < today &&
+    originalDate >= importWindow.from &&
+    originalDate <= importWindow.to &&
+    replacementDate >= importWindow.from &&
+    replacementDate <= importWindow.to,
+  );
+  const verifyAttendance =
+    !importMove &&
+    isCalendarDate(originalDate) &&
+    originalDate >= "1000-01-01" &&
+    originalDate <= today;
+  const pendingApproval =
+    !importMove && (verifyAttendance || replacementDate > weekEnd);
+  const approveAsSupervisor = pendingApproval && user?.role === "supervisor";
+  const evidence = trpc.policies.rest.evidence.useQuery(
+    { workerId, originalDate },
+    {
+      enabled: open && verifyAttendance && Boolean(query.data?.canRequest),
+      retry: false,
+      refetchOnWindowFocus: false,
+      refetchOnMount: "always",
+    },
+  );
   const valid = Boolean(
-    (importMove || (originalDate >= today &&
-    originalDate <= weekEnd &&
-    replacementDate >= today &&
-    replacementDate <= nextWeekEnd)) &&
+    isCalendarDate(originalDate) &&
+    isCalendarDate(replacementDate) &&
+    (importMove ||
+      (originalDate >= "1000-01-01" &&
+        originalDate <= weekEnd &&
+        replacementDate >= today)) &&
     originalDate !== replacementDate &&
     reason.trim().length >= 3,
   );
-  const statusLabel = (value: string) =>
-    value === "pending"
-      ? text(
-          "بانتظار الشؤون الإدارية",
-          "Awaiting administration",
-          "انتظامیہ کا انتظار",
-        )
-      : value === "approved"
-        ? text("نُقلت الراحة", "Rest moved", "آرام منتقل ہو گیا")
-        : text("مرفوض", "Rejected", "مسترد");
   if (!allowed) return null;
 
   return (
@@ -180,9 +219,10 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
               <Badge
                 variant={row.status === "approved" ? "secondary" : "outline"}
               >
-                {statusLabel(row.status)}
+                {restMoveLabel(row.stage ?? row.status, language)}
               </Badge>
             </div>
+            <RestEvidenceNotice evidence={row.evidence} />
             <p className="whitespace-pre-wrap leading-6">
               {normalizeDigits(row.reason)}
             </p>
@@ -211,7 +251,9 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
         ))}
         {query.data?.ready && (
           <Button variant="outline" size="sm" asChild>
-            <a href={`/policy-reviews?tab=rest&workerId=${workerId}`}>
+            <a
+              href={`/policy-reviews?tab=rest&workerId=${workerId}&fromDate=${historyStart}&toDate=${historyEnd}`}
+            >
               {text(
                 "فتح سجل الراحة والمراجعات",
                 "Open rest history and reviews",
@@ -227,16 +269,19 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
           if (!request.isPending) setOpen(value);
         }}
       >
-        <DialogContent dir={language === "en" ? "ltr" : "rtl"}>
+        <DialogContent
+          className="max-h-[90dvh] overflow-y-auto"
+          dir={language === "en" ? "ltr" : "rtl"}
+        >
           <DialogHeader>
             <DialogTitle>
               {text("نقل يوم الراحة", "Move rest day", "آرام کا دن منتقل کریں")}
             </DialogTitle>
             <DialogDescription>
               {text(
-                "يصبح اليوم الأصلي يوم عمل عاديًا، واليوم البديل راحة. يُحفظ التغيير ويُشعر المعنيون.",
-                "The original date becomes a normal workday and the replacement date becomes rest. The change is recorded and relevant supervisors are notified.",
-                "اصل تاریخ معمول کا کام کا دن اور متبادل تاریخ آرام بنے گی۔ تبدیلی محفوظ ہوگی اور متعلقہ نگران مطلع ہوں گے۔",
+                "اختر يوم الراحة الأصلي واليوم البديل. عند تعويض عمل سابق يُحفظ سجل اليوم الأصلي.",
+                "Choose the original rest day and its replacement. Compensatory rest preserves the original work record.",
+                "اصل اور متبادل دن منتخب کریں۔ متبادل آرام کی صورت میں کام کا سابقہ ریکارڈ برقرار رہے گا۔",
               )}
             </DialogDescription>
           </DialogHeader>
@@ -250,6 +295,7 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
                   originalDate,
                   replacementDate,
                   reason: reason.trim(),
+                  approveAsSupervisor,
                 });
             }}
           >
@@ -265,7 +311,7 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
                 id={`rest-original-${workerId}`}
                 type="date"
                 required
-                min={importWindow?.from ?? today}
+                min="1000-01-01"
                 max={weekEnd}
                 value={originalDate}
                 onChange={(e) => setOriginalDate(e.target.value)}
@@ -284,11 +330,17 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
                 type="date"
                 required
                 min={importWindow?.from ?? today}
-                max={nextWeekEnd}
                 value={replacementDate}
                 onChange={(e) => setReplacementDate(e.target.value)}
               />
             </div>
+            {verifyAttendance && (
+              <RestEvidenceNotice
+                evidence={evidence.data}
+                busy={evidence.isFetching}
+                onRefresh={() => void evidence.refetch()}
+              />
+            )}
             <p
               role="status"
               className="rounded-lg bg-muted/50 p-3 text-sm leading-6"
@@ -299,17 +351,29 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
                     "Temporary administrator import exception for December 6–12 only. The move and reason are recorded. Expires at the end of December 12, Riyadh time.",
                     "صرف 6–12 دسمبر کے لیے عارضی ایڈمن استثنا۔ منتقلی اور وجہ محفوظ ہوں گے۔ 12 دسمبر کے اختتام پر ریاض وقت کے مطابق ختم ہوگا۔",
                   )
-                : pendingApproval
-                ? text(
-                    "النقل إلى الأسبوع القادم يحتاج موافقة الشؤون الإدارية. يبقى الجدول الحالي حتى الموافقة.",
-                    "Moving rest to next week requires administration approval. The current schedule remains until approval.",
-                    "آرام اگلے ہفتے منتقل کرنے کے لیے انتظامیہ کی منظوری ضروری ہے۔ منظوری تک موجودہ شیڈول برقرار رہے گا۔",
-                  )
-                : text(
-                    "النقل داخل الأسبوع الحالي يُنفذ مباشرة بعد الحفظ، مع إشعار الشؤون الإدارية.",
-                    "A move within the current week takes effect on saving and notifies administration.",
-                    "موجودہ ہفتے میں منتقلی محفوظ کرتے ہی نافذ ہوگی اور انتظامیہ مطلع ہوگی۔",
-                  )}
+                : verifyAttendance
+                  ? text(
+                      "طلب التعويض يمر بموافقة المشرف ثم الشؤون الإدارية. لا تتغير الراحة قبل الاعتماد النهائي.",
+                      "Compensatory rest requires supervisor and administration approval. The schedule stays unchanged until then.",
+                      "متبادل آرام کے لیے پہلے نگران پھر انتظامیہ کی منظوری ضروری ہے۔",
+                    )
+                  : approveAsSupervisor
+                    ? text(
+                        "بموافقتك تؤكد أن العامل لم يأخذ الراحة. يبقى الجدول كما هو حتى تعتمد الشؤون الإدارية النقل.",
+                        "By approving you confirm the worker has not taken this rest day. The schedule stays unchanged until administration approves.",
+                        "منظوری دے کر آپ تصدیق کرتے ہیں کہ کارکن نے آرام نہیں لیا۔ انتظامیہ کی منظوری تک شیڈول برقرار رہے گا۔",
+                      )
+                    : pendingApproval
+                      ? text(
+                          "النقل لأي أسبوع لاحق يحتاج موافقة المشرف ثم الشؤون الإدارية. يبقى الجدول كما هو حتى الاعتماد النهائي.",
+                          "Moving rest to any later week needs supervisor approval followed by administration approval. The schedule stays unchanged until final approval.",
+                          "آئندہ کسی بھی ہفتے میں منتقلی کے لیے پہلے نگران پھر انتظامیہ کی منظوری ضروری ہے۔ حتمی منظوری تک شیڈول برقرار رہے گا۔",
+                        )
+                      : text(
+                          "النقل داخل الأسبوع الحالي يُنفذ مباشرة بعد الحفظ، مع إشعار الشؤون الإدارية.",
+                          "A move within the current week takes effect on saving and notifies administration.",
+                          "موجودہ ہفتے میں منتقلی محفوظ کرتے ہی نافذ ہوگی اور انتظامیہ مطلع ہوگی۔",
+                        )}
             </p>
             <div className="space-y-2">
               <Label htmlFor={`rest-reason-${workerId}`}>
@@ -338,21 +402,28 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
                 {text("رجوع", "Back", "واپس")}
               </Button>
               <Button
-                disabled={!valid || request.isPending || !query.data?.ready}
+                disabled={
+                  !valid ||
+                  request.isPending ||
+                  !query.data?.ready ||
+                  (verifyAttendance && evidence.isFetching)
+                }
               >
                 {request.isPending
                   ? text("جارٍ الحفظ…", "Saving…", "محفوظ ہو رہا ہے…")
-                  : pendingApproval
-                    ? text(
-                        "إرسال للاعتماد",
-                        "Submit for approval",
-                        "منظوری کے لیے بھیجیں",
-                      )
-                    : text(
-                        "تنفيذ النقل",
-                        "Move rest day",
-                        "آرام کا دن منتقل کریں",
-                      )}
+                  : approveAsSupervisor
+                    ? approveAndForwardLabel(language)
+                    : pendingApproval
+                      ? text(
+                          "إرسال للمشرف",
+                          "Send to supervisor",
+                          "نگران کو بھیجیں",
+                        )
+                      : text(
+                          "تنفيذ النقل",
+                          "Move rest day",
+                          "آرام کا دن منتقل کریں",
+                        )}
               </Button>
             </DialogFooter>
           </form>

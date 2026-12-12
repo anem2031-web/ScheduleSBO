@@ -1,7 +1,10 @@
+import { RestEvidenceNotice } from "./RestEvidenceNotice";
+import { requiresAttendanceReview } from "@shared/rest-attendance";
 import { useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { useLanguage } from "@/lib/i18n";
 import { normalizeDigits, formatDateTime } from "@shared/display-format";
+import { operationalDate } from "@shared/operational-day";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -16,7 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { pickCopy } from "./policy-ui";
+import { approveAndForwardLabel, pickCopy, restMoveLabel } from "./policy-ui";
 import type { PolicyReviewContext } from "./policy-review-model";
 import { toast } from "sonner";
 
@@ -36,11 +39,36 @@ export function PolicyRestReviews({
   const [decision, setDecision] = useState<{
     id: string;
     approved: boolean;
+    stage: "supervisor" | "administration";
+    workerId: number;
     name: string;
     originalDate: string;
     replacementDate: string;
   } | null>(null);
   const [reason, setReason] = useState("");
+  const today = operationalDate();
+  const verifyAttendance = Boolean(
+    decision?.approved && decision.originalDate <= today,
+  );
+  const evidence = trpc.policies.rest.evidence.useQuery(
+    {
+      workerId: decision?.workerId ?? 0,
+      originalDate: decision?.originalDate ?? today,
+    },
+    {
+      enabled: verifyAttendance,
+      retry: false,
+      refetchOnWindowFocus: false,
+      refetchOnMount: "always",
+    },
+  );
+  const blocked =
+    verifyAttendance &&
+    (evidence.isFetching ||
+      evidence.isError ||
+      !evidence.data ||
+      (decision?.stage === "administration" &&
+        requiresAttendanceReview(evidence.data.state)));
   const validRange = Boolean(fromDate && toDate && fromDate <= toDate);
   const query = trpc.policies.rest.list.useQuery(
     { fromDate, toDate, workerId },
@@ -48,7 +76,7 @@ export function PolicyRestReviews({
   );
   const utils = trpc.useUtils();
   const decide = trpc.policies.rest.decide.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       setDecision(null);
       await Promise.all([
         utils.policies.rest.invalidate(),
@@ -57,40 +85,45 @@ export function PolicyRestReviews({
         utils.operations.invalidate(),
       ]);
       toast.success(
-        text(
-          "حُفظ قرار نقل الراحة",
-          "Rest-move decision saved",
-          "آرام کی منتقلی کا فیصلہ محفوظ ہو گیا",
-        ),
+        result.stage === "administration"
+          ? text(
+              "سُجلت موافقتك وأُرسل الطلب للشؤون الإدارية",
+              "Your approval was recorded and sent to administration",
+              "منظوری درج کر کے درخواست انتظامیہ کو بھیج دی گئی",
+            )
+          : text(
+              "حُفظ قرار نقل الراحة",
+              "Rest-move decision saved",
+              "آرام کی منتقلی کا فیصلہ محفوظ ہو گیا",
+            ),
       );
     },
-    onError: (error) => toast.error(normalizeDigits(error.message)),
+    onError: (error) => {
+      toast.error(normalizeDigits(error.message));
+      if (verifyAttendance) void evidence.refetch();
+    },
   });
   const items = useMemo(() => {
     const value = normalizeDigits(search).trim().toLocaleLowerCase();
     return (validRange ? (query.data?.items ?? []) : []).filter(
       (row) =>
-        (status === "all" || row.status === status) &&
+        (status === "all" ||
+          (row.stage ?? row.status) === status ||
+          (status === "attendance" &&
+            row.stage &&
+            row.originalDate <= today &&
+            (!row.evidence ||
+              row.evidence.state === "future" ||
+              requiresAttendanceReview(row.evidence.state)))) &&
         (!value ||
           [row.name, row.employeeId].some((field) =>
             normalizeDigits(field).toLocaleLowerCase().includes(value),
           )),
     );
-  }, [query.data?.items, search, status, validRange]);
+  }, [query.data?.items, search, status, validRange, today]);
   const pageCount = Math.max(1, Math.ceil(items.length / 20));
   const currentPage = Math.min(page, pageCount);
   const rows = items.slice((currentPage - 1) * 20, currentPage * 20);
-  const statusLabel = (value: string) =>
-    value === "pending"
-      ? text(
-          "بانتظار الشؤون الإدارية",
-          "Awaiting administration",
-          "انتظامیہ کا انتظار",
-        )
-      : value === "approved"
-        ? text("نُقلت الراحة", "Rest moved", "آرام منتقل ہو گیا")
-        : text("مرفوض", "Rejected", "مسترد");
-
   return (
     <div className="space-y-5">
       <Card>
@@ -138,11 +171,20 @@ export function PolicyRestReviews({
               <option value="all">
                 {text("كل الحالات", "All statuses", "تمام حیثیتیں")}
               </option>
-              {["pending", "approved", "rejected"].map((value) => (
-                <option key={value} value={value}>
-                  {statusLabel(value)}
-                </option>
-              ))}
+              <option value="attendance">
+                {text(
+                  "تحتاج مراجعة البصمات",
+                  "Attendance review needed",
+                  "حاضری کا جائزہ درکار ہے",
+                )}
+              </option>
+              {["supervisor", "administration", "approved", "rejected"].map(
+                (value) => (
+                  <option key={value} value={value}>
+                    {restMoveLabel(value, language)}
+                  </option>
+                ),
+              )}
             </select>
           </div>
           <div className="flex items-end">
@@ -263,7 +305,7 @@ export function PolicyRestReviews({
                           row.status === "approved" ? "secondary" : "outline"
                         }
                       >
-                        {statusLabel(row.status)}
+                        {restMoveLabel(row.stage ?? row.status, language)}
                       </Badge>
                     </div>
                     <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3">
@@ -313,15 +355,31 @@ export function PolicyRestReviews({
                     </p>
                     {row.decisionNote && (
                       <p className="rounded-lg border p-3 text-sm">
-                        {text(
-                          "قرار الشؤون الإدارية:",
-                          "Administration decision:",
-                          "انتظامی فیصلہ:",
-                        )}{" "}
+                        {text("القرار", "Decision", "فیصلہ")}{" "}
                         {normalizeDigits(row.decisionNote)}
                       </p>
                     )}
-                    {row.status === "pending" && query.data?.canDecide && (
+                    <RestEvidenceNotice evidence={row.evidence} />
+                    {row.stage && row.replacementDate < today ? (
+                      <p className="text-sm text-amber-700 dark:text-amber-300">
+                        {text(
+                          "مضى اليوم البديل. اختر تاريخًا جديدًا.",
+                          "The replacement date has passed. Choose another date.",
+                          "متبادل تاریخ گزر گئی۔ نئی تاریخ منتخب کریں۔",
+                        )}
+                      </p>
+                    ) : (
+                      row.stage === "administration" && (
+                        <p className="text-sm text-muted-foreground">
+                          {text(
+                            "وافق المشرف. ينتظر الطلب الاعتماد النهائي.",
+                            "Supervisor approved. Final approval is pending.",
+                            "نگران نے منظوری دے دی۔ حتمی منظوری کا انتظار ہے۔",
+                          )}
+                        </p>
+                      )
+                    )}
+                    {row.stage && row.canReview && (
                       <div className="flex justify-end gap-2">
                         <Button
                           variant="outline"
@@ -329,6 +387,8 @@ export function PolicyRestReviews({
                             setReason("");
                             setDecision({
                               id: row.id,
+                              stage: row.stage!,
+                              workerId: row.workerId,
                               name: row.name,
                               originalDate: row.originalDate,
                               replacementDate: row.replacementDate,
@@ -343,10 +403,13 @@ export function PolicyRestReviews({
                           )}
                         </Button>
                         <Button
+                          disabled={row.replacementDate < today}
                           onClick={() => {
                             setReason("");
                             setDecision({
                               id: row.id,
+                              stage: row.stage!,
+                              workerId: row.workerId,
                               name: row.name,
                               originalDate: row.originalDate,
                               replacementDate: row.replacementDate,
@@ -354,11 +417,17 @@ export function PolicyRestReviews({
                             });
                           }}
                         >
-                          {text(
-                            "اعتماد النقل",
-                            "Approve move",
-                            "منتقلی منظور کریں",
-                          )}
+                          {row.stage === "supervisor"
+                            ? text(
+                                "مراجعة للموافقة",
+                                "Review for approval",
+                                "منظوری کے لیے جائزہ",
+                              )
+                            : text(
+                                "اعتماد النقل",
+                                "Approve move",
+                                "منتقلی منظور کریں",
+                              )}
                         </Button>
                       </div>
                     )}
@@ -403,15 +472,24 @@ export function PolicyRestReviews({
           if (!open && !decide.isPending) setDecision(null);
         }}
       >
-        <DialogContent dir={language === "en" ? "ltr" : "rtl"}>
+        <DialogContent
+          className="max-h-[90dvh] overflow-y-auto"
+          dir={language === "en" ? "ltr" : "rtl"}
+        >
           <DialogHeader>
             <DialogTitle>
               {decision?.approved
-                ? text(
-                    "اعتماد نقل الراحة",
-                    "Approve rest move",
-                    "آرام کی منتقلی منظور کریں",
-                  )
+                ? decision.stage === "supervisor"
+                  ? text(
+                      "موافقة المشرف",
+                      "Supervisor approval",
+                      "نگران کی منظوری",
+                    )
+                  : text(
+                      "اعتماد نقل الراحة",
+                      "Approve rest move",
+                      "آرام کی منتقلی منظور کریں",
+                    )
                 : text(
                     "رفض نقل الراحة",
                     "Reject rest move",
@@ -425,10 +503,28 @@ export function PolicyRestReviews({
                   <bdi>
                     {decision.originalDate} ← {decision.replacementDate}
                   </bdi>
+                  {decision.approved &&
+                    decision.stage === "supervisor" &&
+                    !verifyAttendance && (
+                      <span className="mt-2 block">
+                        {text(
+                          "بموافقتك تؤكد أن العامل لم يأخذ الراحة. لن يتغير الجدول حتى اعتماد الشؤون الإدارية.",
+                          "By approving you confirm that the worker has not taken this rest day. The schedule changes only after administration approval.",
+                          "آپ تصدیق کرتے ہیں کہ کارکن نے آرام نہیں لیا۔ حتمی منظوری تک شیڈول برقرار رہے گا۔",
+                        )}
+                      </span>
+                    )}
                 </>
               )}
             </DialogDescription>
           </DialogHeader>
+          {verifyAttendance && (
+            <RestEvidenceNotice
+              evidence={evidence.isError ? null : evidence.data}
+              busy={evidence.isFetching}
+              onRefresh={() => void evidence.refetch()}
+            />
+          )}
           <div className="space-y-2">
             <Label htmlFor="rest-review-reason">
               {text("سبب القرار", "Reason for decision", "فیصلے کی وجہ")}
@@ -451,11 +547,15 @@ export function PolicyRestReviews({
               {text("رجوع", "Back", "واپس")}
             </Button>
             <Button
-              disabled={decide.isPending || reason.trim().length < 3}
+              disabled={blocked || decide.isPending || reason.trim().length < 3}
               onClick={() => {
                 if (decision)
                   decide.mutate({
                     id: decision.id,
+                    stage: decision.stage,
+                    reviewedEvidence: verifyAttendance
+                      ? evidence.data?.state
+                      : undefined,
                     approved: decision.approved,
                     reason: reason.trim(),
                   });
@@ -463,7 +563,9 @@ export function PolicyRestReviews({
             >
               {decide.isPending
                 ? text("جارٍ الحفظ…", "Saving…", "محفوظ ہو رہا ہے…")
-                : text("حفظ القرار", "Save decision", "فیصلہ محفوظ کریں")}
+                : decision?.approved && decision.stage === "supervisor"
+                  ? approveAndForwardLabel(language)
+                  : text("حفظ القرار", "Save decision", "فیصلہ محفوظ کریں")}
             </Button>
           </DialogFooter>
         </DialogContent>

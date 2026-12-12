@@ -1,8 +1,10 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { getTableName } from "drizzle-orm";
-import { decideRestMove, requestRestMove, restMoveTiming } from "./policy-rest";
+import { classifyRestAttendance } from "./rest-attendance";
+import { decideRestMove, listRestMoves, previewRestAttendance, requestRestMove, restMoveTiming } from "./policy-rest";
 
-const mocks = vi.hoisted(() => ({ db: null as any, scope: vi.fn() }));
+const mocks = vi.hoisted(() => ({ db: null as any, scope: vi.fn(), punches: vi.fn() }));
+vi.mock("../attendance/attendance.read-model", () => ({readShiftsBiometricEvidence: mocks.punches}));
 vi.mock("../../shared/db", () => ({ getDb: async () => mocks.db }));
 vi.mock("../../shared/worker-scope", () => ({ assertWorkerInScope: (...args: any[]) => mocks.scope(...args), getScopedWorkerIdsInRange: async () => undefined }));
 
@@ -34,7 +36,7 @@ const person = { id: 12, isActive: true, nameAr: "عامل", employeeId: "1012" 
 const settings = { weeklyRestDay: 5, branch: null };
 const request = { workerId: 12, originalDate: "2026-12-04", replacementDate: "2026-12-05", reason: "تغطية العمل ونقل الراحة" };
 
-beforeEach(() => { mocks.db = null; mocks.scope.mockResolvedValue(undefined); vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-03T12:00:00Z")); });
+beforeEach(() => { mocks.db = null; mocks.scope.mockResolvedValue(undefined); mocks.punches.mockResolvedValue({state:"ready",linkedEmployeeIds:[person.employeeId],items:[]}); vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-03T12:00:00Z")); });
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); vi.unstubAllEnvs(); });
 
 describe("Rest-transfer timing and authority", () => {
@@ -42,13 +44,16 @@ describe("Rest-transfer timing and authority", () => {
     expect(restMoveTiming("2026-12-04", "2026-12-05", "2026-12-03")).toBe("approved");
     expect(restMoveTiming("2026-12-04", "2026-12-08", "2026-12-03")).toBe("pending");
     expect(restMoveTiming("2026-12-04", "2026-12-06", "2026-12-03")).toBe("pending");
+    expect(restMoveTiming("2026-12-04", "2026-12-13", "2026-12-03")).toBe("pending");
+    expect(restMoveTiming("2026-12-04", "2027-03-15", "2026-12-03")).toBe("pending");
   });
-  it("rejects past original/rest days, identical dates, later original weeks and more than one-week carryover", () => {
-    expect(() => restMoveTiming("2026-12-02", "2026-12-05", "2026-12-03")).toThrow();
+  it("routes elapsed and current days to review and rejects invalid dates or past replacements", () => {
+    expect(restMoveTiming("2026-12-02", "2026-12-05", "2026-12-03")).toBe("pending");
+    expect(restMoveTiming("2026-12-03", "2026-12-05", "2026-12-03")).toBe("pending");
     expect(() => restMoveTiming("2026-12-04", "2026-12-02", "2026-12-03")).toThrow();
     expect(() => restMoveTiming("2026-12-04", "2026-12-04", "2026-12-03")).toThrow();
     expect(() => restMoveTiming("2026-12-06", "2026-12-08", "2026-12-03")).toThrow();
-    expect(() => restMoveTiming("2026-12-04", "2026-12-13", "2026-12-03")).toThrow();
+    expect(() => restMoveTiming("2026-12-04", "2027-02-29", "2026-12-03")).toThrow();
   });
   it("does not allow a supervisor to approve a next-week move", async () => {
     await expect(decideRestMove(supervisor, { id: "x", approved: true, reason: "اعتماد" })).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -121,11 +126,207 @@ describe("Rest-transfer execution and retained evidence", () => {
     expect(mocks.db.writes.some((write: any) => write.table === "worker_calendar" || write.table === "shift_assignments")).toBe(false);
   });
   it("lets HR reject a stale pending request without changing its now-conflicting calendar", async () => {
-    const pending = { id: "r1", ...request, replacementDate: "2026-12-08", status: "pending", requestedBy: 5, requestedAt: new Date(), decidedBy: null, decidedAt: null, decisionNote: null, originalSnapshot: {}, history: [] };
+    const pending = { ...pendingMove(true), replacementDate: "2026-12-08" };
     mocks.db = fakeDb([[pending], [person], [settings], [], [{ entry: { id: 4, date: new Date("2026-12-04T00:00:00Z") }, code: "ANNUAL_LEAVE" }], [pending], [], [] , []]);
     const result = await decideRestMove(hr, { id: pending.id, approved: false, reason: "أصبحت هناك إجازة معتمدة" });
     expect(result.status).toBe("rejected");
     expect(mocks.db.writes.some((write: any) => write.table === "worker_calendar" || write.table === "shift_assignments")).toBe(false);
-    expect(mocks.db.writes.find((write: any) => write.table === "work_policy_rest_moves").values.history[0].action).toBe("rejected");
+    expect(mocks.db.writes.find((write: any) => write.table === "work_policy_rest_moves").values.history.at(-1).action).toBe("rejected");
+  });
+});
+
+const future = { ...request, replacementDate: "2027-01-20" };
+const decision = { id: "r1", approved: true, reason: "موافقة على النقل" };
+function pendingMove(approvedBySupervisor: boolean) {
+  return {
+    id: decision.id, ...future, status: "pending", requestedBy: hr.id, requestedAt: new Date(),
+    decidedBy: null, decidedAt: null, decisionNote: null, originalSnapshot: {},
+    history: [
+      { action: "requested", actorId: hr.id },
+      ...(approvedBySupervisor ? [{ action: "supervisor_approved", actorId: supervisor.id }] : []),
+    ],
+  };
+}
+const moves = () => mocks.db.writes.filter((w: any) => w.table === "work_policy_rest_moves");
+const affectedDays = () => mocks.db.writes.filter((w: any) => ["worker_calendar", "shift_assignments"].includes(w.table));
+const notifications = () => mocks.db.writes.filter((w: any) => w.table === "work_policy_outbox" && w.values.action === "notify_supervisor");
+
+describe("Two-stage rest moves to any later week", () => {
+  it.each(["2026-12-08", "2027-01-20"])("records the supervisor's explicit approval and routes %s to HR without changing shifts", async replacementDate => {
+    mocks.db = fakeDb([[person], [settings], [], [], [], [hr], [], []]);
+    const result = await requestRestMove(supervisor, { ...future, replacementDate, approveAsSupervisor: true });
+    expect(result).toMatchObject({status: "pending", stage: "administration", duplicate: false});
+    expect(moves()[0].values).toMatchObject({
+      decidedBy: null, decidedAt: null, history: [
+        { action: "requested", actorId: supervisor.id },
+        { action: "supervisor_approved", actorId: supervisor.id, reason: request.reason },
+      ],
+    });
+    expect(affectedDays()).toEqual([]);
+    expect(notifications().map((w:any) => w.values.payload.recipientId)).toEqual([hr.id]);
+    expect(notifications()[0].values.payload.actionUrl).toContain("fromDate=2026-12-04&toDate=2026-12-04");
+  });
+
+  it("routes a request opened by HR to the supervisor first and keeps both decisions", async () => {
+    mocks.db = fakeDb([[person], [settings], [], [], [], [supervisor], []]);
+    const created = await requestRestMove({ id: 1, role: "admin" }, future);
+    expect(created).toMatchObject({ status: "pending", stage: "supervisor" });
+    expect(notifications().map((w:any) => w.values.payload.recipientId)).toEqual([supervisor.id]);
+    expect(affectedDays()).toEqual([]);
+    const original = moves()[0].values;
+    mocks.db = fakeDb([[original], [person], [settings], [], [], [original], [hr], [], []]);
+    const first = await decideRestMove(supervisor, { ...decision, id: created.id, stage: "supervisor" });
+    expect(first).toMatchObject({status: "pending", stage: "administration"});
+    expect(affectedDays()).toEqual([]);
+    expect(notifications()[0].values.payload.recipientId).toBe(hr.id);
+    const forwarded = { ...original, ...moves()[0].values };
+    expect(forwarded.decidedBy).toBeNull();
+    expect(forwarded.history.at(-1).actorId).toBe(supervisor.id);
+
+    mocks.db = fakeDb([[forwarded], [person], [settings], [], [], [forwarded],
+      [{id: 19, periodId: 2, status: "planned", supervisorId: 5}], [{id: 2, status: "draft"}],
+      [{id: 1}], [{id: 2}], [], [], [], [], []]);
+    const final = await decideRestMove(hr, { ...decision, id: created.id, stage: "administration" });
+    expect(final).toMatchObject({ status: "approved", stage: null });
+    expect(affectedDays().map((w:any) => w.table)).toEqual(["worker_calendar", "worker_calendar", "shift_assignments"]);
+    expect(affectedDays()[1].values.date.toISOString().slice(0,10)).toBe(future.replacementDate);
+    expect(affectedDays()[2].values.status).toBe("cancelled");
+    expect(moves()[0].values.decidedBy).toBe(hr.id);
+    expect(moves()[0].values.history.map((event:any)=>event.action)).toEqual(["requested","supervisor_approved","approved"]);
+  });
+
+  it("does not let an administrator submit as the supervisor or skip a missing approval", async () => {
+    await expect(requestRestMove({id:1,role:"admin"}, { ...future, approveAsSupervisor: true })).rejects.toMatchObject({code:"FORBIDDEN"});
+    const pending = pendingMove(false);
+    mocks.db = fakeDb([[pending], [person], [settings], [], [], [pending]]);
+    await expect(decideRestMove(hr, decision)).rejects.toThrow("موافقة المشرف");
+    expect(mocks.db.writes).toEqual([]);
+  });
+
+  it("preserves the original rest when a supervisor rejects the request", async () => {
+    const pending = pendingMove(false);
+    mocks.db = fakeDb([[pending], [person], [settings], [], [], [pending], [], [], []]);
+    await expect(decideRestMove(supervisor, { ...decision, approved:false, stage:"supervisor" })).resolves.toMatchObject({status:"rejected",stage:null});
+    expect(affectedDays()).toEqual([]);
+    expect(moves()[0].values.decidedBy).toBe(supervisor.id);
+  });
+
+  it("refuses a repeated supervisor decision, a stale approval or repeated final decision", async () => {
+    const pending = pendingMove(true);
+    mocks.db = fakeDb([[pending], [person], [settings], [], [], [pending]]);
+    await expect(decideRestMove(supervisor, { ...decision, stage:"supervisor" })).rejects.toMatchObject({code:"CONFLICT"});
+    expect(mocks.db.writes).toEqual([]);
+    mocks.db = fakeDb([[pending], [person], [settings], [], [], [{...pending,status:"approved"}]]);
+    await expect(decideRestMove(hr, decision)).rejects.toMatchObject({code:"CONFLICT"});
+    expect(mocks.db.writes).toEqual([]);
+    vi.setSystemTime(new Date("2026-12-05T09:00:00Z"));
+    mocks.db = fakeDb([[pending], [person], [settings], [], [], [pending]]);
+    await expect(decideRestMove(hr, decision)).rejects.toThrow("تغيّرت نتيجة التحقق");
+    expect(mocks.db.writes).toEqual([]);
+  });
+
+  it("keeps a duplicate request in its current stage without a second notification",async()=>{
+    const pending = pendingMove(true);
+    mocks.db = fakeDb([[person],[settings],[],[],[pending]]);
+    await expect(requestRestMove(supervisor, {...future, approveAsSupervisor:true})).resolves.toMatchObject({
+      id:pending.id,duplicate:true,stage:"administration",
+    });
+    expect(mocks.db.writes).toEqual([]);
+  });
+
+  it("shows scoped reviewers only their own stage, including legacy requests",async()=>{
+    const rows=[{move:pendingMove(false)}, {move:pendingMove(true)}, {move:{...pendingMove(true),status:"approved"}}];
+    const range={fromDate:"2026-12-01",toDate:"2026-12-05"};
+    mocks.db=fakeDb([rows,rows]);
+    const s=await listRestMoves(supervisor,range), a=await listRestMoves(hr,range);
+    expect(s.items.map(x=>[x.stage,x.canReview])).toEqual([["supervisor",true],["administration",false],[null,false]]);
+    expect(a.items.map(x=>x.canReview)).toEqual([false,true,false]);
+  });
+});
+
+const punch = (eventType: "check_in"|"check_out"|"break_out"|"break_in", at: string, employeeId = person.employeeId) => ({
+  id: eventType + at + employeeId, eventType, eventTimeUtc: new Date(at + "+03:00").toISOString(), employeeId,
+});
+const evening = [
+  punch("check_in","2026-12-04T18:00"),
+  punch("check_out","2026-12-05T01:30"),
+];
+const observed = (items = evening) => ({state:"ready" as const, items, linkedEmployeeIds:[person.employeeId]});
+const observation = () => ({
+  source:observed(), employeeId:person.employeeId,date:request.originalDate,now:Date.now(),
+  records:[],correctedIds:new Set<number>(),adjacent:[],
+});
+describe("Operational-day evidence for a worked weekly rest",()=>{
+  beforeEach(()=>vi.setSystemTime(new Date("2026-12-05T11:00:00Z")));
+  it("matches a linked worker across midnight, excluding the previous day, next 04:30 boundary, repeated events and another worker",()=>{
+    const source=observed([punch("check_out","2026-12-04T03:30"),...evening,evening[0],punch("check_in","2026-12-04T13:30","other"),punch("check_in","2026-12-05T04:30")]);
+    expect(classifyRestAttendance({...observation(),source})).toMatchObject({state:"worked",entries:1,exits:1});
+    expect(classifyRestAttendance({...observation(),source:observed([punch("check_in","2026-12-04T15:00","other")])}).state).toBe("no_punches");
+  });
+  it("requires matching pairs for all shifts and treats orphaned breaks and unfinished shifts as incomplete",()=>{
+    const morning=[punch("check_in","2026-12-04T07:00"),punch("check_out","2026-12-04T12:00")];
+    expect(classifyRestAttendance({...observation(),source:observed([...morning,...evening])}).state).toBe("worked");
+    for(const items of [[evening[0]], [evening[1]], [...morning,evening[0]], [...evening,punch("break_out","2026-12-04T21:00")]]) {
+      expect(classifyRestAttendance({...observation(),source:observed(items)}).state).toBe("incomplete");
+    }
+  });
+  it("does not let unavailable, partial, unlinked or empty sources infer rest taken or work",()=>{
+    for(const state of ["partial","unavailable","not_configured"] as const){
+      expect(classifyRestAttendance({...observation(),source:{...observed(),state}}).state).toBe(state==="partial"?"partial":"unavailable");
+    }
+    expect(classifyRestAttendance({...observation(),source:{...observed(),linkedEmployeeIds:[]}}).state).toBe("unlinked");
+    expect(classifyRestAttendance({...observation(),source:observed([])}).state).toBe("no_punches");
+  });
+  it("holds a disputed absence and a possible checkout from an adjacent shift for review",()=>{
+    expect(classifyRestAttendance({...observation(),records:[{id:1,status:"absent",checkInTime:null,checkOutTime:null}]}).state).toBe("conflict");
+    const source=observed([punch("check_in","2026-12-04T04:35"),punch("check_out","2026-12-04T05:10")]);
+    expect(classifyRestAttendance({...observation(),source,adjacent:[{workDate:"2026-12-03",startTime:"21:00",endTime:"04:20"}]}).state).toBe("conflict");
+  });
+  it("accepts an audited matching correction, never just a manual attendance row",()=>{
+    const data={...observation(),source:observed([]),records:[{id:4,status:"present" as const,checkInTime:new Date(evening[0].eventTimeUtc),checkOutTime:new Date(evening[1].eventTimeUtc)}]};
+    expect(classifyRestAttendance(data).state).toBe("incomplete");
+    expect(classifyRestAttendance({...data,correctedIds:new Set([4])}).state).toBe("corrected");
+  });
+  it("checks scope before looking up attendance; future planning makes no biometric calls",async()=>{
+    mocks.scope.mockRejectedValueOnce(new Error("outside"));
+    await expect(previewRestAttendance(supervisor,request)).rejects.toThrow("outside");
+    mocks.db=fakeDb([[person]]);
+    const data=await previewRestAttendance(hr,{workerId:person.id,originalDate:"2026-12-09"});
+    expect(data.state).toBe("future");
+    expect(mocks.punches).not.toHaveBeenCalled();
+  });
+  it("leaves missing attendance pending and credits only the replacement when work is subsequently established",async()=>{
+    mocks.db=fakeDb([[person],[settings],[],[],[],[],[]]);
+    const result=await requestRestMove(supervisor,{...future,approveAsSupervisor:true});
+    expect(result).toMatchObject({status:"pending",stage:"administration"});
+    const move=moves()[0].values;
+    expect(move.originalSnapshot.evidence.state).toBe("no_punches");
+    expect(affectedDays()).toEqual([]);
+    mocks.db=fakeDb([[move],[person],[settings],[],[],[move],[]]);
+    await expect(decideRestMove(hr,{...decision,id:move.id,reviewedEvidence:"no_punches"})).rejects.toThrow("قيد المراجعة");
+    expect(mocks.db.writes).toEqual([]);
+    mocks.punches.mockResolvedValue(observed());
+    mocks.db=fakeDb([[move],[person],[settings],[],[],[move],[],[]]);
+    await expect(decideRestMove(hr,{...decision,id:move.id,reviewedEvidence:"no_punches"})).rejects.toThrow("تغيّرت نتيجة");
+    expect(mocks.db.writes).toEqual([]);
+    mocks.db=fakeDb([[move],[person],[settings],[],[],[move],[],[],[],[{id:5}],[],[],[]]);
+    await expect(decideRestMove(hr,{...decision,id:move.id,reviewedEvidence:"worked"})).resolves.toMatchObject({status:"approved"});
+    expect(mocks.punches).toHaveBeenLastCalledWith([12],"2026-12-04","2026-12-04",{refresh:true});
+    expect(affectedDays()).toHaveLength(1);
+    expect(affectedDays()[0].values.date.toISOString().slice(0,10)).toBe(future.replacementDate);
+    expect(moves()[0].values.history.at(-1)).toMatchObject({compensation:true,evidence:{state:"worked"}});
+    expect(mocks.db.writes.find((w:any)=>w.values.action==="refresh_worker_balances").values.payload.dates).toEqual([future.replacementDate]);
+  });
+  it("prevents a second compensatory day even when the original remains a rest day",async()=>{
+    mocks.db=fakeDb([[person],[settings],[],[],[{...future,status:"approved"}]]);
+    await expect(requestRestMove(supervisor,{...future,replacementDate:"2027-01-21",approveAsSupervisor:true})).rejects.toThrow("سبق اعتماد بديل");
+    expect(mocks.db.writes).toEqual([]);
+  });
+  it("prevents approving a destination with attendance even without a matching shift",async()=>{
+    mocks.punches.mockResolvedValueOnce(observed()).mockResolvedValueOnce(observed([punch("check_in","2026-12-05T10:00")]));
+    const pending={...pendingMove(true),replacementDate:"2026-12-05"};
+    mocks.db=fakeDb([[pending],[person],[settings],[],[],[pending],[],[],[]]);
+    await expect(decideRestMove(hr,{...decision,reviewedEvidence:"worked"})).rejects.toThrow("حركة حضور");
+    expect(mocks.db.writes).toEqual([]);
   });
 });

@@ -107,6 +107,39 @@ export function reviewStatusLabel(status: string, language: Language) {
     ? pickCopy(language, statusLabels[status as ReviewStatus])
     : status;
 }
+export function restMoveLabel(state: string, language: Language) {
+  switch (state) {
+    case "supervisor":
+      return pickCopy(language, [
+        "بانتظار موافقة المشرف",
+        "Awaiting supervisor approval",
+        "نگران کی منظوری کا انتظار",
+      ]);
+    case "administration":
+      return pickCopy(language, [
+        "بانتظار الشؤون الإدارية",
+        "Awaiting administration",
+        "انتظامیہ کا انتظار",
+      ]);
+    case "approved":
+      return pickCopy(language, [
+        "نُقلت الراحة",
+        "Rest moved",
+        "آرام منتقل ہو گیا",
+      ]);
+    case "rejected":
+      return pickCopy(language, ["مرفوض", "Rejected", "مسترد"]);
+    default:
+      return pickCopy(language, ["قيد المراجعة", "Under review", "زیر جائزہ"]);
+  }
+}
+export function approveAndForwardLabel(language: Language) {
+  return pickCopy(language, [
+    "أوافق وأرسل للشؤون الإدارية",
+    "Approve and send to administration",
+    "منظور کر کے انتظامیہ کو بھیجیں",
+  ]);
+}
 /** Serialize a clock on the selected Riyadh operational day, including after midnight. */
 export function policyClockIso(workDate: string, clock: string) {
   const base = Date.parse(`${workDate}T00:00:00+03:00`);

@@ -40,6 +40,7 @@ import {
 } from "@/components/policies/policy-ui";
 import { useLanguage } from "@/lib/i18n";
 import { operationalDate } from "@shared/operational-day";
+import { addCalendarDays, sundayOf } from "@shared/weekly-schedule";
 import { trpc } from "@/lib/trpc";
 import { permits } from "@shared/access-control";
 import { normalizeDigits, formatDateTime } from "@shared/display-format";
@@ -824,7 +825,9 @@ export default function PolicyReviews() {
                   key={`${workerId ?? "all"}:${fromDate}:${toDate}`}
                   workerId={workerId}
                   fromDate={fromDate}
-                  toDate={toDate}
+                  toDate={toDate === operationalDate() && !new URLSearchParams(routeSearch).has("toDate")
+                    ? addCalendarDays(sundayOf(toDate), 6)
+                    : toDate}
                 />
               </TabsContent>
             </Tabs>

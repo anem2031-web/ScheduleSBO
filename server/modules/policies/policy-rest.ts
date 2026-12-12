@@ -13,37 +13,98 @@ import { shiftBounds } from "../shifts/shift-attendance.rules";
 import { requirePolicyRead, type PolicyActor } from "./policy-access";
 import { getEffectiveWorkerRestDaysByDate, isPolicySchemaMissing, policyContentHash, queuePolicyAction, requirePolicyDb, type PolicyClient } from "./policy-storage";
 import { getDb } from "../../shared/db";
+import { restEvidenceStates, requiresAttendanceReview, type RestEvidence, type RestEvidenceState } from "../../../shared/rest-attendance";
+import { readRestPunches, replacementHasAttendance, restAttendance } from "./rest-attendance";
 import { restImportWindow, isRestImportMove } from "./rest-import-window";
 
 const canRequestRest = (actor: PolicyActor) => ["admin", "hr_admin", "supervisor"].includes(actor.role) && hasPermission(actor, "schedule:update");
 const canDecideRest = (actor: PolicyActor) => ["admin", "hr_admin"].includes(actor.role) && hasPermission(actor, "schedule:approve");
-export type RestMoveInput = { workerId: number; originalDate: string; replacementDate: string; reason: string };
+export type RestMoveInput = {
+  workerId: number;
+  originalDate: string;
+  replacementDate: string;
+  reason: string;
+  approveAsSupervisor?: boolean;
+};
+type RestMove = typeof workPolicyRestMoves.$inferSelect;
+type ReviewStage = "supervisor" | "administration";
+type RestDecision = {
+  id: string; approved: boolean; reason: string; stage?: ReviewStage;
+  reviewedEvidence?: RestEvidenceState;
+};
 
-/** Validates planning dates without mutating them; next-week moves always await HR. */
+function supervisorApproval(move: RestMove) {
+  return move.history.find(event => event.action === "supervisor_approved" && Number.isInteger(event.actorId));
+}
+
+// Legacy pending requests have no recorded supervisor decision. Do not infer one from the creator.
+function reviewStage(move: RestMove): ReviewStage | null {
+  if (move.status !== "pending") return null;
+  return supervisorApproval(move) ? "administration" : "supervisor";
+}
+
+function canReviewStage(actor: PolicyActor, stage: ReviewStage) {
+  return stage === "supervisor"
+    ? actor.role === "supervisor" && canRequestRest(actor)
+    : canDecideRest(actor);
+}
+
+function latestEvidence(move: RestMove) {
+  const latest = move.history.slice().reverse().find(event => event.evidence)?.evidence;
+  return (latest ?? move.originalSnapshot.evidence ?? null) as RestEvidence | null;
+}
+
+function restReview(actor: PolicyActor, move: RestMove) {
+  const stage = reviewStage(move);
+  return {
+    evidence: latestEvidence(move),
+    stage,
+    canReview: stage !== null && canReviewStage(actor, stage) && supervisorApproval(move)?.actorId !== actor.id,
+  };
+}
+
+/** Validates planning dates without mutating them; any later week requires both decisions. */
 export function restMoveTiming(originalDate: string, replacementDate: string, today: string): "approved" | "pending" {
   if (![originalDate, replacementDate, today].every(isCalendarDate)) throw new TRPCError({ code: "BAD_REQUEST", message: "اختر تواريخ صحيحة لنقل الراحة" });
   const weekStart = sundayOf(today), weekEnd = addCalendarDays(weekStart, 6);
-  if (originalDate < today || originalDate > weekEnd) throw new TRPCError({ code: "BAD_REQUEST", message: "يوم الراحة الأصلي يجب أن يكون اليوم أو يومًا قادمًا داخل الأسبوع الحالي" });
+  if (originalDate > weekEnd || originalDate < "1000-01-01") throw new TRPCError({ code: "BAD_REQUEST", message: "اختر يوم راحة أصليًا حتى نهاية الأسبوع الحالي" });
   if (replacementDate < today || replacementDate === originalDate) throw new TRPCError({ code: "BAD_REQUEST", message: "اختر يومًا بديلًا مختلفًا لم ينتهِ" });
-  if (replacementDate >= weekStart && replacementDate <= weekEnd) return "approved";
-  if (replacementDate >= addCalendarDays(weekStart, 7) && replacementDate <= addCalendarDays(weekStart, 13)) return "pending";
-  throw new TRPCError({ code: "BAD_REQUEST", message: "نقل الراحة متاح داخل الأسبوع الحالي أو إلى الأسبوع القادم بموافقة الشؤون الإدارية" });
+  return originalDate > today && replacementDate <= weekEnd ? "approved" : "pending";
+}
+
+/** Query a single authorized day on demand. A preview never authorizes a write. */
+export async function previewRestAttendance(actor: PolicyActor, input: { workerId: number; originalDate: string }) {
+  if (!canRequestRest(actor) && !canDecideRest(actor))
+    throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية مراجعة طلب الراحة" });
+  await assertWorkerInScope(actor, input.workerId, input.originalDate);
+  const db = await requirePolicyDb();
+  const [person] = await db.select({ id: workers.id, employeeId: workers.employeeId }).from(workers).where(eq(workers.id, input.workerId));
+  if (!person) throw new TRPCError({ code: "NOT_FOUND", message: "العامل غير موجود" });
+  const source = await readRestPunches(person.id, input.originalDate, true);
+  return restAttendance(db, person, input.originalDate, source);
 }
 
 export async function listRestMoves(actor: PolicyActor, input: { workerId?: number; fromDate: string; toDate: string }) {
   requirePolicyRead(actor);
   const importWindow = restImportWindow(actor.role);
-  const base = { ready: false, items: [] as (typeof workPolicyRestMoves.$inferSelect & { name: string; employeeId: string })[], canRequest: canRequestRest(actor), canDecide: canDecideRest(actor), truncated: false };
+  const base = { ready: false, items: [] as (RestMove & ReturnType<typeof restReview> & { name: string; employeeId: string })[], canRequest: canRequestRest(actor), canDecide: canDecideRest(actor), truncated: false };
   const db = await getDb(); if (!db) return { ...base, importWindow };
   const ids = await getScopedWorkerIdsInRange(actor, input.fromDate, input.toDate);
-  if (input.workerId) await assertWorkerInScope(actor, input.workerId, input.fromDate);
+  if (input.workerId && ids && !ids.includes(input.workerId)) throw new TRPCError({ code: "FORBIDDEN", message: "العامل خارج نطاق صلاحيات حسابك" });
   if (ids && !ids.length) return { ...base, importWindow, ready: true };
   try {
     const rows = await db.select({ move: workPolicyRestMoves, name: workers.nameAr, employeeId: workers.employeeId }).from(workPolicyRestMoves).innerJoin(workers, eq(workers.id, workPolicyRestMoves.workerId)).where(and(
       sql`(${workPolicyRestMoves.originalDate} BETWEEN ${input.fromDate} AND ${input.toDate} OR ${workPolicyRestMoves.replacementDate} BETWEEN ${input.fromDate} AND ${input.toDate})`,
+      actor.role === "supervisor" ? sql`EXISTS (
+        SELECT 1 FROM ${supervisorAssignments}
+        WHERE ${supervisorAssignments.workerId} = ${workPolicyRestMoves.workerId}
+          AND ${supervisorAssignments.supervisorId} = ${actor.id}
+          AND ${supervisorAssignments.effectiveFrom} <= ${workPolicyRestMoves.originalDate}
+          AND (${supervisorAssignments.effectiveTo} IS NULL OR ${supervisorAssignments.effectiveTo} >= ${workPolicyRestMoves.originalDate})
+      )` : undefined,
       ids ? inArray(workPolicyRestMoves.workerId, ids) : undefined, input.workerId ? eq(workPolicyRestMoves.workerId, input.workerId) : undefined,
     )).orderBy(desc(workPolicyRestMoves.requestedAt)).limit(501);
-    return { ...base, importWindow, ready: true, items: rows.slice(0, 500).map(({ move, ...person }) => ({ ...move, ...person })), truncated: rows.length > 500 };
+    return { ...base, importWindow, ready: true, items: rows.slice(0, 500).map(({ move, ...person }) => ({ ...move, ...person, ...restReview(actor, move) })), truncated: rows.length > 500 };
   } catch (error) { if (isPolicySchemaMissing(error)) return { ...base, importWindow }; throw error; }
 }
 
@@ -57,6 +118,8 @@ async function restContext(tx: PolicyClient, workerId: number, originalDate: str
   const original = calendar.find((row) => dateOf(row.entry.date) === originalDate);
   const replacement = calendar.find((row) => dateOf(row.entry.date) === replacementDate);
   if (validate) {
+    if (person.hireDate && originalDate < dateOf(person.hireDate))
+      throw new TRPCError({ code: "CONFLICT", message: "تاريخ الراحة يسبق تاريخ التعيين" });
     if (original && /LEAVE|HOLIDAY/.test(original.code.toUpperCase())) throw new TRPCError({ code: "CONFLICT", message: "اليوم الأصلي إجازة أو عطلة؛ نقل الراحة لا يعدل الإجازات" });
     if (!policyCalendarRest(originalDate, restDays.get(originalDate), original?.code)) throw new TRPCError({ code: "CONFLICT", message: "اليوم الأصلي ليس يوم راحة للعامل" });
     if (replacement && /LEAVE|HOLIDAY/.test(replacement.code.toUpperCase())) throw new TRPCError({ code: "CONFLICT", message: "اليوم البديل إجازة أو عطلة معتمدة" });
@@ -73,20 +136,55 @@ async function administrativeRecipients(tx: PolicyClient, context: RestContext) 
   const centers = context.settings?.branch ? await tx.select({ id: branches.id }).from(branches).where(sql`CAST(${branches.id} AS CHAR) = ${context.settings.branch} OR ${branches.code} = ${context.settings.branch} OR ${branches.nameAr} = ${context.settings.branch}`) : [];
   return administrators.filter((person) => person.role === "admin" || !scopes.some((scope) => scope.userId === person.id) || scopes.some((scope) => scope.userId === person.id && scope.costCenterIds.some((id) => centers.some((center) => center.id === id)))).map((person) => person.id);
 }
-async function notifyRestMove(tx: PolicyClient, move: typeof workPolicyRestMoves.$inferSelect, context: RestContext, state: "pending" | "approved" | "rejected", extraSupervisors: number[] = []) {
-  const administrators = await administrativeRecipients(tx, context);
-  const links = state === "pending" ? [] : await tx.select({ id: supervisorAssignments.supervisorId }).from(supervisorAssignments).where(and(eq(supervisorAssignments.workerId, move.workerId), lte(supervisorAssignments.effectiveFrom, new Date(`${move.replacementDate > move.originalDate ? move.replacementDate : move.originalDate}T00:00:00Z`)), or(isNull(supervisorAssignments.effectiveTo), sql`${supervisorAssignments.effectiveTo} >= ${move.originalDate < move.replacementDate ? move.originalDate : move.replacementDate}`)));
-  const recipients = Array.from(new Set(state === "pending" ? administrators : [...administrators, move.requestedBy, ...links.map((link) => link.id), ...extraSupervisors]));
-  const title = state === "pending" ? "طلب نقل راحة للأسبوع القادم" : state === "approved" ? "اعتماد نقل يوم الراحة" : "رفض نقل يوم الراحة";
-  const message = `${context.person.nameAr} (${context.person.employeeId}): ${move.originalDate} ← ${move.replacementDate}. ${state === "pending" ? "بانتظار موافقة الشؤون الإدارية؛ الجدول لم يتغير." : state === "approved" ? "أصبح اليوم الأصلي يوم عمل عاديًا والبديل راحة؛ راجع جدولة الفترات والتغطية البديلة." : `لم يتغير الجدول. ${move.decisionNote ?? ""}`}`;
-  for (const recipientId of recipients) await queuePolicyAction({ workerId: move.workerId, workDate: move.originalDate, action: "notify_supervisor", eventKey: policyContentHash({ restMoveId: move.id, recipientId, state }), payload: { recipientId, title, message, actionUrl: `/workers/${move.workerId}`, restMoveId: move.id } }, tx);
+async function notifyRestMove(tx: PolicyClient, move: RestMove, context: RestContext, extraSupervisors: number[] = []) {
+  const stage = reviewStage(move);
+  const administrators = stage === "supervisor" ? [] : await administrativeRecipients(tx, context);
+  // For a distant replacement, supervisors who only worked between these two dates are unrelated.
+  const linkedOn = (date: string) => and(
+    lte(supervisorAssignments.effectiveFrom, new Date(`${date}T00:00:00Z`)),
+    or(isNull(supervisorAssignments.effectiveTo), sql`${supervisorAssignments.effectiveTo} >= ${date}`),
+  );
+  const links = stage === "administration" ? [] : await tx
+    .select({ id: supervisorAssignments.supervisorId }).from(supervisorAssignments)
+    .where(and(
+      eq(supervisorAssignments.workerId, move.workerId),
+      stage === "supervisor" ? linkedOn(move.originalDate) : or(linkedOn(move.originalDate), linkedOn(move.replacementDate)),
+    ));
+  const recipients = new Set([
+    ...administrators, ...links.map(link => link.id),
+    ...(stage ? [] : [move.requestedBy, ...extraSupervisors]),
+  ]);
+  const title = stage === "supervisor" ? "نقل راحة بانتظار موافقة المشرف"
+    : stage === "administration" ? "نقل راحة بانتظار اعتماد الشؤون الإدارية"
+    : move.status === "approved" ? "اعتماد نقل يوم الراحة" : "رفض نقل يوم الراحة";
+  const evidence = latestEvidence(move);
+  const detail = stage && evidence && requiresAttendanceReview(evidence.state)
+    ? "يحتاج الحضور إلى مراجعة البصمات أو تصحيح معتمد. لا يزال الطلب معلقًا."
+    : stage === "supervisor" ? "راجع الطلب قبل إحالته للشؤون الإدارية. الجدول لم يتغير."
+    : stage === "administration" ? "وافق المشرف وينتظر الطلب اعتماد الشؤون الإدارية. الجدول لم يتغير."
+    : move.status === "approved" ? (move.history.some(event => event.compensation === true)
+      ? "اعتُمدت الراحة البديلة مع حفظ سجل العمل في يوم الراحة الأصلي."
+      : "أصبح اليوم الأصلي يوم عمل عاديًا والبديل راحة. راجع جدولة الفترات والتغطية البديلة.")
+    : `لم يتغير الجدول. ${move.decisionNote ?? ""}`;
+  const message = `${context.person.nameAr} (${context.person.employeeId}) من ${move.originalDate} إلى ${move.replacementDate}. ${detail}`;
+  const actionUrl = stage
+    ? `/policy-reviews?tab=rest&workerId=${move.workerId}&fromDate=${move.originalDate}&toDate=${move.originalDate}`
+    : `/workers/${move.workerId}`;
+  for (const recipientId of recipients) await queuePolicyAction({
+    workerId: move.workerId, workDate: move.originalDate, action: "notify_supervisor",
+    eventKey: policyContentHash({ restMoveId: move.id, recipientId, state: stage ?? move.status }),
+    payload: { recipientId, title, message, actionUrl, restMoveId: move.id },
+  }, tx);
 }
 
-async function applyRestMove(tx: PolicyClient, move: typeof workPolicyRestMoves.$inferSelect, context: RestContext, actor: PolicyActor) {
-  const importing = isRestImportMove(restImportWindow(actor.role), move.originalDate, move.replacementDate);
+async function applyRestMove(tx: PolicyClient, move: typeof workPolicyRestMoves.$inferSelect, context: RestContext, actor: PolicyActor,
+  targetPunches: Awaited<ReturnType<typeof readRestPunches>>, compensation: boolean) {
+  const importing = move.replacementDate < operationalDate() && isRestImportMove(restImportWindow(actor.role), move.originalDate, move.replacementDate);
   if (move.replacementDate < operationalDate() && !importing) throw new TRPCError({ code: "CONFLICT", message: "انتهى اليوم البديل؛ اختر طلبًا جديدًا بتاريخ مناسب" });
   const assignments = await tx.select().from(shiftAssignments).where(and(eq(shiftAssignments.workerId, move.workerId), sql`${shiftAssignments.workDate} = ${move.replacementDate}`, inArray(shiftAssignments.status, ["planned", "confirmed", "completed"]))).for("update");
   if (assignments.some((row) => row.status === "completed" || (move.replacementDate === operationalDate() && shiftBounds(move.replacementDate, row).start <= Date.now()))) throw new TRPCError({ code: "CONFLICT", message: "بدأ دوام اليوم البديل أو اكتمل؛ اختر يومًا لم يبدأ دوامه" });
+  if (!importing && await replacementHasAttendance(tx, context.person, move.replacementDate, targetPunches))
+    throw new TRPCError({ code: "CONFLICT", message: "سُجلت حركة حضور في اليوم البديل. اختر يومًا آخر" });
   const periodIds = Array.from(new Set(assignments.map((assignment) => assignment.periodId)));
   if (periodIds.length) {
     const periods = await tx.select().from(schedulePeriods).where(inArray(schedulePeriods.id, periodIds));
@@ -96,7 +194,9 @@ async function applyRestMove(tx: PolicyClient, move: typeof workPolicyRestMoves.
     { code: "WORKDAY_OVERRIDE", nameAr: "يوم عمل بدل الراحة", nameEn: "Workday replacing moved rest", date: move.originalDate, previous: context.original },
     { code: "REST", nameAr: "راحة أسبوعية", nameEn: "Weekly rest", date: move.replacementDate, previous: context.replacement },
   ];
-  for (const type of types) {
+  // A compensatory day must not turn historical rest work into ordinary hours.
+  const affected = compensation ? types.filter(type => type.code === "REST") : types;
+  for (const type of affected) {
     await tx.insert(dayTypes).values({ code: type.code, nameAr: type.nameAr, nameEn: type.nameEn }).onDuplicateKeyUpdate({ set: { code: sql`${dayTypes.code}` } });
     const [dayType] = await tx.select().from(dayTypes).where(eq(dayTypes.code, type.code));
     const values = { workerId: move.workerId, date: new Date(`${type.date}T00:00:00Z`), dayTypeId: dayType.id, reason: `نقل الراحة #${move.id}: ${move.reason}`, approvedBy: actor.id, approvedAt: new Date() };
@@ -107,53 +207,119 @@ async function applyRestMove(tx: PolicyClient, move: typeof workPolicyRestMoves.
     await tx.update(shiftAssignments).set({ status: "cancelled", cancelReason: `راحة بديلة معتمدة: ${move.id}`, updatedBy: actor.id }).where(eq(shiftAssignments.id, assignment.id));
     await tx.insert(auditLogs).values({ entityType: "shift_assignment", entityId: assignment.id, action: "update", performedBy: actor.id, oldValues: JSON.stringify(assignment), newValues: JSON.stringify({ status: "cancelled", restMoveId: move.id }), reason: move.reason });
   }
-  await queuePolicyAction({ workerId: move.workerId, workDate: move.originalDate, action: "refresh_worker_balances", eventKey: policyContentHash({ action: "refresh_worker_balances", restMoveId: move.id }), payload: { workerId: move.workerId, dates: [move.originalDate, move.replacementDate], restMoveId: move.id } }, tx);
+  await queuePolicyAction({ workerId: move.workerId, workDate: move.originalDate, action: "refresh_worker_balances", eventKey: policyContentHash({ action: "refresh_worker_balances", restMoveId: move.id }), payload: { workerId: move.workerId, dates: affected.map(type => type.date), restMoveId: move.id } }, tx);
   return assignments.map((assignment) => assignment.supervisorId);
 }
 
 export async function requestRestMove(actor: PolicyActor, input: RestMoveInput) {
   if (!canRequestRest(actor)) throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية نقل الراحة" });
-  const importMove = isRestImportMove(restImportWindow(actor.role), input.originalDate, input.replacementDate);
+  const importMove = input.replacementDate < operationalDate() && isRestImportMove(restImportWindow(actor.role), input.originalDate, input.replacementDate);
   const status = importMove ? "approved" : restMoveTiming(input.originalDate, input.replacementDate, operationalDate());
+  if (input.approveAsSupervisor && !canReviewStage(actor, "supervisor"))
+    throw new TRPCError({ code: "FORBIDDEN", message: "الموافقة الأولى لمشرف العامل فقط" });
+  if (input.approveAsSupervisor && status !== "pending")
+    throw new TRPCError({ code: "CONFLICT", message: "تغيّر أسبوع النقل. حدّث الصفحة وراجع التاريخ قبل الحفظ" });
   await assertWorkerInScope(actor, input.workerId, input.originalDate);
   const db = await requirePolicyDb();
+  const [source, target] = importMove ? [null, null] : await Promise.all([
+    readRestPunches(input.workerId, input.originalDate, true),
+    status === "approved" ? readRestPunches(input.workerId, input.replacementDate, true) : null,
+  ]);
   return db.transaction(async (tx) => {
     // Context locks the worker, serializing all its rest moves and schedule writes.
     const context = await restContext(tx, input.workerId, input.originalDate, input.replacementDate);
     const existing = await tx.select().from(workPolicyRestMoves).where(and(eq(workPolicyRestMoves.workerId, input.workerId), inArray(workPolicyRestMoves.status, ["pending", "approved"]))).for("update");
+    if (existing.some(move => move.status === "approved" && move.originalDate === input.originalDate))
+      throw new TRPCError({ code: "CONFLICT", message: "سبق اعتماد بديل ليوم الراحة الأصلي" });
     const pending = existing.find((move) => move.status === "pending" && [move.originalDate, move.replacementDate].some((date) => [input.originalDate, input.replacementDate].includes(date)));
     if (pending) {
-      if (pending.originalDate === input.originalDate && pending.replacementDate === input.replacementDate) return { id: pending.id, status: pending.status };
+      if (pending.originalDate === input.originalDate && pending.replacementDate === input.replacementDate) return { id: pending.id, status: pending.status, stage: reviewStage(pending), duplicate: true };
       throw new TRPCError({ code: "CONFLICT", message: "يوجد طلب نقل راحة معلق يتداخل مع أحد اليومين" });
     }
     const id = randomUUID(), now = new Date();
-    const values = { id, workerId: input.workerId, originalDate: input.originalDate, replacementDate: input.replacementDate, status, reason: input.reason.trim(), requestedBy: actor.id, requestedAt: now, decidedBy: status === "approved" ? actor.id : null, decidedAt: status === "approved" ? now : null, decisionNote: importMove ? "استثناء إدخال مؤقت للأدمن لأسبوع 6–12 ديسمبر 2026" : status === "approved" ? "نقل الراحة داخل الأسبوع الحالي من صلاحية المشرف" : null, originalSnapshot: { original: context.original ?? null, replacement: context.replacement ?? null, originalRestDay: context.restDays.get(input.originalDate) ?? null, replacementRestDay: context.restDays.get(input.replacementDate) ?? null }, history: [{ action: "requested", actorId: actor.id, status, at: now.toISOString(), reason: input.reason.trim() }] };
+    if (!importMove && restMoveTiming(input.originalDate, input.replacementDate, operationalDate(now)) !== status)
+      throw new TRPCError({ code: "CONFLICT", message: "تغيّر اليوم الوظيفي. حدّث الطلب قبل الحفظ" });
+    const evidence = importMove ? null : await restAttendance(tx, context.person, input.originalDate, source);
+    const event = { actorId: actor.id, at: now.toISOString(), reason: input.reason.trim(), evidence };
+    const values: RestMove = {
+      id, workerId: input.workerId, originalDate: input.originalDate, replacementDate: input.replacementDate,
+      status, reason: event.reason, requestedBy: actor.id, requestedAt: now,
+      decidedBy: status === "approved" ? actor.id : null,
+      decidedAt: status === "approved" ? now : null,
+      decisionNote: importMove ? "استثناء إدخال مؤقت للأدمن لأسبوع 6–12 ديسمبر 2026"
+        : status === "approved" ? "نقل الراحة داخل الأسبوع الحالي من صلاحية المشرف" : null,
+      originalSnapshot: {
+        evidence,
+        original: context.original ?? null, replacement: context.replacement ?? null,
+        originalRestDay: context.restDays.get(input.originalDate) ?? null,
+        replacementRestDay: context.restDays.get(input.replacementDate) ?? null,
+      },
+      history: [
+        { ...event, action: "requested", status },
+        ...(input.approveAsSupervisor ? [{ ...event, action: "supervisor_approved" }] : []),
+      ],
+    };
     await tx.insert(workPolicyRestMoves).values(values);
-    const supervisors = status === "approved" ? await applyRestMove(tx, values, context, actor) : [];
+    const supervisors = status === "approved" ? await applyRestMove(tx, values, context, actor, target, false) : [];
     await tx.insert(auditLogs).values({ entityType: "policy_rest_move", entityId: input.workerId, action: "create", performedBy: actor.id, newValues: JSON.stringify(values), reason: input.reason.trim() });
-    await notifyRestMove(tx, values, context, status, supervisors);
-    return { id, status };
+    await notifyRestMove(tx, values, context, supervisors);
+    return { id, status, stage: reviewStage(values), duplicate: false };
   });
 }
 
-export async function decideRestMove(actor: PolicyActor, input: { id: string; approved: boolean; reason: string }) {
-  if (!canDecideRest(actor)) throw new TRPCError({ code: "FORBIDDEN", message: "نقل الراحة إلى الأسبوع القادم يحتاج موافقة الشؤون الإدارية" });
+export async function decideRestMove(actor: PolicyActor, input: RestDecision) {
+  const stage = input.stage ?? "administration";
+  if (!canReviewStage(actor, stage))
+    throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية اتخاذ القرار في هذه المرحلة" });
   const db = await requirePolicyDb();
   const [snapshot] = await db.select().from(workPolicyRestMoves).where(eq(workPolicyRestMoves.id, input.id));
   if (!snapshot) throw new TRPCError({ code: "NOT_FOUND", message: "طلب نقل الراحة غير موجود" });
   await assertWorkerInScope(actor, snapshot.workerId, snapshot.originalDate);
+  const [source, target] = !input.approved ? [null, null] : await Promise.all([
+    readRestPunches(snapshot.workerId, snapshot.originalDate, true),
+    stage === "administration" ? readRestPunches(snapshot.workerId, snapshot.replacementDate, true) : null,
+  ]);
   return db.transaction(async (tx) => {
+    // Lock the worker before the request, in the same order as requestRestMove.
     const context = await restContext(tx, snapshot.workerId, snapshot.originalDate, snapshot.replacementDate, input.approved);
     const [move] = await tx.select().from(workPolicyRestMoves).where(eq(workPolicyRestMoves.id, input.id)).for("update");
-    if (!move || move.status !== "pending") throw new TRPCError({ code: "CONFLICT", message: "تم التعامل مع طلب نقل الراحة؛ حدّث الصفحة" });
-    const now = new Date(), status = input.approved ? "approved" : "rejected";
-    const next = { status, decidedBy: actor.id, decidedAt: now, decisionNote: input.reason.trim(), history: [...move.history, { action: status, actorId: actor.id, at: now.toISOString(), reason: input.reason.trim() }] };
+    if (!move || move.status !== "pending")
+      throw new TRPCError({ code: "CONFLICT", message: "تم التعامل مع طلب نقل الراحة. حدّث الصفحة" });
+    if (reviewStage(move) !== stage)
+      throw new TRPCError({ code: "CONFLICT", message: reviewStage(move) === "supervisor"
+        ? "ينتظر الطلب موافقة المشرف أولًا" : "سبق أن وافق المشرف. الطلب بانتظار الشؤون الإدارية" });
+    if (supervisorApproval(move)?.actorId === actor.id)
+      throw new TRPCError({ code: "FORBIDDEN", message: "يجب أن يصدر الاعتماد النهائي من شخص آخر" });
+    const now = new Date();
+    if (input.approved && move.replacementDate < operationalDate(now))
+      throw new TRPCError({ code: "CONFLICT", message: "انتهى يوم الراحة البديل. اختر تاريخًا جديدًا" });
+    const evidence = input.approved ? await restAttendance(tx, context.person, move.originalDate, source) : null;
+    const compensation = !!evidence && evidence.state !== "future";
+    if (evidence && compensation && input.reviewedEvidence !== evidence.state)
+      throw new TRPCError({ code: "CONFLICT", message: "تغيّرت نتيجة التحقق من الحضور. حدّث البصمات وراجعها قبل الموافقة" });
+    if (stage === "administration" && evidence && requiresAttendanceReview(evidence.state))
+      throw new TRPCError({ code: "CONFLICT", message: "الطلب قيد المراجعة حتى تكتمل البصمات أو يُعتمد تصحيح الحضور" });
+    const forward = input.approved && stage === "supervisor";
+    const status = forward ? "pending" : input.approved ? "approved" : "rejected";
+    const event = {
+      action: forward ? "supervisor_approved" : status,
+      stage, actorId: actor.id, at: now.toISOString(), reason: input.reason.trim(), evidence,
+      compensation,
+    };
+    const next = {
+      status, history: [...move.history, event],
+      ...(forward ? {} : { decidedBy: actor.id, decidedAt: now, decisionNote: event.reason }),
+    };
     const resolved = { ...move, ...next };
-    const supervisors = input.approved ? await applyRestMove(tx, resolved, context, actor) : [];
+    const supervisors = status === "approved" ? await applyRestMove(tx, resolved, context, actor, target, compensation) : [];
     await tx.update(workPolicyRestMoves).set(next).where(eq(workPolicyRestMoves.id, move.id));
-    await tx.insert(auditLogs).values({ entityType: "policy_rest_move", entityId: move.workerId, action: input.approved ? "approve" : "reject", performedBy: actor.id, oldValues: JSON.stringify(move), newValues: JSON.stringify(resolved), reason: input.reason.trim() });
-    await notifyRestMove(tx, resolved, context, status, supervisors);
-    return { id: move.id, status };
+    await tx.insert(auditLogs).values({
+      entityType: "policy_rest_move", entityId: move.workerId,
+      action: forward ? "update" : input.approved ? "approve" : "reject",
+      performedBy: actor.id, oldValues: JSON.stringify(move), newValues: JSON.stringify(resolved), reason: event.reason,
+    });
+    await notifyRestMove(tx, resolved, context, supervisors);
+    return { id: move.id, status, stage: reviewStage(resolved) };
   });
 }
 
@@ -161,7 +327,8 @@ const day = z.string().refine(isCalendarDate, "اختر تاريخًا صحيح�
 const reason = z.string().trim().min(3, "اكتب سبب نقل الراحة أو قرار المراجعة").max(2000);
 const safe = async <T>(work: () => Promise<T>): Promise<T> => { try { return await work(); } catch (error) { if (isPolicySchemaMissing(error)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "أكمل ترحيل جداول مركز السياسات ونقل الراحة أولًا" }); throw error; } };
 export const policyRestRouter = router({
+  evidence: protectedProcedure.input(z.object({ workerId: z.number().int().positive(), originalDate: day })).query(({ ctx, input }) => safe(() => previewRestAttendance(ctx.user, input))),
   list: protectedProcedure.input(z.object({ workerId: z.number().int().positive().optional(), fromDate: day, toDate: day }).refine((value) => value.toDate >= value.fromDate && value.toDate <= addCalendarDays(value.fromDate, 366), "اختر مدة صحيحة لا تزيد على سنة")).query(({ ctx, input }) => listRestMoves(ctx.user, input)),
-  request: protectedProcedure.input(z.object({ workerId: z.number().int().positive(), originalDate: day, replacementDate: day, reason })).mutation(({ ctx, input }) => safe(() => requestRestMove(ctx.user, input))),
-  decide: protectedProcedure.input(z.object({ id: z.string().uuid(), approved: z.boolean(), reason })).mutation(({ ctx, input }) => safe(() => decideRestMove(ctx.user, input))),
+  request: protectedProcedure.input(z.object({ workerId: z.number().int().positive(), originalDate: day, replacementDate: day, reason, approveAsSupervisor: z.boolean().optional() })).mutation(({ ctx, input }) => safe(() => requestRestMove(ctx.user, input))),
+  decide: protectedProcedure.input(z.object({ id: z.string().uuid(), approved: z.boolean(), reason, stage: z.enum(["supervisor", "administration"]).optional(), reviewedEvidence: z.enum(restEvidenceStates).optional() })).mutation(({ ctx, input }) => safe(() => decideRestMove(ctx.user, input))),
 });
