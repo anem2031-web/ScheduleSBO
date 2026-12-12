@@ -96,8 +96,21 @@ export async function explainPolicyReview(actor: PolicyActor, input: { id: strin
   });
 }
 
-export type PolicyResolution = "confirmed" | "excused" | "unauthorized_absence" | "corrected";
-export type PolicyResolutionInput = { id: string; decision: PolicyResolution; reason: string; checkInTime?: string; checkOutTime?: string };
+export type PolicyResolution = "confirmed" | "excused" | "unauthorized_absence" | "corrected" | "refer_overtime" | "refer_salary";
+export type PolicyResolutionInput = { id: string; decision: PolicyResolution; reason: string; issueHash?: string; checkInTime?: string; checkOutTime?: string };
+
+export function reviewTransition(row: Pick<PolicyReviewItem,"kind"|"status"|"issueHash">, input: PolicyResolutionInput) {
+  const breakCase = ["break_second", "break_unplanned", "break_excess"].includes(row.kind);
+  const settling = breakCase && row.status === "awaiting_settlement";
+  if (!settling && row.status !== "awaiting_hr")
+    throw new TRPCError({code:"CONFLICT", message:"الحالة لم تصل إلى المراجعة الإدارية أو سبق حسمها؛ حدّث القائمة"});
+  if (breakCase && row.issueHash !== input.issueHash)
+    throw new TRPCError({code:"CONFLICT",message:"تغيرت بيانات الاستراحة. حدّث القائمة وراجع البصمات."});
+  if (settling ? !["excused","refer_overtime","refer_salary"].includes(input.decision) :
+      breakCase ? !["confirmed","excused"].includes(input.decision) : input.decision.startsWith("refer_"))
+    throw new TRPCError({code:"BAD_REQUEST",message:"الإجراء غير متاح لهذه المرحلة"});
+  return breakCase && input.decision === "confirmed" ? "awaiting_settlement" : "resolved";
+}
 
 function validatedCorrectionTimes(input: PolicyResolutionInput, workDate: string) {
   const checkInTime = input.checkInTime ? new Date(input.checkInTime) : undefined;
@@ -147,7 +160,8 @@ export async function resolvePolicyReview(actor: PolicyActor, input: PolicyResol
     // Same lock order as evaluations: worker, then review; avoids a worker/review deadlock.
     await tx.select({ id: workers.id }).from(workers).where(eq(workers.id, snapshot.workerId)).for("update");
     const [row] = await tx.select().from(workPolicyReviews).where(eq(workPolicyReviews.id, input.id)).for("update");
-    if (!row || row.status !== "awaiting_hr") throw new TRPCError({ code: "CONFLICT", message: "الحالة لم تصل إلى المراجعة الإدارية أو سبق حسمها؛ حدّث القائمة" });
+    if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "الحالة غير موجودة" });
+    const status = reviewTransition(row,input);
     let correction: Record<string, unknown> | undefined;
     if (input.decision === "corrected") correction = await applyAdministrativeCorrection(tx, actor, row, input);
     else if (input.decision === "unauthorized_absence") {
@@ -161,10 +175,10 @@ export async function resolvePolicyReview(actor: PolicyActor, input: PolicyResol
       const calendar = await tx.select({ code: dayTypes.code }).from(workerCalendar).innerJoin(dayTypes, eq(dayTypes.id, workerCalendar.dayTypeId)).where(and(eq(workerCalendar.workerId, row.workerId), sql`${workerCalendar.date} = ${row.workDate}`, isNotNull(workerCalendar.approvedAt)));
       if (!calendar.some((entry) => entry.code.toUpperCase().includes("LEAVE"))) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "سجّل الإجازة المعتمدة أولًا، ثم اعتمد تفسير الحالة" });
     }
-    const next = { status: "resolved", resolution: input.decision, resolutionNote: input.reason.trim(), resolvedBy: actor.id, resolvedAt: new Date(), updatedAt: new Date() };
+    const next = { status, resolution: input.decision, resolutionNote: input.reason.trim(), resolvedBy: actor.id, resolvedAt: new Date(), updatedAt: new Date() };
     await tx.update(workPolicyReviews).set(next).where(eq(workPolicyReviews.id, row.id));
     const resolutionEventId = randomUUID();
-    await tx.insert(workPolicyReviewEvents).values({ id: resolutionEventId, reviewId: row.id, actorId: actor.id, action: "resolved", beforeSnapshot: { ...row }, afterSnapshot: { ...next, ...(correction ? { correction } : {}) }, reason: input.reason.trim() });
+    await tx.insert(workPolicyReviewEvents).values({ id: resolutionEventId, reviewId: row.id, actorId: actor.id, action: status, beforeSnapshot: { ...row }, afterSnapshot: { ...next, ...(correction ? { correction } : {}) }, reason: input.reason.trim() });
     if (["corrected", "unauthorized_absence", "excused"].includes(input.decision)) await queuePolicyAction({ workerId: row.workerId, workDate: row.workDate, action: "refresh_worker_balances", eventKey: policyContentHash({ action: "refresh_worker_balances", reviewId: row.id, resolutionEventId, decision: input.decision }), payload: { workerId: row.workerId, dates: [row.workDate], reviewId: row.id, resolutionEventId, decision: input.decision } }, tx);
     return { success: true, ...(correction ? { correction } : {}) };
   });

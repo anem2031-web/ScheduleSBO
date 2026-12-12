@@ -8,7 +8,7 @@ import * as db from "./workers.repository";
 import { workerBiometricRouter } from "./worker-biometric.router";
 import { revisedDailyLimit } from "./work-budget";
 import { administrativeRole } from "../../../shared/policy-scheduling";
-import { addCalendarDays, riyadhToday } from "../../../shared/weekly-schedule";
+import { addCalendarDays } from "../../../shared/weekly-schedule";
 import { operationalDate } from "../../../shared/operational-day";
 import { normalizeWorkerDuty } from "../../../shared/worker-duty";
 import { getNameTranslationAttempt, getNameTranslationConfiguration, scheduleWorkerNameTranslation } from "../translations/worker-name-translation";

@@ -162,6 +162,21 @@ beforeEach(() => {
 });
 
 describe("Policy read-model integration preserves evidence, decisions and effective dates", () => {
+  it("proposes work only after approval and a complete linked scan, and removes it on a late break pair", async () => {
+    mocks.tables.shift_assignments = [period(1,day,"07:00","16:30",540)];
+    mocks.evidence.items = morningPunches().filter(p => p.eventType.startsWith("check_"));
+    const readPeriod = async () => (await evaluateWorkersForRange([12],day,day,closed())).get(12)!.get(day)!.result.periods[0];
+    expect((await readPeriod()).breakWorkCandidateMinutes).toBe(0);
+    mocks.tables.shift_assignments[0].status = "confirmed";
+    expect(await readPeriod()).toMatchObject({breakWorkCandidateMinutes:30,paidBreakMinutes:30,
+      breakWorkEvidenceIds:["a-in","a-out"],actualMinutes:540,status:"completed",supervisorId:5});
+    mocks.evidence.linkedEmployeeIds = [];
+    expect((await readPeriod()).breakWorkCandidateMinutes).toBe(0);
+    mocks.evidence.linkedEmployeeIds = ["1012"];
+    mocks.evidence.items = morningPunches();
+    expect(await readPeriod()).toMatchObject({breakWorkCandidateMinutes:0,paidBreakMinutes:30,actualMinutes:540});
+    expect(mocks.writes).not.toHaveBeenCalled();
+  });
   it("uses the stored net target for ten gross hours with a worker-specific 45-minute break without subtracting it twice", async () => {
     mocks.tables.worker_schedule_settings[0] = {
       workerId: 12,

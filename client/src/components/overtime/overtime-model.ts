@@ -28,7 +28,7 @@ export type OvertimeRow = {
   employeeId: string;
   workDate: string;
   kind: "planned" | "actual";
-  settlementPart?: "planned" | "overrun";
+  settlementPart?: "planned" | "overrun" | "break_work";
   minutes: number;
   extraStart: string | null;
   extraEnd: string | null;
@@ -274,7 +274,9 @@ export function overtimeRows(data: OvertimeList | undefined): OvertimeRow[] {
     reopened: false,
     requiresApprovalReason: false,
     reason:
-      candidate.settlementPart === "planned"
+      candidate.settlementPart === "break_work"
+        ? "العمل خلال الاستراحة المعتمدة — بانتظار تحقق المشرف"
+        : candidate.settlementPart === "planned"
         ? "مراجعة الزيادة المخططة التي أثبتتها بصمة الانصراف"
         : candidate.settlementPart === "overrun"
           ? "مراجعة زيادة فعلية تجاوزت الخطة بعد خصم الاستراحة"

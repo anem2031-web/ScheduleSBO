@@ -44,6 +44,7 @@ const periodSchema = z.object({
   endTime: clock,
   breakMinutes: z.number().int().min(0).max(120).default(0),
   supervisorId: z.number().int().positive().nullable().optional(),
+  approvedSchedule: z.boolean().optional(),
   role: z.enum(["morning", "evening"]).optional(),
   regularMinutes: z.number().min(0).max(1440).optional(),
 });
@@ -128,6 +129,8 @@ export type PolicyIssueKind =
   | "late"
   | "early"
   | "break_excess"
+  | "break_second"
+  | "break_unplanned"
   | "break_issue";
 export type PolicyIssue = {
   code: string;
@@ -150,6 +153,10 @@ export type PolicyPeriodResult = ShiftAttendanceView & {
   overtimeMinutes: number;
   deductedBreakMinutes: number;
   expectedBreakMinutes: number;
+  observedBreakMinutes: number;
+  paidBreakMinutes: number;
+  breakWorkCandidateMinutes: number;
+  breakWorkEvidenceIds: string[];
   breakExcessMinutes: number;
   countedLateMinutes: number;
   countedEarlyMinutes: number;
@@ -256,34 +263,15 @@ export function calculatePolicyDay(
           baseRequiredMinutes,
           rules.breakMinutes,
         );
-  // A full-day morning assignment owns the daily break even while the soon-to-be-cancelled evening still exists.
-  const fullMorning =
-    ordered.find((period) => period.id === takeover?.morningPeriodId) ??
-    ordered.find(
-      (period) =>
-        period.role === "morning" &&
-        (period.regularMinutes ??
-          durations.get(period.id)! - period.breakMinutes) >=
-          baseRequiredMinutes &&
-        durations.get(period.id)! >= baseRequiredMinutes + rules.breakMinutes &&
-        baseRequiredMinutes > 0,
-    );
-  const evening = ordered.filter((period) => period.role === "evening");
-  const declaredBreaks = ordered.filter((period) => period.breakMinutes > 0);
-  const breakOwner =
-    fullMorning ??
-    evening.at(-1) ??
-    declaredBreaks.at(-1) ??
-    (ordered.length === 1 &&
-    durations.get(ordered[0].id)! >= baseRequiredMinutes + rules.breakMinutes
-      ? ordered[0]
-      : undefined);
+  // The saved allocation (including an explicit zero) belongs to this shift.
+  // A reserve evening shift cannot claim the full morning's break again.
   const expectedBreaks = new Map(
     ordered.map((period) => [
       period.id,
-      period.id === breakOwner?.id ? rules.breakMinutes : 0,
+      takeover?.backupEveningPeriodIds.includes(period.id) ? 0 : period.breakMinutes,
     ]),
   );
+  const primaryBreak = ordered.find(p => !excluded(p.id) && expectedBreaks.get(p.id)! > 0);
   let budget = input.requiredMinutes;
   const quotas = new Map<number, number>();
   for (const period of ordered) {
@@ -440,6 +428,10 @@ export function calculatePolicyDay(
       overtimeMinutes: 0,
       deductedBreakMinutes: isExcluded ? 0 : breaks.deductedMinutes,
       expectedBreakMinutes: isExcluded ? 0 : expectedBreaks.get(period.id)!,
+      observedBreakMinutes: isExcluded || breaks.issues.length ? 0 : breaks.observedMinutes,
+      paidBreakMinutes: 0,
+      breakWorkCandidateMinutes: 0,
+      breakWorkEvidenceIds: [],
       breakExcessMinutes: 0,
       countedLateMinutes: 0,
       countedEarlyMinutes: 0,
@@ -560,7 +552,23 @@ export function calculatePolicyDay(
     base.overtimeMinutes = minutePrecision(
       Math.max(0, base.actualMinutes - base.regularMinutes),
     );
-    base.breakExcessMinutes = breaks.excessMinutes;
+    const allowed = base.expectedBreakMinutes;
+    if (allowed > 0 && !isTakeoverBackup) {
+      const payable = Math.min(allowed, Math.floor(ordinaryElapsed));
+      if (period.id === primaryBreak?.id || breaks.issues.includes("missing_break_movements"))
+        base.paidBreakMinutes = payable;
+      else if (!breaks.issues.length && breaks.observedMinutes > 0)
+        addIssue({
+          code: "second_scheduled_break", kind: "break_second", periodId: period.id,
+          minutes: payable, note: "استراحة ثانية مجدولة في اليوم نفسه. تحتاج اعتماد الشؤون الإدارية قبل احتسابها مدفوعة.",
+        });
+    }
+    if (!allowed && !breaks.issues.length && breaks.observedMinutes > 0) {
+      addIssue({
+        code: "unscheduled_break", kind: "break_unplanned", periodId: period.id,
+        minutes: breaks.observedMinutes, note: "استراحة في فترة لم يعتمد مشرفها استراحة. يلزم التفسير قبل التسوية.",
+      });
+    } else if (!breaks.issues.length) base.breakExcessMinutes = breaks.excessMinutes;
     if (period.id === takeover?.morningPeriodId) {
       remainingBackupQuota = Math.max(0, requiredMinutes - base.regularMinutes);
       morningCheckout = actualEnd;
@@ -631,6 +639,8 @@ export function calculatePolicyDay(
     period.countedBreakExcessMinutes = breakExcessMinutes
       ? period.breakExcessMinutes
       : 0;
+    if (!breakExcessMinutes && period.breakExcessMinutes > 0)
+      period.paidBreakMinutes += period.breakExcessMinutes;
     if (period.countedLateMinutes)
       addIssue({
         code: "late",
@@ -745,6 +755,36 @@ export function calculatePolicyDay(
   const completedPresence = periods.some(
     (period) => !period.excluded && period.actualMinutes !== null,
   );
+  // No break punches alone are never proof of work. A complete linked
+  // biometric scan and a matching pair are prerequisites for supervisor review.
+  if (input.biometricComplete && input.biometricAvailable &&
+      !missingAttendance && !matched.unmatchedPunches &&
+      !issues.some(issue => issue.kind === "break_unplanned" ||
+        (issue.kind === "break_issue" && issue.code !== "missing_break_movements"))) {
+    for (const p of periods) {
+      if (p.excluded || p.isTakeoverBackup || !p.expectedBreakMinutes ||
+          ordered.find(row => row.id === p.id)?.approvedSchedule === false ||
+          p.actualMinutes === null || !p.checkInUtc || !p.checkOutUtc ||
+          p.issues.length !== 1 || p.issues[0] !== "missing_break_movements" ||
+          p.countedLateMinutes || p.countedEarlyMinutes || p.observedBreakMinutes > 0 ||
+          p.actualMinutes <= 0) continue;
+      const raw = input.punches.filter(event =>
+        (event.eventType === "check_in" && Date.parse(event.eventTimeUtc) === Date.parse(p.checkInUtc!)) ||
+        (event.eventType === "check_out" && Date.parse(event.eventTimeUtc) === Date.parse(p.checkOutUtc!)));
+      if (raw.length !== 2 || new Set(raw.map(event => event.eventType)).size !== 2 ||
+          input.punches.some(event => event.eventType.startsWith("break_") &&
+            Date.parse(event.eventTimeUtc) >= Date.parse(p.checkInUtc!) &&
+            Date.parse(event.eventTimeUtc) <= Date.parse(p.checkOutUtc!))) continue;
+      p.breakWorkCandidateMinutes = p.expectedBreakMinutes;
+      p.breakWorkEvidenceIds = raw.map(event => event.id).sort();
+      // Attendance itself is complete. Only the work claim needs verification.
+      p.status = "completed";
+      p.issues = [];
+      const issue = issues.findIndex(i => i.periodId === p.id && i.code === "missing_break_movements");
+      if (issue >= 0) issues.splice(issue, 1);
+      trace.push(`الوردية ${p.id}: يلزم تأكيد المشرف لاستمرار العمل خلال الاستراحة قبل اعتماد ${p.expectedBreakMinutes} دقيقة إضافية.`);
+    }
+  }
   return {
     workDate: input.workDate,
     requiredMinutes: minutePrecision(requiredMinutes),

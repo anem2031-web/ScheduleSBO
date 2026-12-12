@@ -10,7 +10,7 @@ export async function policyAttendanceView<T extends {id:number;workerId:number;
     const key=row.attendanceDate instanceof Date?row.attendanceDate.toISOString().slice(0,7):String(row.attendanceDate).slice(0,7);
     months.set(key,[...(months.get(key)??[]),i]);
   }
-  for(const [month,indexes] of months){
+  for(const indexes of months.values()){
     const dates=indexes.map(index=>rows[index].attendanceDate instanceof Date?(rows[index].attendanceDate as Date).toISOString().slice(0,10):String(rows[index].attendanceDate).slice(0,10)).sort();
     const evaluations=await evaluateWorkersForRange(Array.from(new Set(indexes.map(index=>rows[index].workerId))),dates[0],dates.at(-1)!);
     for(const index of indexes){

@@ -96,6 +96,18 @@ const data = (
 });
 
 describe("overtime page business presentation", () => {
+  it("separates break work from the shift overrun and requires a supervisor reason", () => {
+    const rows = overtimeRows(data([], [
+      candidate({attendanceId:null, settlementPart:"break_work",minutes:30,totalMinutes:30}),
+      candidate({attendanceId:null, settlementPart:"overrun"}),
+    ]));
+    expect(new Set(rows.map(r=>r.key)).size).toBe(2);
+    const worked = rows.find(r=>r.settlementPart==="break_work")!;
+    expect(worked.reason).toContain("العمل خلال الاستراحة المعتمدة");
+    expect(worked.minutes).toBe(30);
+    expect(overtimeNoteRequired(worked,true)).toBe(true);
+    expect(overtimeNoteRequired(worked,false)).toBe(true);
+  });
   it("distinguishes the 04:30 opening from the next-day 04:30 closing", () => {
     expect(clockRange("04:30", "10:00")).toBe("04:30 — 10:00");
     expect(clockRange("16:00", "04:30")).toBe("16:00 — 04:30 (+1)");

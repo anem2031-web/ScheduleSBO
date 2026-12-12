@@ -69,7 +69,6 @@ export function buildDailyRows(
   calendar: CalendarRow[] = [],
   absences: Map<number, ApprovedAbsence> = new Map(),
 ) {
-  const weekday = new Date(date + "T00:00:00Z").getUTCDay();
   return workerRows.map((worker) => {
     const records = punches
       .filter((row) => row.workerId === worker.id)

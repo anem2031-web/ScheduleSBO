@@ -19,10 +19,14 @@ export interface ShiftAttendanceView {
   isTakeoverBackup?: boolean;
   takeoverState?: null | "awaiting_morning_checkout" | "released_with_remaining" | "cancel_recommended";
   regularQuotaMinutes?: number;
+  observedBreakMinutes?: number;
+  breakExcessMinutes?: number;
+  breakWorkCandidateMinutes?: number;
 }
 
 export interface ShiftOvertimeView {
   id: number;
+  workedBreak?: boolean;
   kind: "planned" | "actual";
   status: "pending_supervisor" | "pending_hr" | "approved" | "rejected" | "reopened" | "pending";
   requestedMinutes: number;

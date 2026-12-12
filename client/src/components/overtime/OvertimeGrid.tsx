@@ -153,7 +153,9 @@ export function OvertimeGrid({
                         {clockRange(row.extraStart, row.extraEnd)}
                       </bdi>
                       <div className="mt-1 text-muted-foreground">
-                        {row.kind === "planned" ? text("مخططة", "Planned", "منصوبہ بند") : text("فعلية", "Actual", "حقیقی")} ·{" "}
+                        {row.settlementPart === "break_work"
+                          ? text("العمل خلال الاستراحة المعتمدة", "Worked through a paid break", "منظور شدہ وقفے میں کام")
+                          : row.kind === "planned" ? text("مخططة", "Planned", "منصوبہ بند") : text("فعلية", "Actual", "حقیقی")} ·{" "}
                         {durationLabel(row.minutes, language)}
                       </div>
                     </td>

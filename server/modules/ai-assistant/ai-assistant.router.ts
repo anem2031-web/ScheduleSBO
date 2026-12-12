@@ -1,7 +1,7 @@
 import { router, protectedProcedure } from "../../_core/trpc";
 import { getDb } from "../../shared/db";
 import { createAuditLog } from "../../shared/audit";
-import { workers, incentives, schedules, attendance, evaluations } from "../../../drizzle/schema";
+import { workers, incentives, attendance, evaluations } from "../../../drizzle/schema";
 import { eq, and, gte, lte, sum, avg, count } from "drizzle-orm";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -95,7 +95,7 @@ export const aiAssistantRouter = router({
       departmentId: z.number().optional(),
       period: z.enum(["week", "month", "quarter", "year"]),
     }))
-    .query(async ({ input, ctx }) => {
+    .query(async ({ input }) => {
       try {
         const db = await getDb();
         if (!db) throw new Error("Database not available");
@@ -177,7 +177,7 @@ ${JSON.stringify(performanceData, null, 2)}
       workerId: z.number().optional(),
       departmentId: z.number().optional(),
     }))
-    .query(async ({ input, ctx }) => {
+    .query(async ({ input }) => {
       try {
         const db = await getDb();
         if (!db) throw new Error("Database not available");
@@ -309,7 +309,7 @@ ${JSON.stringify(reportData, null, 2)}
    * الحصول على رؤى ذكية
    */
   getInsights: protectedProcedure
-    .query(async ({ ctx }) => {
+    .query(async () => {
       try {
         const db = await getDb();
         if (!db) throw new Error("Database not available");

@@ -8,7 +8,6 @@ import { eq, and } from "drizzle-orm";
 import {
   schedules,
   shifts,
-  workerCalendar,
   operatingPeriods,
 } from "../../../drizzle/schema";
 
@@ -1029,7 +1028,7 @@ export const schedulesRouter = router({
         const weekEndDate = new Date(input.weekStartDate);
         weekEndDate.setUTCDate(weekEndDate.getUTCDate() + 6);
 
-        const result = await db.insert(schedules).values({
+        await db.insert(schedules).values({
           departmentId: input.departmentId,
           weekStartDate: input.weekStartDate,
           weekEndDate: weekEndDate,
@@ -1188,7 +1187,7 @@ export const schedulesRouter = router({
    */
   getPeriodStatus: protectedProcedure
     .input(z.object({ periodDate: z.date() }))
-    .query(async ({ ctx, input }) => {
+    .query(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new Error("Database not available");
 

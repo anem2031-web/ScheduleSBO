@@ -20,7 +20,7 @@ export const translationsRouter = router({
         language: z.enum(["ar", "en", "ur"]).optional(),
       })
     )
-    .query(async ({ ctx, input }) => {
+    .query(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 

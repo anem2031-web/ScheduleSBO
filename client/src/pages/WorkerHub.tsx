@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { DashboardLayout } from "@/components/DashboardLayout";
@@ -33,13 +33,10 @@ import {
 } from "@/components/ui/select";
 import {
   ArrowRight,
-  CalendarDays,
-  CalendarX2,
   Check,
   Clock3,
   Edit,
   Loader2,
-  Trash2,
   User,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -444,6 +441,10 @@ function WorkerTimelineCard({
                     <dd>{minutesToHoursLabel(value.actualMinutes, language)}</dd>
                     <dt className="text-muted-foreground">{text("المعتمد من الحضور", "Approved attendance", "منظور شدہ حاضری")}</dt>
                     <dd>{value.approvedMinutes == null ? "—" : minutesToHoursLabel(value.approvedMinutes, language)}</dd>
+                    <dt className="text-muted-foreground">{text("الاستراحات المدفوعة", "Paid breaks", "بااجرت وقفے")}</dt>
+                    <dd>{minutesToHoursLabel(value.paidBreakMinutes, language)}</dd>
+                    <dt className="font-semibold">{text("الإجمالي مع الاستراحات المدفوعة", "Total including paid breaks", "بااجرت وقفوں سمیت کل")}</dt>
+                    <dd className="font-semibold">{value.approvedMinutes == null ? "—" : minutesToHoursLabel(value.approvedMinutes + value.paidBreakMinutes, language)}</dd>
                     <dt className="font-semibold">{text("المتاح للجدولة", "Available to schedule", "شیڈول کے لیے دستیاب")}</dt>
                     <dd
                       className={

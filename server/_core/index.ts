@@ -53,7 +53,7 @@ async function startServer() {
   // registerOAuthRoutes(app); // [LOCAL AUTH] معطّلة — لا يوجد OAuth خارجي
   
   // Scheduled tasks endpoints
-  app.post("/api/scheduled/daily-lockdown", async (req, res) => {
+  app.post("/api/scheduled/daily-lockdown", async (_req, res) => {
     try {
       const result = await handleDailyLockdownCallback();
       res.json(result);

@@ -6,6 +6,7 @@ import { getDb } from "../../shared/db";
 import { evaluateWorkersForRange } from "./policy-evaluation";
 import { getPolicyForDate, isPolicySchemaMissing, recordEvaluation } from "./policy-storage";
 import { dispatchPolicyActions } from "./policy-actions";
+import { queueBreakWork } from "../overtime/overtime.service";
 
 let running=false;
 export async function runPolicyCycle(){
@@ -18,7 +19,17 @@ export async function runPolicyCycle(){
     const people=await db.select({id:workers.id}).from(workers).where(eq(workers.isActive,true));
     for(let offset=0;offset<people.length;offset+=40){
       const evaluations=await evaluateWorkersForRange(people.slice(offset,offset+40).map(row=>row.id),from,today);
-      for(const [workerId,days] of evaluations)for(const [workDate,evaluation] of days)await recordEvaluation({workerId,workDate,policyVersionId:evaluation.policy.id,input:{...evaluation.input},result:{...evaluation.result}});
+      for (const [workerId,days] of evaluations) for (const [workDate,evaluation] of days) {
+        const observation = {workerId, workDate, policyVersionId:evaluation.policy.id, input:{...evaluation.input}, result:{...evaluation.result}};
+        if (!evaluation.result.periods.some(p => p.breakWorkCandidateMinutes > 0)) {
+          await recordEvaluation(observation);
+          continue;
+        }
+        await db.transaction(async tx => {
+          const saved = await recordEvaluation(observation, tx);
+          if (saved.changed) await queueBreakWork(tx, workerId, evaluation);
+        });
+      }
     }
   }catch(error){if(!isPolicySchemaMissing(error))console.error("[Policy Center] Evaluation cycle failed",error instanceof Error?error.name:"unknown");}
   finally{

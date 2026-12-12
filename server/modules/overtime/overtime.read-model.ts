@@ -20,6 +20,7 @@ export async function readShiftsOvertime(
       value: {
         id: item.id,
         kind: item.overtimeKind,
+        ...(item.settlementPart === "break_work" && {workedBreak:true}),
         status:
           item.status === "approved" || item.status === "paid"
             ? "approved"

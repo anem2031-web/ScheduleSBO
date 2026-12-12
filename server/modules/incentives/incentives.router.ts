@@ -219,7 +219,7 @@ export const incentivesRouter = router({
   /**
    * الحصول على الحوافز المعلقة
    */
-  getPendingIncentives: protectedProcedure.query(async ({ ctx }) => {
+  getPendingIncentives: protectedProcedure.query(async () => {
     const db = await getDb();
     if (!db) throw new Error("Database not available");
 
@@ -284,7 +284,7 @@ export const incentivesRouter = router({
    */
   getWorkerIncentives: protectedProcedure
     .input(z.object({ workerId: z.number() }))
-    .query(async ({ ctx, input }) => {
+    .query(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new Error("Database not available");
 
@@ -296,7 +296,7 @@ export const incentivesRouter = router({
    */
   calculateWorkerTotal: protectedProcedure
     .input(z.object({ workerId: z.number() }))
-    .query(async ({ ctx, input }) => {
+    .query(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new Error("Database not available");
 

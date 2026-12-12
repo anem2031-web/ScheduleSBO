@@ -313,13 +313,14 @@ export async function evaluateWorkersForRange(
             (absences.get(person.id)?.excusedMinutesByDate.get(date) ?? 0),
         ),
         baseRequiredMinutes: required.get(date) ?? 0,
-        approvedOvertimePeriodIds: approvedOvertime
+        approvedOvertimePeriodIds: [...new Set(approvedOvertime
           .filter(
-            (row) => row.workerId === person.id && row.assignmentId !== null,
+            (row) => row.workerId === person.id && inDay.some(a => a.id === row.assignmentId),
           )
-          .map((row) => row.assignmentId!),
+          .map((row) => row.assignmentId!))],
         periods: inDay.map((row) => ({
           id: row.id,
+          approvedSchedule: row.status === "confirmed" || row.status === "completed",
           startTime: row.startTime,
           endTime: row.endTime,
           breakMinutes: row.breakMinutes,

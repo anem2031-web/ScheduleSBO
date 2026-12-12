@@ -50,6 +50,7 @@ import {
   assertPolicyOperationalInterval,
   policyIntervalWorkMinutes,
   deriveMorningTakeover,
+  hasSecondBreakAllocation,
   takeoverBackupPair,
 } from "../../../shared/work-policy";
 import {
@@ -655,16 +656,16 @@ export async function saveWeeklyCells(
           );
         proposed.push(candidate);
       }
-      const breaks = proposed
+      const committed = proposed
         .filter(
           (a) =>
             a.workerId === cell.workerId &&
             a.workDate === cell.workDate &&
             !backupIds.has(a.id),
-        )
-        .reduce((sum, a) => sum + (a.breakMinutes ?? 0), 0);
-      if (breaks > effectiveBreak)
-        fail(`إجمالي الراحة اليومية ${effectiveBreak} دقيقة فقط`, "CONFLICT");
+        );
+      const breaks = committed.reduce((sum, a) => sum + (a.breakMinutes ?? 0), 0);
+      if (breaks > effectiveBreak && !(policy && hasSecondBreakAllocation(committed, effectiveBreak)))
+        fail("تُحدد استراحة واحدة لكل من الفترتين الصباحية والمسائية، وتخضع الثانية للمراجعة الإدارية", "CONFLICT");
       const allowed = Array.isArray(config.allowedShifts)
         ? config.allowedShifts.map(String)
         : [];

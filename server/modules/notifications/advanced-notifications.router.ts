@@ -1,7 +1,7 @@
 import { router, protectedProcedure } from "../../_core/trpc";
 import { getDb } from "../../shared/db";
 import { createAuditLog } from "../../shared/audit";
-import { notifications, auditLogs, users } from "../../../drizzle/schema";
+import { notifications, users } from "../../../drizzle/schema";
 import { eq, and } from "drizzle-orm";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -27,7 +27,7 @@ export const advancedNotificationsRouter = router({
         const db = await getDb();
         if (!db) throw new Error("Database not available");
 
-        const notification = await db.insert(notifications).values({
+        await db.insert(notifications).values({
           userId: input.userId,
           title: input.title,
           message: input.message,
@@ -100,7 +100,7 @@ export const advancedNotificationsRouter = router({
     .input(z.object({
       notificationId: z.number(),
     }))
-    .mutation(async ({ input, ctx }) => {
+    .mutation(async ({ input }) => {
       try {
         const db = await getDb();
         if (!db) throw new Error("Database not available");
@@ -131,7 +131,7 @@ export const advancedNotificationsRouter = router({
       scheduleId: z.number(),
       weekEndDate: z.string(),
     }))
-    .mutation(async ({ input, ctx }) => {
+    .mutation(async ({ input }) => {
       try {
         const db = await getDb();
         if (!db) throw new Error("Database not available");
@@ -164,7 +164,7 @@ export const advancedNotificationsRouter = router({
       workerId: z.number(),
       reason: z.string(),
     }))
-    .mutation(async ({ input, ctx }) => {
+    .mutation(async ({ input }) => {
       try {
         const db = await getDb();
         if (!db) throw new Error("Database not available");
@@ -198,7 +198,7 @@ export const advancedNotificationsRouter = router({
       amount: z.number(),
       status: z.enum(["approved", "rejected"]),
     }))
-    .mutation(async ({ input, ctx }) => {
+    .mutation(async ({ input }) => {
       try {
         const db = await getDb();
         if (!db) throw new Error("Database not available");
@@ -233,7 +233,7 @@ export const advancedNotificationsRouter = router({
       workerId: z.number(),
       hours: z.number(),
     }))
-    .mutation(async ({ input, ctx }) => {
+    .mutation(async ({ input }) => {
       try {
         const db = await getDb();
         if (!db) throw new Error("Database not available");
@@ -266,7 +266,7 @@ export const advancedNotificationsRouter = router({
       month: z.string(),
       year: z.number(),
     }))
-    .mutation(async ({ input, ctx }) => {
+    .mutation(async ({ input }) => {
       try {
         const db = await getDb();
         if (!db) throw new Error("Database not available");

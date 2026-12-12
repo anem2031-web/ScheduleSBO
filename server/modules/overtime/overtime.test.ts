@@ -11,6 +11,7 @@ vi.mock("../policies/policy-storage", () => ({
   getPolicyForDate: vi.fn(),
   getEffectiveWorkerBreakMinutesByDate: vi.fn(),
   policyContentHash: (value: unknown) => JSON.stringify(value),
+  reviewEvidenceHash: (issues: unknown[], policyId: number, period: unknown) => JSON.stringify([issues,policyId,period]),
   getEffectiveWorkerMinutesByDate: async () => new Map([["2026-10-18", 180]]),
 }));
 vi.mock("../policies/policy-evaluation", () => ({
@@ -38,6 +39,8 @@ import {
 } from "./overtime.rules";
 import {
   approvedAttendanceForRange,
+  attendanceCreditsForRange,
+  queueBreakWork,
   createOvertime,
   decideOvertime,
   listOvertime,
@@ -59,6 +62,8 @@ import {
   getEffectiveWorkerBreakMinutesByDate,
 } from "../policies/policy-storage";
 import { evaluateWorkersForRange } from "../policies/policy-evaluation";
+import { calculatePolicyDay } from "../policies/policy-engine";
+import { settlementEvidence } from "./actual-settlement";
 
 const admin = { id: 1, role: "admin", name: "الأدمن" };
 const supervisor = { id: 12, role: "supervisor", name: "مشرف الصباح" };
@@ -188,6 +193,90 @@ beforeEach(() => {
   );
 });
 
+describe("worked paid break workflow", () => {
+  const day = "2026-10-18";
+  const shift = {...assignment, status:"confirmed",breakMinutes:30,plannedMinutes:210};
+  const result = calculatePolicyDay({
+    workDate:day,requiredMinutes:210,periods:[{...shift,startTime:"06:00",endTime:"10:00"}],
+    biometricAvailable:true,biometricComplete:true,punches:[
+      {id:"i",eventType:"check_in",eventTimeUtc:day+"T06:00:00+03:00"},
+      {id:"o",eventType:"check_out",eventTimeUtc:day+"T10:00:00+03:00"},
+    ],
+  });
+  const evaluation = {result} as any;
+  const forDay = (value = evaluation) => new Map([[21,new Map([[day,value]])]]);
+  const actual = {...request,overtimeKind:"actual",reviewStatus:"pending",hours:"0.50"};
+  const event = {...sourceEvent,performedBy:0,newValues:JSON.stringify({
+    stage:"request_created",sourceSnapshot:source,origin:"actual_settlement",
+    settlementPart:"break_work",evidenceFingerprint:settlementEvidence(evaluation,11)?.breakFingerprint,
+  })};
+  it("queues a pending request and one supervisor notification across repeated cycles", async()=>{
+    const writes = mockDatabase([],[
+      [shift],[center],[{name:"المشرف"}],[],[{id:2}],
+      [shift],[center],[{name:"المشرف"}],[actual],[event],
+    ]);
+    const db = await getDb();
+    await db!.transaction(async tx=>{
+      await queueBreakWork(tx,21,evaluation);
+      await queueBreakWork(tx,21,evaluation);
+    });
+    const rows=writes.filter(w=>w.table===overtimes);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].values).toMatchObject({hours:"0.50",status:"pending",reviewStatus:"pending",requestedBy:null,assignmentId:11});
+    expect(writes.filter(w=>w.table===notifications).map(w=>w.values.userId)).toEqual([12]);
+    expect(writes.filter(w=>w.table===auditLogs).map(w=>JSON.parse(w.values.newValues).settlementPart)).toEqual(["break_work"]);
+  });
+  it("requires the assigned supervisor's explicit verification before HR approval",async()=>{
+    vi.mocked(evaluateWorkersForRange).mockResolvedValue(forDay());
+    const decision = {id:5,approved:true,note:"تحققت من استمرار العمل"};
+    const stage=()=>mockDatabase([actual],[[actual],[shift],[event]]);
+    const blocked=stage();
+    await expect(reviewOvertime(supervisor,decision)).rejects.toThrow("استمرار العمل");
+    expect(blocked).toEqual([]);
+    stage();
+    await expect(reviewOvertime(admin,{...decision,confirmedBreakWork:true})).rejects.toMatchObject({code:"FORBIDDEN"});
+    const reviewed = stage();
+    await reviewOvertime(supervisor,{...decision,confirmedBreakWork:true});
+    const updated={...actual,...reviewed.find(w=>w.table===overtimes)!.values};
+    expect(updated).toMatchObject({status:"pending",reviewStatus:"approved",reviewedBy:12});
+    const reviewEvent=reviewed.find(w=>w.table===auditLogs)!.values;
+    const final=()=>mockDatabase([updated],[[{id:21}],[updated],[event,reviewEvent],[shift]]);
+    const saved=final();
+    await decideOvertime(admin,decision);
+    expect(saved.find(w=>w.table===overtimes)?.values.status).toBe("approved");
+    expect(saved.some(w=>w.table===shiftAssignments)).toBe(false);
+    const stale=final();
+    vi.mocked(evaluateWorkersForRange).mockResolvedValue(forDay({result:{...result,periods:[{...result.periods[0],breakWorkCandidateMinutes:0}]}}));
+    await expect(decideOvertime(admin,decision)).rejects.toMatchObject({code:"CONFLICT"});
+    expect(stale).toEqual([]);
+  });
+  it("rejects without attestation or changes to the official schedule",async()=>{
+    const writes=mockDatabase([actual],[[actual],[shift],[event]]);
+    await reviewOvertime(supervisor,{id:5,approved:false,note:"أخذ استراحة دون تسجيل"});
+    expect(writes.find(w=>w.table===overtimes)?.values.status).toBe("rejected");
+    expect(writes.some(w=>w.table===shiftAssignments)).toBe(false);
+  });
+  it.each([0,1,2])("counts regular paid time plus at most one approved break for %i matches",async count=>{
+    const rows=Array.from({length:count},(_,i)=>({...actual,id:i+5,status:"approved",reviewStatus:"approved"}));
+    const responses:any[][]=[[],[shift],rows,rows.map(r=>({...event,entityId:r.id}))];
+    vi.mocked(getDb).mockResolvedValue({select:()=>builder(responses.shift()??[])} as any);
+    vi.mocked(evaluateWorkersForRange).mockResolvedValue(forDay());
+    const credits=await attendanceCreditsForRange(21,day,day);
+    expect(credits.paidBreaks.get(day)).toBe(30);
+    expect(credits.approved.get(day)! + credits.paidBreaks.get(day)!).toBe(count ? 270 : 240);
+  });
+  it.each(["pending","stale","approved"])("credits a second paid break only on an exact HR decision (%s)",async state=>{
+    const second = {...result.periods[0],id:12,paidBreakMinutes:0,breakWorkCandidateMinutes:0};
+    const issue = {kind:"break_second",periodId:12,minutes:30};
+    const evaluation = {policy:{id:3},result:{...result,actualMinutes:540,regularMinutes:540,issues:[issue],periods:[result.periods[0],second]}};
+    const decision = {kind:issue.kind,periodId:12,workDate:day,issueHash:JSON.stringify([[issue],state==="stale"?2:3,second])};
+    const responses:any[][]=[[],[],[],state==="pending"?[]:[decision]];
+    vi.mocked(getDb).mockResolvedValue({select:()=>builder(responses.shift()??[])} as any);
+    vi.mocked(evaluateWorkersForRange).mockResolvedValue(forDay(evaluation));
+    const credits=await attendanceCreditsForRange(21,day,day);
+    expect(credits.approved.get(day)! + credits.paidBreaks.get(day)!).toBe(state==="approved"?600:570);
+  });
+});
 describe("overtime accounting against the official period", () => {
   it("counts only ordinary work plus actually approved settlements, never the planned excess twice",async()=>{
     const day="2026-10-18";

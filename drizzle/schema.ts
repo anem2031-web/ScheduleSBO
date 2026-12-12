@@ -16,8 +16,6 @@ import {
   longtext,
   index,
   uniqueIndex,
-  unique,
-  foreignKey,
   primaryKey,
 } from "drizzle-orm/mysql-core";
 

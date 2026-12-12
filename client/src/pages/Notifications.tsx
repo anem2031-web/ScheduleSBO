@@ -13,7 +13,6 @@ import {
   Info,
   CheckCircle,
 } from "lucide-react";
-import { trpc } from "@/lib/trpc";
 import { formatDateTime, normalizeDigits } from "@shared/display-format";
 
 const timestampOptions: Intl.DateTimeFormatOptions = {

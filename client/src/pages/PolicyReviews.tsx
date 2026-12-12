@@ -48,7 +48,8 @@ import { toast } from "sonner";
 
 type ReviewItem =
   inferRouterOutputs<AppRouter>["policies"]["reviews"]["items"][number];
-type Decision = "confirmed" | "excused" | "unauthorized_absence" | "corrected";
+type Decision = "confirmed" | "excused" | "unauthorized_absence" | "corrected" | "refer_overtime" | "refer_salary";
+const isBreakCase = (kind: string) => ["break_excess","break_second","break_unplanned"].includes(kind);
 const selectClass =
   "h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
 const PAGE_SIZE = 20;
@@ -107,7 +108,7 @@ export default function PolicyReviews() {
     initializedCase.current = null;
   }, [entry]);
   const validRange = Boolean(fromDate && toDate && fromDate <= toDate);
-  const activeKind = tab === "reports" ? reportKind : kind;
+  const activeKind = tab === "breaks" ? "all" : tab === "reports" ? reportKind : kind;
   const reportLabel = (value: PolicyReportKind) =>
     value === "break_issue"
       ? text("مشكلات الاستراحة", "Break issues", "وقفے کے مسائل")
@@ -119,11 +120,11 @@ export default function PolicyReviews() {
       fromDate,
       toDate,
       kind: activeKind === "all" ? undefined : activeKind,
-      status: status === "all" ? undefined : status,
+      status: tab === "breaks" ? "awaiting_settlement" : status === "all" ? undefined : status,
       workerId,
     },
     {
-      enabled: allowed && (tab === "cases" || tab === "reports") && validRange,
+      enabled: allowed && (tab === "cases" || tab === "reports" || tab === "breaks") && validRange,
       retry: false,
     },
   );
@@ -232,12 +233,12 @@ export default function PolicyReviews() {
     setDecision(
       selected.kind === "missing_punch"
         ? "corrected"
-        : selected.kind === "possible_absence"
+        : selected.kind === "possible_absence" || isBreakCase(selected.kind)
           ? ""
           : "confirmed",
     );
   }, [selected]);
-  const actionable = selected?.status === "awaiting_hr";
+  const actionable = selected?.status === "awaiting_hr" || selected?.status === "awaiting_settlement";
   const canExplain = Boolean(
     query.data?.canExplain && selected?.status === "awaiting_explanation",
   );
@@ -245,12 +246,18 @@ export default function PolicyReviews() {
   const decisionLabel = (value: string) =>
     (
       ({
-        confirmed: text(
+        refer_salary: text("إحالة لمراجعة الخصم من الراتب","Refer for payroll review","تنخواہ کی کٹوتی کے جائزے کے لیے بھیجیں"),
+        refer_overtime: text("إحالة لتسوية رصيد الإضافي","Refer to overtime balance review","اضافی وقت کے تصفیے کے لیے بھیجیں"),
+        confirmed: selected && isBreakCase(selected.kind)
+          ? text("رفض وإحالة لتسوية الاستراحات","Reject and refer for settlement","مسترد کریں اور تصفیے کے لیے بھیجیں")
+          : text(
           "تأكيد الحالة",
           "Confirm the finding",
           "نتیجے کی تصدیق",
         ),
-        excused: text("قبول المبرر", "Accept justification", "جواز قبول کریں"),
+        excused: selected && isBreakCase(selected.kind)
+          ? text("اعتماد المدة مدفوعة", "Approve as paid time", "بااجرت منظوری")
+          : text("قبول المبرر", "Accept justification", "جواز قبول کریں"),
         unauthorized_absence: text(
           "غياب بدون إذن",
           "Unauthorized absence",
@@ -274,13 +281,15 @@ export default function PolicyReviews() {
     setDecision(
       row.kind === "missing_punch"
         ? "corrected"
-        : row.kind === "possible_absence"
+        : row.kind === "possible_absence" || isBreakCase(row.kind)
           ? ""
           : "confirmed",
     );
   };
   const decisionOptions: Decision[] =
-    selected?.kind === "missing_punch"
+    selected?.status === "awaiting_settlement"
+      ? ["excused","refer_overtime","refer_salary"]
+      : selected?.kind === "missing_punch"
       ? ["corrected"]
       : selected?.kind === "possible_absence"
         ? ["unauthorized_absence", "corrected", "excused"]
@@ -300,6 +309,7 @@ export default function PolicyReviews() {
       try {
         resolve.mutate({
           id: selected.id,
+          issueHash: selected.issueHash,
           decision,
           reason: reason.trim(),
           ...(decision === "corrected"
@@ -362,7 +372,7 @@ export default function PolicyReviews() {
               }}
             />
           </div>
-          {tab !== "reports" && (
+          {tab !== "reports" && tab !== "breaks" && (
             <div className="space-y-2">
               <Label htmlFor="review-kind">
                 {text("نوع الحالة", "Case type", "کیس کی قسم")}
@@ -387,7 +397,7 @@ export default function PolicyReviews() {
               </select>
             </div>
           )}
-          <div className="space-y-2">
+          {tab !== "breaks" && <div className="space-y-2">
             <Label htmlFor="review-status">
               {text("الحالة", "Status", "حیثیت")}
             </Label>
@@ -409,7 +419,7 @@ export default function PolicyReviews() {
                 </option>
               ))}
             </select>
-          </div>
+          </div>}
           <div className="space-y-2 sm:col-span-2 lg:col-span-4">
             <Label htmlFor="review-search">
               {text(
@@ -613,7 +623,7 @@ export default function PolicyReviews() {
                         }
                         onClick={() => openCase(row)}
                       >
-                        {query.data?.canResolve && row.status === "awaiting_hr"
+                        {query.data?.canResolve && (row.status === "awaiting_hr" || row.status === "awaiting_settlement")
                           ? text("مراجعة الحالة", "Review case", "کیس کا جائزہ")
                           : query.data?.canExplain &&
                               row.status === "awaiting_explanation"
@@ -677,7 +687,7 @@ export default function PolicyReviews() {
               "آپ کی وضاحت درکار ہے",
             )}
           </h1>
-          {allowed && (tab === "cases" || tab === "reports") && (
+          {allowed && (tab === "cases" || tab === "reports" || tab === "breaks") && (
             <Button
               variant="outline"
               disabled={query.isFetching || !validRange}
@@ -743,6 +753,7 @@ export default function PolicyReviews() {
                   value === "cases" ||
                   value === "reports" ||
                   value === "departures" ||
+                  value === "breaks" ||
                   value === "rest"
                 ) {
                   setTab(value);
@@ -752,7 +763,10 @@ export default function PolicyReviews() {
               dir={language === "en" ? "ltr" : "rtl"}
               className="gap-5"
             >
-              <TabsList className="grid h-auto w-full grid-cols-2 rounded-xl p-1 sm:grid-cols-4">
+              <TabsList className="grid h-auto w-full grid-cols-2 rounded-xl p-1 sm:grid-cols-5">
+                <TabsTrigger className="min-h-11 whitespace-normal px-2 text-center" value="breaks">
+                  {text("تسوية الاستراحات","Break settlements","وقفوں کا تصفیہ")}
+                </TabsTrigger>
                 <TabsTrigger
                   className="min-h-11 whitespace-normal px-2 text-center"
                   value="cases"
@@ -782,6 +796,13 @@ export default function PolicyReviews() {
                   {text("التقارير", "Reports", "رپورٹیں")}
                 </TabsTrigger>
               </TabsList>
+              <TabsContent value="breaks" className="space-y-5">
+                <p className="text-sm text-muted-foreground">{text(
+                  "المدد المرفوضة بانتظار التسوية. الإحالة تسجّل القرار للمراجعة ولا تخصم تلقائيًا من الراتب أو الإضافي.",
+                  "Rejected breaks awaiting settlement. Referrals record a decision for review without automatic deductions.",
+                  "مسترد وقفے تصفیے کے منتظر ہیں۔ حوالہ دینے سے خودکار کٹوتی نہیں ہوتی۔")}</p>
+                {reviewContent}
+              </TabsContent>
               <TabsContent value="cases" className="space-y-5">
                 {reviewContent}
               </TabsContent>
@@ -960,6 +981,7 @@ export default function PolicyReviews() {
                                       "Supervisor explanation",
                                       "سپروائزر کی وضاحت",
                                     ),
+                                    awaiting_settlement: text("إحالة لتسوية الاستراحة","Referred for settlement","تصفیے کے لیے بھیجا گیا"),
                                     resolved: text(
                                       "قرار الشؤون الإدارية",
                                       "Administration decision",
@@ -1026,7 +1048,7 @@ export default function PolicyReviews() {
                               setDecision(e.target.value as Decision | "")
                             }
                           >
-                            {selected.kind === "possible_absence" && (
+                            {(selected.kind === "possible_absence" || isBreakCase(selected.kind)) && (
                               <option value="">
                                 {text(
                                   "اختر الإجراء بعد التحقق",

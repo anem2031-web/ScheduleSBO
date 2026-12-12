@@ -4,7 +4,7 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -1653,7 +1653,7 @@ export function WeeklyBoard() {
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor={`break-${i}`}>
-                      {text("راحة", "Break", "وقفہ")}
+                      {text("استراحة مدفوعة", "Paid break", "بااجرت وقفہ")}
                     </Label>
                     <select
                       id={`break-${i}`}
@@ -1697,6 +1697,9 @@ export function WeeklyBoard() {
                           </option>
                         )}
                     </select>
+                    {!!interval.breakMinutes && <p className="text-xs text-muted-foreground">
+                      {text("الاستراحة الثانية في اليوم تُراجع إداريًا", "A second break requires administrative review", "دوسرے وقفے کے لیے انتظامی جائزہ ضروری ہے")}
+                    </p>}
                   </div>
                   <Button
                     size="icon"

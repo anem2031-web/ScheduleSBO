@@ -78,9 +78,9 @@ const policyDescriptions: {
   {
     title: ["الاستراحة والفوارق", "Breaks and differences", "وقفے اور فرق"],
     body: [
-      "استراحة يومية واحدة. قصرها لا يمنح إضافيًا، وزيادتها لا تمدد نهاية الدوام. السماح مستقل للتأخير والخروج المبكر وزيادة الاستراحة.",
-      "One daily break. A shorter break does not create overtime, and a longer one does not extend the shift. Each difference has its own grace allowance.",
-      "ایک روزانہ وقفہ۔ کم وقفہ اضافی وقت نہیں بنتا اور زیادہ وقفہ شفٹ کا اختتام نہیں بڑھاتا۔ ہر فرق کی رعایت الگ ہے۔",
+      "تتبع الاستراحة المدفوعة الفترة المحددة في الجدول. تُراجع الثانية إداريًا. أخذ جزء منها يحسب استراحة كاملة، والعمل طوالها يخضع للتبرير واعتماد الإضافي.",
+      "Paid breaks belong to their scheduled shift. Administration reviews a second break. A partial break counts in full. Working through it requires overtime approval.",
+      "بااجرت وقفہ مقررہ شفٹ کے لیے ہے۔ دوسرے وقفے کا انتظامیہ جائزہ لے گی۔ جزوی وقفہ پورا شمار ہوگا اور پورے وقفے میں کام کی منظوری ضروری ہے۔",
     ],
   },
   {

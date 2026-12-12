@@ -47,7 +47,6 @@ export function SimpleCatalogCard({
   updateMutation,
   deleteMutation,
   idField,
-  invalidateKey,
 }: {
   title: string;
   description: string;
@@ -56,7 +55,6 @@ export function SimpleCatalogCard({
   updateMutation: any;
   deleteMutation: any;
   idField: string;
-  invalidateKey: string;
 }) {
   const { language } = useLanguage();
   const text = setupManagementText[language];

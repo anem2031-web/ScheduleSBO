@@ -3,9 +3,8 @@ import * as repo from "./assignments.repository";
 import * as schedRepo from "./schedules.repository";
 import * as assignSvc from "./assignments.service";
 import { approvedAbsenceForRange, permissionOverlapMinutes } from "../leaves/approved-absence";
-import { approvedAttendanceForRange } from "../overtime/overtime.service";
+import { attendanceCreditsForRange } from "../overtime/overtime.service";
 import { getEffectiveWorkerMinutes, getEffectiveWorkerMinutesByDate, getEffectiveWorkerRestDaysByDate, workerPolicyHoursState } from "../policies/policy-storage";
-import { evaluateWorkersForRange } from "../policies/policy-evaluation";
 import { reconstructWorkerDuty } from "../../../shared/worker-duty";
 import { policyCalendarRest, latestDatedEntries } from "../../../shared/policy-scheduling";
 import {
@@ -389,14 +388,13 @@ export async function getWorkerTimeline(workerId: number, refDate: string) {
   );
   // Stored punches remain elapsed attendance; the work budget deducts the daily break once.
   attendance.forEach((minutes, ds) => attendance.set(ds, Math.max(0, minutes - Math.min(30, breaksByDate.get(ds) ?? 0))));
-  const approvedByDate = await approvedAttendanceForRange(workerId, monthStartStr < weekStart.toISOString().slice(0, 10) ? monthStartStr : weekStart.toISOString().slice(0, 10), monthEndStr > weekEnd.toISOString().slice(0, 10) ? monthEndStr : weekEnd.toISOString().slice(0, 10));
+  const {approved:approvedByDate,paidBreaks,evaluations} = await attendanceCreditsForRange(workerId, monthStartStr < weekStart.toISOString().slice(0, 10) ? monthStartStr : weekStart.toISOString().slice(0, 10), monthEndStr > weekEnd.toISOString().slice(0, 10) ? monthEndStr : weekEnd.toISOString().slice(0, 10));
   const dayDates = [refDate];
   const weekDates = dateRangeStrings(weekStart, weekEnd);
   const monthDates = dateRangeStrings(monthStart, monthEnd);
   const allDates = Array.from(new Set([...monthDates,...weekDates]));
   const requiredByDate = await getEffectiveWorkerMinutesByDate(workerId,allDates,fallbackDailyMinutes);
-  const policyResults = await evaluateWorkersForRange([workerId],allDates.slice().sort()[0],allDates.slice().sort().at(-1)!);
-  for (const [day,evaluation] of policyResults.get(workerId)??[]) {
+  for (const [day,evaluation] of evaluations??[]) {
     byDate.set(day,evaluation.result.periods.filter(period=>!period.isTakeoverBackup&&!period.excluded).reduce((sum,period)=>sum+period.plannedMinutes,0));
     if (evaluation.result.actualMinutes === null) attendance.delete(day);
     else attendance.set(day,evaluation.result.actualMinutes);
@@ -412,6 +410,7 @@ export async function getWorkerTimeline(workerId: number, refDate: string) {
       actualByDate: attendance,
       excusedMinutesByDate: absences.excusedMinutesByDate,
       approvedByDate,
+      paidBreaks,
       refDate,
     });
   };
@@ -596,7 +595,6 @@ export async function rolloutPeriodFromCards(input: {
   // بين عاملين مختلفين، فمعالجتهم بالتوازي آمنة تمامًا وتقلّل الوقت الكلي.
   const perWorkerResults = await Promise.all(
     workerPlans.map(async (plan) => {
-      const created: string[] = [];
       const details: typeof report.details = [];
       let createdCount = 0;
       let skippedCount = 0;

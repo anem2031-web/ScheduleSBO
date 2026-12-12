@@ -19,8 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { FileText, Download, Filter } from "lucide-react";
-import { trpc } from "@/lib/trpc";
+import { FileText, Download } from "lucide-react";
 import { formatDateTime, normalizeDigits } from "@shared/display-format";
 
 const timestampOptions: Intl.DateTimeFormatOptions = {
@@ -47,7 +46,7 @@ interface AuditLog {
 }
 
 export function AuditLogs() {
-  const [logs, setLogs] = useState<AuditLog[]>([
+  const [logs] = useState<AuditLog[]>(() => [
     {
       id: 1,
       action: "CREATE",

@@ -23,7 +23,6 @@ import {
   sundayOf,
 } from "@shared/weekly-schedule";
 import type {
-  ShiftDayView,
   ShiftPeriodView,
   ShiftsBoardInput,
   ShiftsBoardView,

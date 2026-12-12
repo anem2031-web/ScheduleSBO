@@ -204,7 +204,6 @@ export default function Settings() {
                     updateMutation={trpc.orgStructure.updateBranch}
                     deleteMutation={trpc.orgStructure.deleteBranch}
                     idField="branchId"
-                    invalidateKey="listBranches"
                   />
                   <SimpleCatalogCard
                     title={text.locations}
@@ -214,7 +213,6 @@ export default function Settings() {
                     updateMutation={trpc.orgStructure.updateLocation}
                     deleteMutation={trpc.orgStructure.deleteLocation}
                     idField="locationId"
-                    invalidateKey="listLocations"
                   />
                   <SimpleCatalogCard
                     title={text.departments}
@@ -224,7 +222,6 @@ export default function Settings() {
                     updateMutation={trpc.orgStructure.updateDepartment}
                     deleteMutation={trpc.orgStructure.deleteDepartment}
                     idField="departmentId"
-                    invalidateKey="listDepartments"
                   />
                 </div>
                 <div id="setup-job-titles">

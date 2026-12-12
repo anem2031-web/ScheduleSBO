@@ -26,7 +26,7 @@ import {
   sundayOf,
 } from "../../../shared/weekly-schedule";
 import * as repo from "./schedules.repository";
-import { deriveMorningTakeover } from "../../../shared/work-policy";
+import { deriveMorningTakeover, hasSecondBreakAllocation } from "../../../shared/work-policy";
 import {
   policyCalendarRest,
   latestDatedEntries,
@@ -83,8 +83,6 @@ export function assertTransition(from: PeriodStatus, to: PeriodStatus): void {
 }
 
 /** yyyy-mm-dd */
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 export function assertDateString(value: string, field: string): void {
   if (!isCalendarDate(value)) {
     throw new ScheduleError("BAD_REQUEST", `تاريخ غير صالح في ${field}`);
@@ -427,7 +425,8 @@ export async function publishPeriod(input: {
           (sum, assignment) => sum + assignment.breakMinutes,
           0,
         );
-      if (rest > expectedBreak || (work >= required && rest !== expectedBreak))
+      if (!(policy && hasSecondBreakAllocation(committed, expectedBreak)) &&
+          (rest > expectedBreak || (work >= required && rest !== expectedBreak)))
         throw new ScheduleError(
           "CONFLICT",
           `حدد ${expectedBreak} دقيقة راحة منفصلة عن ساعات العمل للعامل ${key}`,

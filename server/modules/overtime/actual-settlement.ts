@@ -6,7 +6,6 @@ import {
   overtimes,
   overtimeReasons,
   shiftAssignments,
-  workers,
 } from "../../../drizzle/schema";
 import {
   evaluateWorkersForRange,
@@ -19,7 +18,15 @@ import {
 import { auditObject } from "./overtime-workflow";
 import { riyadhParts } from "../../../shared/operational-day";
 
-export type SettlementPart = "planned" | "overrun";
+export const SETTLEMENT_PARTS = ["planned", "overrun", "break_work"] as const;
+export type SettlementPart = typeof SETTLEMENT_PARTS[number];
+export const WORKED_BREAK = "العمل خلال الاستراحة المعتمدة";
+export function requireWorkedBreakConfirmation(
+  part: string | undefined, approved: boolean | undefined, confirmed: boolean | undefined,
+) {
+  if (part === "break_work" && approved && confirmed !== true)
+    throw new TRPCError({code:"BAD_REQUEST",message:"تحقق من استمرار العمل طوال الاستراحة وسجّل تبرير المشرف أولًا"});
+}
 export const ACTUAL_SETTLEMENT = "actual_settlement";
 export function settlementEvidence(
   day: PolicyDayEvaluation | undefined,
@@ -32,6 +39,7 @@ export function settlementEvidence(
     p.actualMinutes === null ||
     p.excluded ||
     p.isTakeoverBackup ||
+    day?.result.issues?.some(i => i.code === "official_absence_conflict") ||
     p.status !== "completed"
   )
     return null;
@@ -43,6 +51,12 @@ export function settlementEvidence(
   return {
     planned,
     overrun: actual - planned,
+    break_work: p.breakWorkCandidateMinutes ?? 0,
+    breakFingerprint: policyContentHash({
+      id: p.id, supervisor: p.supervisorId, workDate: day!.result.workDate,
+      start: p.startTime, end: p.endTime, in: p.checkInUtc, out: p.checkOutUtc,
+      minutes: p.breakWorkCandidateMinutes, sources: p.breakWorkEvidenceIds,
+    }),
     checkOutUtc: p.checkOutUtc,
     fingerprint: policyContentHash({
       required: day!.result.requiredMinutes,
@@ -84,8 +98,9 @@ export async function assertSettlementCurrent(
   const part = event.settlementPart as SettlementPart;
   if (
     !current ||
-    !["planned", "overrun"].includes(part) ||
-    current.fingerprint !== event.evidenceFingerprint ||
+    !SETTLEMENT_PARTS.includes(part) ||
+    (part === "break_work" ? current.breakFingerprint : current.fingerprint) !== event.evidenceFingerprint ||
+    current[part] <= 0 ||
     current[part] !== Math.round(Number(row.hours) * 60)
   )
     throw new TRPCError({
@@ -103,6 +118,8 @@ export async function createActualSettlement(
     actorId: number;
     reason: string;
     initialDecision?: boolean;
+    confirmedBreakWork?: boolean;
+    automaticEvidence?: NonNullable<ReturnType<typeof settlementEvidence>>;
     sourceSnapshot: Record<string, unknown>;
   },
 ) {
@@ -113,7 +130,8 @@ export async function createActualSettlement(
       message: "تسوية الإضافي الفعلي تتطلب جدولًا معتمدًا",
     });
   const day = a.workDate.toISOString().slice(0, 10);
-  const evidence = await currentSettlement(a.workerId, day, a.id);
+  requireWorkedBreakConfirmation(input.part, input.initialDecision, input.confirmedBreakWork);
+  const evidence = input.automaticEvidence ?? await currentSettlement(a.workerId, day, a.id);
   if (!evidence || evidence[input.part] <= 0)
     throw new TRPCError({
       code: "CONFLICT",
@@ -151,31 +169,35 @@ export async function createActualSettlement(
       );
       return !event || event.settlementPart === input.part;
     })
-  )
+  ) {
+    if (input.automaticEvidence) return null;
     throw new TRPCError({
       code: "CONFLICT",
       message: "يوجد طلب فعلي لهذه الزيادة؛ راجع الطلب الموجود بدل تكراره",
     });
+  }
+  const isBreak = input.part === "break_work";
+  const code = isBreak ? "WORKED_BREAK" : "ACTUAL_SETTLEMENT";
+  const reasonAr = isBreak ? WORKED_BREAK : "تسوية الإضافي بعد بصمة الانصراف";
   await tx
     .insert(overtimeReasons)
     .values({
-      code: "ACTUAL_SETTLEMENT",
-      reasonAr: "تسوية الإضافي بعد بصمة الانصراف",
+      code, reasonAr,
     })
     .onDuplicateKeyUpdate({
-      set: { reasonAr: "تسوية الإضافي بعد بصمة الانصراف" },
+      set: { reasonAr },
     });
   const [reason] = await tx
     .select()
     .from(overtimeReasons)
-    .where(eq(overtimeReasons.code, "ACTUAL_SETTLEMENT"));
+    .where(eq(overtimeReasons.code, code));
   const reviewed = input.initialDecision !== undefined;
   const values = {
     workerId: a.workerId,
     assignmentId: a.id,
     overtimeKind: "actual" as const,
     overtimeDate: a.workDate,
-    requestedBy: input.actorId,
+    requestedBy: input.automaticEvidence ? null : input.actorId,
     requestedStartTime: a.startTime,
     requestedEndTime: (() => {
       const minute=riyadhParts(new Date(evidence.checkOutUtc)).minutes;
@@ -214,7 +236,8 @@ export async function createActualSettlement(
         stage: "request_created",
         origin: ACTUAL_SETTLEMENT,
         settlementPart: input.part,
-        evidenceFingerprint: evidence.fingerprint,
+        evidenceFingerprint: isBreak ? evidence.breakFingerprint : evidence.fingerprint,
+        ...(isBreak && { confirmedBreakWork: input.initialDecision === true && input.confirmedBreakWork === true }),
         sourceSnapshot: input.sourceSnapshot,
       }),
     });
@@ -223,8 +246,8 @@ export async function createActualSettlement(
       .insert(notifications)
       .values({
         userId: a.supervisorId,
-        title: "الإضافي الفعلي يحتاج تبريرك بعد الانصراف",
-        message: `الطلب #${id}: ${evidence[input.part]} دقيقة ${input.part === "planned" ? "من الزيادة المخططة" : "تجاوزت الجدول"}.`,
+        title: isBreak ? WORKED_BREAK : "الإضافي الفعلي يحتاج تبريرك بعد الانصراف",
+        message: `الطلب #${id}: ${evidence[input.part]} دقيقة ${isBreak ? "بانتظار تحققك من استمرار العمل خلال الاستراحة" : input.part === "planned" ? "من الزيادة المخططة" : "تجاوزت الجدول"}.`,
         type: "info",
         actionUrl: "/overtime",
       });

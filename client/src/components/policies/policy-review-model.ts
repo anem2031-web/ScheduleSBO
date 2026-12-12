@@ -13,9 +13,11 @@ export const POLICY_REPORT_KINDS = [
   "late",
   "missing_punch",
   "break_issue",
+  "break_second",
+  "break_unplanned",
 ] as const;
 export type PolicyReportKind = (typeof POLICY_REPORT_KINDS)[number];
-export type PolicyReviewTab = "cases" | "reports" | "departures" | "rest";
+export type PolicyReviewTab = "cases" | "reports" | "departures" | "rest" | "breaks";
 const allKinds: readonly string[] = [
   "possible_absence",
   ...POLICY_REPORT_KINDS,
@@ -42,6 +44,7 @@ export function policyReviewEntry(search: string, today: string) {
     selectedTab === "cases" ||
     selectedTab === "reports" ||
     selectedTab === "departures" ||
+    selectedTab === "breaks" ||
     selectedTab === "rest"
       ? selectedTab
       : isPolicyReportKind(rawKind)
@@ -87,7 +90,7 @@ export function policyReviewSummary(rows: readonly SummaryRow[]) {
       continue;
     }
     if (row.status === "awaiting_explanation") awaitingExplanation++;
-    if (row.status === "awaiting_hr") awaitingHr++;
+    if (row.status === "awaiting_hr" || row.status === "awaiting_settlement") awaitingHr++;
     if (row.status === "resolved") resolved++;
     const minutes = Number.isFinite(row.minutes) ? Math.max(0, row.minutes) : 0;
     minutesByKind[row.kind] =

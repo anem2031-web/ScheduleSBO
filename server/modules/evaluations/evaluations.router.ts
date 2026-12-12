@@ -40,7 +40,7 @@ export const evaluationsRouter = router({
         const db = await getDb();
         if (!db) throw new Error("Database not available");
 
-        const result = await db.insert(evaluations).values({
+        await db.insert(evaluations).values({
           workerId: input.workerId,
           templateId: input.templateId,
           evaluationType: input.evaluationType,

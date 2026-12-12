@@ -428,7 +428,19 @@ export function ShiftDetails({
                 </>
               )}
             </dl>
-            {access.attendance && period.attendance.issues.length > 0 && (
+            {access.attendance && !!period.attendance.observedBreakMinutes && (
+              <div className="sp-detail-issue">
+                {text("الاستراحة المسجلة", "Recorded break", "درج شدہ وقفہ")} · {shiftDuration(period.attendance.observedBreakMinutes, language)}
+                {!!period.attendance.breakExcessMinutes && <> · {text("الزيادة", "Excess", "اضافہ")} {shiftDuration(period.attendance.breakExcessMinutes, language)}</>}
+                {!period.breakMinutes && <> · {text("خارج الفترة المعتمدة", "Unscheduled", "غیر مقررہ")}</>}
+              </div>
+            )}
+            {access.attendance && !!period.attendance.breakWorkCandidateMinutes && (
+              <div className="sp-detail-issue">
+                {text("لم تُسجل استراحة. راجع قرار العمل خلالها في الإضافي والتبرير.", "No break recorded. See the decision in overtime reviews.", "وقفہ درج نہیں۔ اوور ٹائم میں فیصلہ دیکھیں۔")}
+              </div>
+            )}
+            {access.attendance && !period.attendance.breakWorkCandidateMinutes && period.attendance.issues.length > 0 && (
               <div className="sp-detail-issue">
                 {Array.from(
                   new Set(
@@ -461,7 +473,9 @@ export function ShiftDetails({
                     {period.overtime.map((item) => (
                       <li key={item.id}>
                         <span>
-                          {item.kind === "actual"
+                          {item.workedBreak
+                            ? text("العمل خلال الاستراحة المعتمدة","Worked through a paid break","منظور شدہ وقفے میں کام")
+                            : item.kind === "actual"
                             ? text(
                                 "إضافي فعلي",
                                 "Actual overtime",

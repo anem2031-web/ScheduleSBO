@@ -18,7 +18,6 @@ import * as schedRepo from "./schedules.repository";
 import {
   ScheduleError,
   requireActiveShiftTemplate,
-  calculateShiftDuration,
   assertDateString,
 } from "./schedules.service";
 import { findConflict, type ExistingAssignment } from "./assignments.conflict";
@@ -588,7 +587,6 @@ export async function recalcTimeBalance(workerId: number, periodId: number) {
     const end = new Date(endStr + "T00:00:00Z");
     while (cursor <= end) {
       const ds = cursor.toISOString().slice(0, 10);
-      const dow = cursor.getUTCDay();
       const isRest = policyCalendarRest(
         ds,
         datedRestDays.get(ds),

@@ -52,11 +52,14 @@ export const reviewKinds = [
   "early",
   "break_excess",
   "break_issue",
+  "break_second",
+  "break_unplanned",
 ] as const;
 export type ReviewKind = (typeof reviewKinds)[number];
 export const reviewStatuses = [
   "awaiting_explanation",
   "awaiting_hr",
+  "awaiting_settlement",
   "resolved",
   "withdrawn",
 ] as const;
@@ -67,6 +70,8 @@ const kindLabels: Record<ReviewKind, [string, string, string]> = {
   late: ["تأخير", "Late arrival", "دیر سے آمد"],
   early: ["خروج مبكر", "Early departure", "جلد روانگی"],
   break_excess: ["زيادة في الاستراحة", "Excess break", "وقفے میں اضافہ"],
+  break_second: ["الاستراحة الثانية", "Second break", "دوسرا وقفہ"],
+  break_unplanned: ["استراحة خارج الفترة المعتمدة","Unscheduled break","غیر مقررہ وقفہ"],
   break_issue: [
     "بصمات الاستراحة",
     "Break-punch issue",
@@ -85,6 +90,7 @@ const statusLabels: Record<ReviewStatus, [string, string, string]> = {
     "انتظامیہ کا انتظار",
   ],
   resolved: ["تمت المعالجة", "Resolved", "حل شدہ"],
+  awaiting_settlement: ["بانتظار تسوية الاستراحة", "Awaiting break settlement", "وقفے کے تصفیے کا انتظار"],
   withdrawn: [
     "زالت الحالة بعد التحديث",
     "Cleared after update",

@@ -12,7 +12,6 @@ import { Sparkles } from "lucide-react";
  */
 export default function AIAssistant() {
   const [messages, setMessages] = useState<Array<{ role: "user" | "assistant" | "system"; content: string }>>([]);
-  const [activeTab, setActiveTab] = useState("chat");
 
   const suggestedQueries = [
     {
@@ -104,7 +103,6 @@ export default function AIAssistant() {
                       <button 
                         onClick={() => {
                           setMessages([...messages, { role: "user", content: query.description }]);
-                          setActiveTab("chat");
                         }}
                         className="text-sm text-blue-600 hover:text-blue-700 font-medium"
                       >

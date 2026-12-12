@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lte, ne } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, ne } from "drizzle-orm";
 import { requests, workers, workPolicyReviews, workPolicyEvaluations } from "../../../drizzle/schema";
 import { permissionMinutes } from "../leaves/leaves.rules";
 import { getDb } from "../../shared/db";

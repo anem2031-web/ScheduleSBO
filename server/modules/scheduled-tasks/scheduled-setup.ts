@@ -1,5 +1,4 @@
-import { operationalDate, riyadhParts } from "../../../shared/operational-day";
-import { addCalendarDays } from "../../../shared/weekly-schedule";
+import { riyadhParts } from "../../../shared/operational-day";
 /**
  * ============================================================================
  * نظام المهام المجدولة والإشعارات
@@ -13,7 +12,6 @@ import { addCalendarDays } from "../../../shared/weekly-schedule";
  */
 
 import { createHeartbeatJob } from "../../_core/heartbeat";
-import { TRPCError } from "@trpc/server";
 
 /**
  * تهيئة جميع المهام المجدولة

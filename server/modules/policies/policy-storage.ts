@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, lte, sql } from "drizzle-orm";
 import { workers, workerPolicyHours, workPolicyVersions, workPolicyEvaluations, workPolicyReviews, workPolicyReviewEvents, workPolicyOutbox } from "../../../drizzle/schema";
 import { policyRulesSchema, type PolicyRules } from "../../../shared/work-policy";
 import { operationalDate } from "../../../shared/operational-day";
@@ -11,8 +11,8 @@ import { getDb } from "../../shared/db";
 export type PolicyDatabase = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 export type PolicyClient = Pick<PolicyDatabase, "select" | "insert" | "update">;
 export const POLICY_ENGINE_VERSION = "wardia-policy-v1";
-export const POLICY_REVIEW_KINDS = ["possible_absence", "missing_punch", "late", "early", "break_excess", "break_issue"] as const;
-export const POLICY_REVIEW_STATUSES = ["awaiting_explanation", "awaiting_hr", "resolved", "withdrawn"] as const;
+export const POLICY_REVIEW_KINDS = ["possible_absence", "missing_punch", "late", "early", "break_excess", "break_issue", "break_second", "break_unplanned"] as const;
+export const POLICY_REVIEW_STATUSES = ["awaiting_explanation", "awaiting_hr", "awaiting_settlement", "resolved", "withdrawn"] as const;
 export type PolicyReviewKind = typeof POLICY_REVIEW_KINDS[number];
 
 export function policyContentHash(value: unknown) {
@@ -174,6 +174,21 @@ export async function recordWorkerHoursChange(input: { workerId: number; previou
 }
 
 export type EvaluationIssue = { code: string; kind: PolicyReviewKind; minutes: number; note: string; periodId?: number };
+export function reviewEvidenceHash(issues: EvaluationIssue[], policyVersionId: number, evidence: unknown) {
+  // Preserve existing decisions when only the new break display fields changed.
+  function stablePeriod(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(stablePeriod);
+    if (!value || typeof value !== "object") return value;
+    const clean = {...value} as Record<string, unknown>;
+    for (const key of ["observedBreakMinutes","paidBreakMinutes","breakWorkCandidateMinutes","breakWorkEvidenceIds"]) delete clean[key];
+    return clean;
+  }
+  return policyContentHash({
+    issues:[...issues].sort((a,b)=>a.code.localeCompare(b.code)),policyVersionId,
+    evidence: issues.some(i => i.kind === "break_second" || i.kind === "break_unplanned")
+      ? evidence : stablePeriod(evidence),
+  });
+}
 export type EvaluationRecordInput = {
   workerId: number; workDate: string; policyVersionId: number;
   input: Record<string, unknown>;
@@ -206,9 +221,9 @@ export async function recordEvaluation(input: EvaluationRecordInput, client?: Po
       seen.add(caseKey);
       const issue = issues[0], note = Array.from(new Set(issues.map((item) => item.note))).join("؛ "), minutes = Math.max(...issues.map((item) => item.minutes));
       const periodEvidence = Array.isArray(input.result.periods) ? (issue.periodId === undefined ? input.result.periods : input.result.periods.find((period: { id?: number; periodId?: number }) => (period.periodId ?? period.id) === issue.periodId)) : undefined;
-      const issueHash = policyContentHash({ issues: [...issues].sort((a, b) => a.code.localeCompare(b.code)), policyVersionId: input.policyVersionId, evidence: periodEvidence });
+      const issueHash = reviewEvidenceHash(issues, input.policyVersionId, periodEvidence);
       const previous = current.find((row) => row.caseKey === caseKey);
-      const nextStatus = issue.kind === "missing_punch" || issue.kind === "break_issue" ? "awaiting_hr" : "awaiting_explanation";
+      const nextStatus = ["missing_punch", "break_issue", "break_second"].includes(issue.kind) ? "awaiting_hr" : "awaiting_explanation";
       if (previous?.issueHash === issueHash && previous.status !== "withdrawn") continue;
       const id = previous?.id ?? randomUUID();
       const next = { workerId: input.workerId, workDate: input.workDate, periodId: issue.periodId ?? null, kind: issue.kind, minutes, note, status: nextStatus, evaluationId, issueHash, explanation: null, attendanceClaim: null, departureAuthorization: null, explainedBy: null, explainedAt: null, resolution: null, resolutionNote: null, resolvedBy: null, resolvedAt: null, updatedAt: new Date() };
@@ -217,12 +232,12 @@ export async function recordEvaluation(input: EvaluationRecordInput, client?: Po
       await tx.insert(workPolicyReviewEvents).values({ id: randomUUID(), reviewId: id, action: previous ? "evidence_changed" : "created", beforeSnapshot: previous ? { ...previous } : null, afterSnapshot: next, reason: note });
     }
     for (const previous of current) {
-      if (seen.has(previous.caseKey) || !["awaiting_explanation", "awaiting_hr"].includes(previous.status)) continue;
+      if (seen.has(previous.caseKey) || !["awaiting_explanation", "awaiting_hr", "awaiting_settlement"].includes(previous.status)) continue;
       await tx.update(workPolicyReviews).set({ status: "withdrawn", updatedAt: new Date() }).where(eq(workPolicyReviews.id, previous.id));
       await tx.insert(workPolicyReviewEvents).values({ id: randomUUID(), reviewId: previous.id, action: "withdrawn", beforeSnapshot: { ...previous }, afterSnapshot: { status: "withdrawn", evaluationId }, reason: "زالت الحالة بعد وصول دليل جديد أو تصحيح معتمد" });
     }
     for (const periodId of input.result.cancelEveningPeriodIds ?? []) await queuePolicyAction({ workerId: input.workerId, workDate: input.workDate, action: "cancel_evening_period", eventKey: policyContentHash({ action: "cancel_evening_period", workerId: input.workerId, workDate: input.workDate, periodId, policyVersionId: input.policyVersionId, evaluationId }), payload: { periodId, evaluationId, policyVersionId: input.policyVersionId } }, tx);
-    return { evaluationId, contentHash, reviewCount: grouped.size };
+    return { evaluationId, contentHash, reviewCount: grouped.size, changed: !existingEvaluation };
   };
   if (client) return save(client);
   const db = await requirePolicyDb();

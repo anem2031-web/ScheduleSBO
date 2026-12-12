@@ -3,7 +3,6 @@ import { useLocation } from "wouter";
 import {
   CalendarDays,
   CheckSquare,
-  Clock3,
   Loader2,
   RefreshCcw,
   Search,
@@ -14,7 +13,7 @@ import {
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
-import { hoursLabel, riyadhDateKey, riyadhTime } from "@/lib/operational-date";
+import { hoursLabel, riyadhTime } from "@/lib/operational-date";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";

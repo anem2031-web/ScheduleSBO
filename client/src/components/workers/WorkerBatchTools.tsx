@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/select";
 import { Download, Loader2, Upload, Users } from "lucide-react";
 import { toast } from "sonner";
-import { formatDateTime, normalizeDigits } from "@shared/display-format";
+import { normalizeDigits } from "@shared/display-format";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { permits } from "@shared/access-control";
 import { localizedName, localizedJobTitle } from "@/lib/localized-data";
@@ -52,17 +52,6 @@ const weekdays = [
   "الجمعة",
   "السبت",
 ];
-const localDate = () =>
-  formatDateTime(
-    new Date(),
-    {
-      timeZone: "Asia/Riyadh",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    },
-    "en-CA",
-  );
 
 export function WorkerBatchTools({
   selected,

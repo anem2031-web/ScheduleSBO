@@ -19,7 +19,7 @@ export const approvalCycleRouter = router({
       stage: z.enum(["hr", "financial_reviewer", "accounting_head"]),
       month: z.string(),
     }))
-    .query(async ({ input, ctx }) => {
+    .query(async ({ input }) => {
       try {
         const db = await getDb();
         if (!db) throw new Error("Database not available");
@@ -298,7 +298,7 @@ export const approvalCycleRouter = router({
         const periodStart = new Date(input.year, parseInt(input.month) - 1, 1);
         const periodEnd = new Date(input.year, parseInt(input.month), 0);
 
-        const payrollSheet = await db.insert(payrollSheets).values({
+        await db.insert(payrollSheets).values({
           payrollCode: `PAY-${input.month}-${input.year}`,
           periodStart,
           periodEnd,
@@ -392,7 +392,7 @@ export const approvalCycleRouter = router({
       month: z.string(),
       year: z.number(),
     }))
-    .query(async ({ input, ctx }) => {
+    .query(async ({ input }) => {
       try {
         const db = await getDb();
         if (!db) throw new Error("Database not available");
@@ -424,7 +424,7 @@ export const approvalCycleRouter = router({
     .input(z.object({
       incentiveId: z.number(),
     }))
-    .query(async ({ input, ctx }) => {
+    .query(async ({ input }) => {
       try {
         const db = await getDb();
         if (!db) throw new Error("Database not available");

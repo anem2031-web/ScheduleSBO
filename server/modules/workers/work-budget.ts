@@ -48,6 +48,7 @@ export function summarizeWorkBudget(input: {
   actualByDate: Map<string, number>;
   excusedMinutesByDate?: Map<string, number>;
   approvedByDate?: Map<string, number>;
+  paidBreaks?: Map<string, number>;
   refDate: string;
 }) {
   const requiredMinutes = input.dates.reduce((sum, date) => sum + (input.isWorkingDay(date) ? Math.max(0, (input.requiredByDate?.get(date) ?? input.dailyMinutes) - (input.excusedMinutesByDate?.get(date) ?? 0)) : 0), 0);
@@ -65,6 +66,7 @@ export function summarizeWorkBudget(input: {
     scheduledMinutes,
     actualMinutes,
     approvedMinutes: input.approvedByDate ? input.dates.reduce((sum, date) => sum + (date <= input.refDate ? input.approvedByDate!.get(date) ?? 0 : 0), 0) : null,
+    paidBreakMinutes: input.dates.reduce((sum,date) => sum + (date <= input.refDate ? input.paidBreaks?.get(date) ?? 0 : 0),0),
     doneMinutes: actualMinutes, // Compatibility for existing readers, now backed only by attendance.
     remainingMinutes: Math.max(0, requiredMinutes - scheduledMinutes),
   };

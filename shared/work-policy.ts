@@ -134,7 +134,7 @@ export const POLICY_CATALOG = [
     group: "breaks",
     nameAr: "الاستراحة اليومية",
     descriptionAr:
-      "استراحة واحدة في المسائية، أو الصباحية إذا أخذت كامل اليوم. تقصيرها لا يعطي رصيدًا إضافيًا.",
+      "الاستراحة المدفوعة تخص الفترة المحددة في الجدول. تُراجع الثانية إداريًا، ولا يمنح تقصيرها إضافيًا. العمل طوال الاستراحة يحتاج إثباتًا واعتمادًا.",
     setting: "breakMinutes",
   },
   {
@@ -228,6 +228,18 @@ export function assertPolicyOperationalInterval(
   policyIntervalWorkMinutes(interval, allowedBreakMinutes);
 }
 
+/** A second paid allowance may be planned once across the morning/evening boundary.
+ * Its use is reviewed by administration after the punches are matched. */
+export function hasSecondBreakAllocation(
+  periods: readonly Pick<TimeInterval, "startTime" | "breakMinutes">[],
+  allowance: number,
+) {
+  const assigned = periods.filter(p => (p.breakMinutes ?? 0) > 0);
+  return allowance > 0 && assigned.length === 2 &&
+    assigned.every(p => p.breakMinutes === allowance) &&
+    new Set(assigned.map(p => operationalClockMinutes(p.startTime.slice(0, 5)) < 720)).size === 2;
+}
+
 export type PolicyBreakPunch = {
   id: string;
   eventTimeUtc: string;
@@ -300,7 +312,7 @@ export function reconcilePolicyBreaks(input: {
   if (!events.length && expected > 0) {
     issues.push("missing_break_movements");
     trace.push(
-      `بصمتا الاستراحة ناقصتان؛ اعتُمدت ${expected} دقيقة للمراجعة الإدارية.`,
+      `لم تُسجّل حركات استراحة. حُجزت ${expected} دقيقة من صافي العمل حتى التحقق من استمرار العمل.`,
     );
     intervals.push({
       outUtc: null,
@@ -309,7 +321,6 @@ export function reconcilePolicyBreaks(input: {
       inSourceId: null,
       interpreted: true,
     });
-    observed = expected;
   }
   for (let index = 0; index < events.length;) {
     const first = events[index],
@@ -360,7 +371,8 @@ export function reconcilePolicyBreaks(input: {
       );
     index++;
   }
-  // A short or unused break must never increase ordinary or overtime credit.
+  // Reserve the allowance in the net-work budget. Paid time and break work
+  // are accounted for separately, never as an automatic shift overrun.
   const deducted = Math.max(expected, observed);
   return {
     observedMinutes: minutePrecision(observed),

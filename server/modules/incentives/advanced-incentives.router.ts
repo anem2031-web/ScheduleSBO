@@ -1,7 +1,7 @@
 import { router, protectedProcedure } from "../../_core/trpc";
 import { getDb } from "../../shared/db";
 import { incentiveRules, workers, incentives, evaluations } from "../../../drizzle/schema";
-import { eq, and, gte, lte } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
@@ -21,7 +21,7 @@ export const advancedIncentivesRouter = router({
         department: z.string(),
       })
     )
-    .query(async ({ ctx, input }) => {
+    .query(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -102,7 +102,7 @@ export const advancedIncentivesRouter = router({
    */
   getIncentiveRules: protectedProcedure
     .input(z.object({ department: z.string() }))
-    .query(async ({ ctx, input }) => {
+    .query(async () => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -171,7 +171,7 @@ export const advancedIncentivesRouter = router({
    */
   getApprovedIncentives: protectedProcedure
     .input(z.object({ month: z.string() }))
-    .query(async ({ ctx, input }) => {
+    .query(async () => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 

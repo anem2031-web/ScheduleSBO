@@ -117,7 +117,6 @@ export default function Schedules() {
   const { user } = useAuth();
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
-  const role = user?.role ?? "";
   const canCreate = permits(user?.permissions ?? [], "schedule:create");
   const canApprove = permits(user?.permissions ?? [], "schedule:approve");
   const canLock = permits(user?.permissions ?? [], "schedule:lock");

@@ -80,6 +80,7 @@ export default function Overtime() {
     setCreateOpen(false);
     await Promise.all([
       utils.overtime.invalidate(),
+      utils.shifts.invalidate(),
       utils.schedules.invalidate(),
       utils.operations.invalidate(),
       utils.attendance.invalidate(),
@@ -175,10 +176,12 @@ export default function Overtime() {
         overtimeKind: "actual",
         reason: decision.note,
         initialDecision: decision.approved,
+        confirmedBreakWork: decision.confirmedBreakWork,
       });
     else if (decision.kind === "review" && row.id !== null)
       review.mutate({
         id: row.id,
+        confirmedBreakWork: decision.confirmedBreakWork,
         approved: decision.approved,
         note: decision.note,
       });

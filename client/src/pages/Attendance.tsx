@@ -19,7 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Calendar, Clock, Upload, Loader2, Check, X } from "lucide-react";
+import { Clock, Upload, Loader2, Check, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLanguage } from "@/lib/i18n";
@@ -50,7 +50,7 @@ export default function Attendance() {
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   const [entry] = useState(() => workspaceEntry(window.location.search));
-  const [selectedDate, setSelectedDate] = useState(() => entry.date ?? new Date().toISOString().split("T")[0]);
+  const [selectedDate] = useState(() => entry.date ?? new Date().toISOString().split("T")[0]);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [selectedWorkerId, setSelectedWorkerId] = useState<string>(() => entry.workerId ? String(entry.workerId) : "");
   const [editingRecord, setEditingRecord] = useState<any | null>(null);

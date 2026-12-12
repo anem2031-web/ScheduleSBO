@@ -2,6 +2,7 @@ import { z } from "zod";
 import { protectedProcedure, router } from "../../_core/trpc";
 import { leaveDaySchema, leaveTimeSchema } from "../leaves/leaves.rules";
 import * as service from "./overtime.service";
+import { SETTLEMENT_PARTS } from "./actual-settlement";
 const note = z
   .string()
   .trim()
@@ -34,7 +35,8 @@ export const overtimeRouter = router({
         endTime: leaveTimeSchema.optional(),
         reason: note,
         initialDecision: z.boolean().optional(),
-        settlementPart: z.enum(["planned", "overrun"]).optional(),
+        settlementPart: z.enum(SETTLEMENT_PARTS).optional(),
+        confirmedBreakWork: z.boolean().optional(),
       }),
     )
     .mutation(({ ctx, input }) => service.createOvertime(ctx.user, input)),
@@ -43,6 +45,7 @@ export const overtimeRouter = router({
       z.object({
         id: z.number().int().positive(),
         approved: z.boolean(),
+        confirmedBreakWork: z.boolean().optional(),
         note,
       }),
     )

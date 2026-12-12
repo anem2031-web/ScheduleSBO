@@ -1,10 +1,10 @@
-import { operationalDate, riyadhParts } from "../../../shared/operational-day";
+import { operationalDate } from "../../../shared/operational-day";
 import { addCalendarDays } from "../../../shared/weekly-schedule";
 import { router, protectedProcedure } from "../../_core/trpc";
 import { getDb } from "../../shared/db";
 import { createAuditLog } from "../../shared/audit";
 import { operatingPeriods, auditLogs } from "../../../drizzle/schema";
-import { eq, desc, gte, lte } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -139,7 +139,7 @@ export const scheduledTasksRouter = router({
   /**
    * الحصول على حالة الإقفال اليومي
    */
-  getDailyLockStatus: protectedProcedure.query(async ({ ctx }) => {
+  getDailyLockStatus: protectedProcedure.query(async () => {
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -238,7 +238,7 @@ export const scheduledTasksRouter = router({
         offset: z.number().default(0),
       }),
     )
-    .query(async ({ ctx, input }) => {
+    .query(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 

@@ -3,7 +3,7 @@ import { auditLogs, overtimes, schedulePeriods, shiftAssignments, supervisorAssi
 import { normalizeWorkerPhone } from "../../../shared/worker-phone";
 import { getDb } from "../../shared/db";
 import { createTransactionalNotification } from "../notifications/notifications.repository";
-import { getPolicyForDate, queuePolicyAction, recordEvaluation, type PolicyClient } from "./policy-storage";
+import { getPolicyForDate, queuePolicyAction, recordEvaluation } from "./policy-storage";
 import { recalcTimeBalance } from "../schedules/assignments.service";
 import { evaluateWorkersForRange } from "./policy-evaluation";
 

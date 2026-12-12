@@ -14,6 +14,7 @@ import {
   workerCalendar,
   workers,
   workerScheduleSettings,
+  workPolicyReviews,
   type User,
 } from "../../../drizzle/schema";
 import { getDb } from "../../shared/db";
@@ -56,12 +57,13 @@ import {
 import {
   getEffectiveWorkerBreakMinutesByDate,
   getPolicyForDate,
+  reviewEvidenceHash,
   type PolicyClient,
 } from "../policies/policy-storage";
 import { assertPolicyOperationalInterval } from "../../../shared/work-policy";
-import { evaluateWorkersForRange } from "../policies/policy-evaluation";
+import { evaluateWorkersForRange, type PolicyDayEvaluation } from "../policies/policy-evaluation";
 import { scheduleExcessEvent, validateScheduleExcess } from "./schedule-excess";
-import { settlementEvidence, actualSettlementEvent, assertSettlementCurrent, createActualSettlement, type SettlementPart } from "./actual-settlement";
+import { settlementEvidence, actualSettlementEvent, assertSettlementCurrent, createActualSettlement, requireWorkedBreakConfirmation, SETTLEMENT_PARTS, WORKED_BREAK, type SettlementPart } from "./actual-settlement";
 type Actor = Pick<User, "id" | "role"> & {
   name?: string | null;
   permissions?: string[];
@@ -488,11 +490,12 @@ export async function listOvertime(
           overtimeSourceSnapshot(history) ?? source(assignment, primaryBranch);
       if (!allowed(origin)) return [];
       const reopened = wasReopened(history);
+      const settlementPart = actualSettlementEvent(history)?.settlementPart as SettlementPart | undefined;
       return [
         {
           ...overtime,
           planningOnly: overtime.overtimeKind === "planned",
-          settlementPart: actualSettlementEvent(history)?.settlementPart as SettlementPart | undefined,
+          settlementPart,
           ...row,
           ...origin,
           overtimeDate: key(overtime.overtimeDate),
@@ -504,6 +507,7 @@ export async function listOvertime(
           requiresApprovalReason: reopened,
           canReview:
             capabilities.canReview &&
+            (settlementPart !== "break_work" || actor.id === origin.supervisorId) &&
             overtime.status === "pending" &&
             overtime.reviewStatus === "pending",
           canDecide:
@@ -562,12 +566,13 @@ export async function listOvertime(
     if(!evidence || !allowed(origin))return [];
     const person=records.find(x=>x.overtime.workerId===assignment.workerId) ?? punches.find(x=>x.punch.workerId===assignment.workerId);
     const actualRecords=records.filter(x=>x.overtime.assignmentId===assignment.id && x.overtime.overtimeKind==="actual");
-    return (["planned","overrun"] as const).flatMap(part=>{
+    return SETTLEMENT_PARTS.flatMap(part=>{
       if(evidence[part]<=0 || actualRecords.some(({overtime})=>{
         const event=actualSettlementEvent(eventsById.get(overtime.id)??[]); return !event || event.settlementPart===part;
       }))return [];
       return [{attendanceId:null,assignmentId:assignment.id,workerId:assignment.workerId,name:workerName??person?.name??`عامل #${assignment.workerId}`,employeeId:employeeId??person?.employeeId??String(assignment.workerId),workDate,
-        plannedEnd:assignment.startTime.slice(0,5),actualEnd:riyadhParts(new Date(evidence.checkOutUtc)).minutes,minutes:evidence[part],totalMinutes:evidence[part],settlementPart:part,...origin,canCreate:capabilities.canCreate,canReview:capabilities.canReview}];
+        plannedEnd:assignment.startTime.slice(0,5),actualEnd:riyadhParts(new Date(evidence.checkOutUtc)).minutes,minutes:evidence[part],totalMinutes:evidence[part],settlementPart:part,...origin,canCreate:capabilities.canCreate,
+        canReview:capabilities.canReview && (part !== "break_work" || actor.id === assignment.supervisorId)}];
     });
   });
   const candidates = punches.flatMap(({ punch, name, employeeId }) => {
@@ -626,6 +631,27 @@ export async function listOvertime(
   };
 }
 
+/** The policy cycle already holds the worker lock. A new observation may
+ * propose work, never attest or approve it on a supervisor's behalf. */
+export async function queueBreakWork(tx: PolicyClient, workerId: number, evaluation: PolicyDayEvaluation) {
+  for (const p of evaluation.result.periods) {
+    if (!p.breakWorkCandidateMinutes) continue;
+    const evidence = settlementEvidence(evaluation, p.id);
+    if (!evidence?.break_work) continue;
+    const [assignment] = await tx.select().from(shiftAssignments)
+      .where(and(eq(shiftAssignments.id,p.id),eq(shiftAssignments.workerId,workerId))).for("update");
+    if (!assignment || !["confirmed","completed"].includes(assignment.status) ||
+        key(assignment.workDate) !== evaluation.result.workDate ||
+        assignment.startTime.slice(0,5) !== p.startTime || assignment.endTime.slice(0,5) !== p.endTime ||
+        assignment.supervisorId !== p.supervisorId || assignment.breakMinutes !== evidence.break_work) continue;
+    await createActualSettlement(tx, {
+      assignment, part:"break_work", actorId:0, automaticEvidence:evidence,
+      reason:WORKED_BREAK + " — بانتظار تحقق مشرف الفترة من استمرار العمل",
+      sourceSnapshot:await sourceForAssignment(tx,assignment),
+    });
+  }
+}
+
 export async function createOvertime(
   actor: Actor,
   input: {
@@ -635,6 +661,7 @@ export async function createOvertime(
     attendanceId?: number;
     reason: string;
     initialDecision?: boolean;
+    confirmedBreakWork?: boolean;
     settlementPart?: SettlementPart;
   },
 ) {
@@ -682,9 +709,11 @@ export async function createOvertime(
       if(evaluated?.get(assignment.workerId)?.has(key(assignment.workDate))) throw new TRPCError({code:"BAD_REQUEST",message:"استخدم بند تسوية الإضافي الفعلي بعد الانصراف لهذا اليوم"});
     }
     if (input.settlementPart) {
+      if (input.settlementPart === "break_work" && input.initialDecision !== undefined && actor.id !== assignment.supervisorId)
+        throw new TRPCError({code:"FORBIDDEN",message:"مراجعة العمل خلال الاستراحة لمشرف الفترة فقط"});
       if(input.overtimeKind!=="actual") throw new TRPCError({code:"BAD_REQUEST",message:"التسوية تخص الإضافي الفعلي فقط"});
       if(input.initialDecision!==undefined && !hasPermission(actor as User,"overtime:review")) throw new TRPCError({code:"FORBIDDEN",message:"ليس لديك صلاحية مراجعة الإضافي"});
-      return createActualSettlement(tx,{assignment,part:input.settlementPart,actorId:actor.id,reason:reasonText,initialDecision:input.initialDecision,sourceSnapshot});
+      return createActualSettlement(tx,{assignment,part:input.settlementPart,actorId:actor.id,reason:reasonText,initialDecision:input.initialDecision,confirmedBreakWork:input.confirmedBreakWork,sourceSnapshot});
     }
     const [period] = await tx
       .select()
@@ -863,7 +892,7 @@ export async function createOvertime(
 
 export async function reviewOvertime(
   actor: Actor,
-  input: { id: number; approved: boolean; note: string },
+  input: { id: number; approved: boolean; note: string; confirmedBreakWork?: boolean },
 ) {
   requirePermission(actor, "overtime:review");
   const reason = overtimeReason(input.note, true)!;
@@ -901,6 +930,10 @@ export async function reviewOvertime(
       sourceSnapshot,
     );
     const actualSettlement = actualSettlementEvent(events);
+    if (actualSettlement?.settlementPart === "break_work" &&
+        (actor.id !== assignment.supervisorId || actor.id !== sourceSnapshot.supervisorId))
+      throw new TRPCError({code:"FORBIDDEN",message:"مراجعة العمل خلال الاستراحة لمشرف الفترة فقط"});
+    requireWorkedBreakConfirmation(actualSettlement?.settlementPart, input.approved, input.confirmedBreakWork);
     if (input.approved && actualSettlement) await assertSettlementCurrent(row,actualSettlement);
     const performedByName = await actorName(tx, actor),
       reviewedAt = new Date();
@@ -925,6 +958,7 @@ export async function reviewOvertime(
         newValues: JSON.stringify({
           ...updates,
           stage: "supervisor",
+          ...(actualSettlement?.settlementPart === "break_work" && {confirmedBreakWork: input.approved && input.confirmedBreakWork === true}),
           approved: input.approved,
           actorName: performedByName,
           sourceSnapshot,
@@ -993,6 +1027,14 @@ export async function decideOvertime(
     const performedByName = await actorName(tx, actor);
     let periodId: number | undefined;
     const actualSettlement = actualSettlementEvent(events);
+    if (input.approved && actualSettlement?.settlementPart === "break_work" &&
+        (!sourceAssignment || sourceAssignment.supervisorId !== row.reviewedBy ||
+         !["confirmed", "completed"].includes(sourceAssignment.status) ||
+         !events.some(e => {
+           const data = auditObject(e.newValues);
+           return (data.stage === "supervisor" || data.stage === "request_created") &&
+             data.confirmedBreakWork === true && e.performedBy === row.reviewedBy;
+         }))) throw new TRPCError({code:"CONFLICT", message:"يلزم جدول معتمد وتأكيد مشرف الفترة لاستمرار العمل خلال الاستراحة"});
     if (input.approved && actualSettlement) await assertSettlementCurrent(row,actualSettlement);
     if (input.approved && row.overtimeKind === "actual" && !actualSettlement) {
       const assignment = sourceAssignment;
@@ -1344,6 +1386,14 @@ export async function approvedAttendanceForRange(
   fromDate: string,
   toDate: string,
 ) {
+  return (await attendanceCreditsForRange(workerId, fromDate, toDate)).approved;
+}
+
+/** Net hours stay comparable to the net target. A paid break is a separate
+ * credit. Only a verified, finally approved worked break can exceed the net cap. */
+export async function attendanceCreditsForRange(
+  workerId: number, fromDate: string, toDate: string,
+) {
   const db = await database();
   const [punches, assignments, approved] = await Promise.all([
     db
@@ -1374,15 +1424,23 @@ export async function approvedAttendanceForRange(
         and(
           eq(overtimes.workerId, workerId),
           eq(overtimes.overtimeKind, "actual"),
-          eq(overtimes.status, "approved"),
+          inArray(overtimes.status, ["approved","paid"]),
           calendarOnOrAfter(overtimes.overtimeDate, date(fromDate)),
           calendarOnOrBefore(overtimes.overtimeDate, date(toDate)),
         ),
       ),
   ]);
   const result = new Map<string, number>();
-  const eligibleGross = new Map<string, number>(),
-    recordedCaps = new Map<string, number>();
+  const paidBreaks = new Map<string, number>();
+  const requestIds = approved.filter(r => r.assignmentId && !r.attendanceId).map(r => r.id);
+  const creationEvents = requestIds.length ? await db.select().from(auditLogs)
+    .where(and(eq(auditLogs.entityType,"overtime"),eq(auditLogs.action,"create"),
+      inArray(auditLogs.entityId,requestIds))) : [];
+  const breakRequests = new Map(creationEvents.flatMap(event => {
+    const data = actualSettlementEvent([event]);
+    return data?.settlementPart === "break_work" ? [[event.entityId,data] as const] : [];
+  }));
+  const recordedCaps = new Map<string, number>();
   for (const punch of punches) {
     if (!punch.checkInTime || !punch.checkOutTime) continue;
     const day = key(punch.attendanceDate),
@@ -1405,10 +1463,6 @@ export async function approvedAttendanceForRange(
       punch.actualHours == null
         ? elapsed
         : Math.round(Number(punch.actualHours) * 60);
-    eligibleGross.set(
-      day,
-      (eligibleGross.get(day) ?? 0) + Math.min(elapsed, regular + extra),
-    );
     recordedCaps.set(
       day,
       (recordedCaps.get(day) ?? 0) + Math.min(elapsed, recorded),
@@ -1421,6 +1475,12 @@ export async function approvedAttendanceForRange(
   const evaluations = (
     await evaluateWorkersForRange([workerId], fromDate, toDate)
   ).get(workerId);
+  const needsDecisions = [...(evaluations?.values() ?? [])].some(e =>
+    e.result.issues?.some(i => ["break_second","break_unplanned","break_excess"].includes(i.kind)));
+  const decisions = needsDecisions ? await db.select().from(workPolicyReviews)
+    .where(and(eq(workPolicyReviews.workerId,workerId),
+      eq(workPolicyReviews.status,"resolved"),eq(workPolicyReviews.resolution,"excused"),
+      inArray(workPolicyReviews.workDate,Array.from(evaluations!.keys())))) : [];
   const daysToCount = new Set([...result.keys(), ...Array.from(evaluations?.keys() ?? [])]);
   daysToCount.forEach(day => {
     const minutes = result.get(day) ?? 0;
@@ -1431,18 +1491,40 @@ export async function approvedAttendanceForRange(
         result.delete(day);
         return;
       }
-      const rest = evaluation.result.periods
-        .filter((period) => !period.excluded && period.actualMinutes !== null)
-        .reduce((sum, period) => sum + period.expectedBreakMinutes, 0);
-      // Eligibility is elapsed official time plus approved extra. Net engine/recorded caps are never debited a second time.
+      let paid = 0, breakWorked = 0, otherExtra = 0;
+      const credited = new Set<number>();
+      for (const request of approved.filter(a=>key(a.overtimeDate)===day)) {
+        const minutes = Math.round(Number(request.hours)*60);
+        const event = breakRequests.get(request.id);
+        if (!event) {
+          otherExtra += minutes;
+          continue;
+        }
+        if (!request.assignmentId || credited.has(request.assignmentId)) continue;
+        const source = settlementEvidence(evaluation,request.assignmentId);
+        if (source && source.break_work === minutes && source.breakFingerprint === event.evidenceFingerprint) {
+          credited.add(request.assignmentId);
+          breakWorked += minutes;
+        }
+      }
+      for (const period of evaluation.result.periods) {
+        if (period.excluded || period.actualMinutes == null) continue;
+        paid += period.paidBreakMinutes ?? 0;
+        for (const issue of evaluation.result.issues ?? []) {
+          if (issue.periodId !== period.id || !["break_second","break_unplanned","break_excess"].includes(issue.kind)) continue;
+          if (decisions.some(d => d.workDate === day && d.periodId === period.id && d.kind === issue.kind &&
+              d.issueHash === reviewEvidenceHash([issue],evaluation.policy.id,period))) paid += issue.minutes;
+        }
+      }
+      paidBreaks.set(day,paid);
       result.set(
         day,
-        Math.max(
+        breakWorked + Math.max(
           0,
           Math.min(
             netActual,
             recordedCaps.get(day) ?? netActual,
-            (evaluation.result.regularMinutes ?? 0) + approved.filter(a=>key(a.overtimeDate)===day).reduce((sum,a)=>sum+Math.round(Number(a.hours)*60),0),
+            (evaluation.result.regularMinutes ?? 0) + otherExtra,
           ),
         ),
       );
@@ -1456,5 +1538,5 @@ export async function approvedAttendanceForRange(
       result.set(day, Math.max(0, minutes - rest));
     }
   });
-  return result;
+  return {approved: result, paidBreaks, evaluations};
 }
