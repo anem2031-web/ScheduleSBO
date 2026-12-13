@@ -1,5 +1,5 @@
-/** Opt-in integration test: all fixture tables are connection-local TEMPORARY tables. */
-import 'dotenv/config';
+/** A separate schema in the disposable local QA instance allows multiple joins to the same table. */
+import {localOptions} from '../../shared/isolated-qa';
 import { createHmac } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -36,9 +36,7 @@ describe.skipIf(!enabled)('WhatsApp delivery integration on isolated temporary t
   return sendCallback({ statuses:[{id,status,timestamp:String(time)}] });
  }
  beforeAll(async()=>{
-  const d=new URL(process.env.DATABASE_URL||'mysql://missing');
-  if(d.pathname!=='/SBO'||d.hostname!=='gateway01.ap-southeast-1.prod.aws.tidbcloud.com')throw new Error('Unexpected test host');
-  connection=await mysql.createConnection({host:d.hostname,port:Number(d.port||4000),user:decodeURIComponent(d.username),password:decodeURIComponent(d.password),database:d.pathname.slice(1),ssl:{rejectUnauthorized:true},timezone:'Z'});
+  connection=await mysql.createConnection(localOptions());
   const statements=[
    `CREATE TEMPORARY TABLE whatsapp_delivery_messages (id INT PRIMARY KEY AUTO_INCREMENT,period_id INT NOT NULL,worker_id INT NOT NULL,kind VARCHAR(20) NOT NULL,work_date DATE NULL,phone_ending VARCHAR(4) NOT NULL,message_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL UNIQUE,state VARCHAR(20) NOT NULL DEFAULT 'pending',error_code VARCHAR(40),error_summary VARCHAR(255),created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,accepted_at TIMESTAMP NULL)`,
    `CREATE TEMPORARY TABLE whatsapp_delivery_events (event_key VARCHAR(64) PRIMARY KEY,message_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,status ENUM('sent','delivered','read','failed','acknowledged') NOT NULL,occurred_at TIMESTAMP NOT NULL,error_code VARCHAR(40),created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
@@ -50,7 +48,9 @@ describe.skipIf(!enabled)('WhatsApp delivery integration on isolated temporary t
    `CREATE TEMPORARY TABLE departments (id INT PRIMARY KEY,nameAr VARCHAR(255))`,
    `CREATE TEMPORARY TABLE users (id INT PRIMARY KEY,name TEXT)`,
   ];
-  for(const statement of statements)await connection.query(statement);
+  await connection.query("CREATE DATABASE wardia_qa_delivery");
+  await connection.query("USE wardia_qa_delivery");
+  for(const statement of statements)await connection.query(statement.replace("CREATE TEMPORARY TABLE","CREATE TABLE"));
   fixture.db=drizzle({client:connection});
   await connection.query(`INSERT INTO workers VALUES (700001,'TEST-ONLY-1','Fixture One'),(700002,'TEST-ONLY-2','Fixture Two')`);
   await connection.query(`INSERT INTO schedule_periods VALUES (700001,'2026-11-15','2026-11-21')`);
