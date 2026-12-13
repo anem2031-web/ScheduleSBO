@@ -13,6 +13,7 @@ import {
   Timer,
   Users,
 } from "lucide-react";
+import {ManagementHome} from "@/components/ManagementNav";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -37,6 +38,7 @@ export default function Dashboard() {
   const [page, setPage] = useState(1);
   const role = user?.role ?? "";
   const allowed = (...codes: string[]) => codes.some(code => permits(user?.permissions ?? [], code));
+  const management=role==="admin"||role==="hr_admin";
   const canDaily = allowed("attendance:read");
   const canWorkers = allowed("workers:read");
   const canSchedule = allowed("schedule:read");
@@ -56,6 +58,8 @@ export default function Dashboard() {
         return (
           matches &&
           (filter === "all" ||
+            (filter === "attended" && row.attended) ||
+            (filter === "late" && row.isLate) ||
             (filter === "onSite" && row.onSite) ||
             (filter === "noPunch" && !row.attended) ||
             (filter === "unplanned" && (row.remainingToSchedule ?? 0) > 0))
@@ -112,7 +116,7 @@ export default function Dashboard() {
       <div dir={language === "en" ? "ltr" : "rtl"} className="space-y-6">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
           <div>
-            <h1 className="text-2xl font-bold">{text("اليوم", "Today", "آج")}</h1>
+            <h1 className="text-2xl font-bold">{management?(role==="admin"?text("نظرة عامة","Overview","جائزہ"):text("متابعة شؤون العمال","Workforce overview","کارکنوں کا جائزہ")):text("اليوم", "Today", "آج")}</h1>
             <p className="mt-2 text-sm text-muted-foreground">
               {role === "supervisor"
                 ? text("متابعة العمال المرتبطين بك وترتيب ساعاتهم.", "Track your workers and arrange their hours.", "اپنے کارکنوں اور ان کے اوقات کی نگرانی کریں۔")
@@ -158,7 +162,8 @@ export default function Dashboard() {
             </div>
           )}
         </div>
-        {links.length > 0 && (
+        {management&&<ManagementHome summary={canDaily?summary:undefined} onFilter={value=>{setFilter(value);setSearch("");setPage(1);document.getElementById("mg-workers")?.scrollIntoView({behavior:"smooth"})}}/>}
+        {!management&&links.length > 0 && (
           <div className="daily-actions grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {links.map((link) => (
               <button
@@ -205,7 +210,7 @@ export default function Dashboard() {
                 </Button>
               </div>
             )}
-            <div className="daily-metrics grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <div className={management?"hidden":"daily-metrics grid grid-cols-2 gap-3 xl:grid-cols-4"}>
               {[
                 { label: text("العمال", "Workers", "کارکنان"), value: summary?.workers, Icon: Users },
                 { label: text("سجّلوا الحضور", "Checked in", "حاضری درج"), value: summary?.attended, Icon: CircleCheck },
@@ -223,7 +228,7 @@ export default function Dashboard() {
                 </Card>
               ))}
             </div>
-            {Boolean(summary?.incompleteSetup) && (
+            <div id="mg-workers" className="scroll-mt-32"/>{Boolean(summary?.incompleteSetup) && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/5 p-4 text-sm">
                 <p>
                   {text(`هناك ${summary?.incompleteSetup} عامل لم تُستكمل ساعاتهم اليومية أو أيام راحتهم.`, `${summary?.incompleteSetup} workers need daily hours or rest days configured.`, `${summary?.incompleteSetup} کارکنوں کے روزانہ اوقات یا آرام کے دن مقرر نہیں ہیں۔`)}
@@ -276,6 +281,8 @@ export default function Dashboard() {
                     onChange={(event) => setFilter(event.target.value)}
                   >
                     <option value="all">{text("كل العمال", "All workers", "تمام کارکنان")}</option>
+                    <option value="attended">{text("سجّلوا الحضور","Checked in","حاضر")}</option>
+                    <option value="late">{text("حضور متأخر","Late arrivals","دیر سے آئے")}</option>
                     <option value="onSite">{text("على رأس العمل", "On site", "کام پر موجود")}</option>
                     <option value="noPunch">{text("لم يسجلوا حضورًا", "Not checked in", "حاضری درج نہیں")}</option>
                     <option value="unplanned">

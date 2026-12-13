@@ -372,6 +372,14 @@ export default function Workers() {
     setDialogOpen(true);
   };
 
+  const autoCreate=useRef(false);
+  useEffect(()=>{
+    if(canCreate&&!autoCreate.current&&new URLSearchParams(window.location.search).get("action")==="new"){
+      autoCreate.current=true;
+      openCreate();
+      window.history.replaceState(window.history.state,"",window.location.pathname);
+    }
+  },[canCreate]);
   const openEdit = (worker: (typeof workers)[number]) => {
     setEditingId(worker.id);
 

@@ -1,3 +1,5 @@
+import { ManagementQueue } from "@/components/ManagementQueue";
+import {useSearch} from "wouter";
 import { useState } from "react";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -22,7 +24,11 @@ const copy = {
   ur: { title: "جائزے اور منظوری", description: "آپ کی اجازتوں کے مطابق چھٹیاں، اجازت اور حاضری کی درستگی۔ اضافی کام کی درخواستوں کا الگ صفحہ ہے۔", refresh: "تازہ کریں", forbidden: "آپ کو اس صفحے تک رسائی حاصل نہیں ہے۔", corrections: "حاضری کی درستگیاں", loading: "درستگیاں لوڈ ہو رہی ہیں…", empty: "کوئی درستگی زیر التوا نہیں۔", checkIn: "آمد", checkOut: "روانگی", reason: "وجہ", approve: "درستگی منظور کریں", reject: "درستگی مسترد کریں", approved: "درستگی منظور ہو گئی", rejected: "درستگی مسترد ہو گئی", approveTitle: "حاضری کی درستگی منظور کریں", rejectTitle: "حاضری کی درستگی مسترد کریں", approveDesc: "درستگی لاگو ہوگی اور آپ کا فیصلہ اصل اوقات کے ساتھ محفوظ ہوگا۔", rejectDesc: "مسترد کرنے کی وجہ درج کریں۔", notes: "نوٹس (اختیاری)", rejection: "مسترد کرنے کی وجہ", back: "واپس", saving: "محفوظ ہو رہا ہے…", confirm: "فیصلے کی تصدیق کریں" },
 } as const;
 
-export default function Requests() {
+export default function Requests(){
+ const search=useSearch();
+ return <RequestsBody key={search}/>;
+}
+function RequestsBody() {
   const { language } = useLanguage();
   const text = copy[language];
   const direction = language === "en" ? "ltr" : "rtl";
@@ -30,6 +36,8 @@ export default function Requests() {
   const [focusedWorkerId, setFocusedWorkerId] = useState(() => workspaceEntry(window.location.search).workerId);
   const [review, setReview] = useState<{ id: number; approved: boolean } | null>(null);
   const [notes, setNotes] = useState("");
+  const management=user?.role==="admin"||user?.role==="hr_admin";
+  const focus=new URLSearchParams(window.location.search).get("focus");
   const permissions = user?.permissions ?? [];
   const canReadCorrections = permits(permissions, "attendance:read") || permits(permissions, "attendance:approve");
   const allowed = canReadCorrections || permits(permissions, "leave:read") || permits(permissions, "overtime:read");
@@ -47,10 +55,11 @@ export default function Requests() {
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-bold">{text.title}</h1><p className="mt-2 text-sm text-muted-foreground">{text.description}</p></div>{allowed && <Button variant="outline" onClick={() => { void Promise.all([utils.leaves.invalidate(), utils.overtime.invalidate(), utils.operations.invalidate()]); }}>{text.refresh}</Button>}</div>
     {!allowed ? <p className="rounded-xl border p-6 text-sm">{text.forbidden}</p> : <>
       {focusedWorkerId && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted p-3 text-sm"><span>{language === "ar" ? "الإجازات والإضافي للعامل رقم" : language === "en" ? "Leave and overtime for worker" : "کارکن کی چھٹیاں اور اوور ٹائم"} {normalizeDigits(String(focusedWorkerId))}</span><Button size="sm" variant="outline" onClick={() => setFocusedWorkerId(undefined)}>{language === "ar" ? "عرض جميع العمال" : language === "en" ? "Show all workers" : "تمام کارکن دکھائیں"}</Button></div>}
-      <WorkerAbsences workerId={focusedWorkerId} />
-      <WorkerOvertime workerId={focusedWorkerId} />
+      {management&&<ManagementQueue/>}
+    {focus!=="corrections"&&<WorkerAbsences workerId={focusedWorkerId} />}
+      {!focus&&<WorkerOvertime workerId={focusedWorkerId} />}
       {canReadCorrections && <Card><CardHeader><CardTitle>{text.corrections}</CardTitle></CardHeader><CardContent className="space-y-3">
-        {query.isLoading ? <p className="text-sm">{text.loading}</p> : query.isError ? <p role="alert" className="text-sm text-destructive">{normalizeDigits(query.error.message)}</p> : query.data?.corrections.length === 0 ? <p className="py-5 text-center text-sm text-muted-foreground">{text.empty}</p> : query.data?.corrections.map((row) => <div key={row.id} className="space-y-3 rounded-lg border p-4">
+        {query.isLoading ? <p className="text-sm">{text.loading}</p> : query.isError ? <p role="alert" className="text-sm text-destructive">{normalizeDigits(query.error.message)}</p> : query.data?.corrections.length === 0 ? <p className="py-5 text-center text-sm text-muted-foreground">{text.empty}</p> : query.data?.corrections.filter(row=>!focusedWorkerId||row.workerId===focusedWorkerId).map((row) => <div key={row.id} className="space-y-3 rounded-lg border p-4">
           <p className="font-semibold">{normalizeDigits(row.name)} · {normalizeDigits(row.employeeId)}</p><p className="text-xs text-muted-foreground">{riyadhDateKey(row.attendanceDate)}</p>
           <div className="grid gap-3 text-sm sm:grid-cols-2"><p>{text.checkIn}: {riyadhTime(row.originalCheckIn)} ← {riyadhTime(row.correctedCheckIn ?? row.originalCheckIn)}</p><p>{text.checkOut}: {riyadhTime(row.originalCheckOut)} ← {riyadhTime(row.correctedCheckOut ?? row.originalCheckOut)}</p></div><p className="whitespace-pre-wrap text-sm text-muted-foreground">{text.reason}: {normalizeDigits(row.reason)}</p>
           {query.data.canApproveCorrections && <div className="flex gap-2"><Button size="sm" onClick={() => { setReview({ id: row.id, approved: true }); setNotes(""); }}>{text.approve}</Button><Button variant="outline" size="sm" onClick={() => { setReview({ id: row.id, approved: false }); setNotes(""); }}>{text.reject}</Button></div>}

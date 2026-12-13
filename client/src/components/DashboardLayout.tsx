@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import {ManagementNav,ManagementTools,ManagementTabs} from "./ManagementNav";
+import {ManagementProvider} from "./ManagementQueue";
 import { useLocation, useSearch } from "wouter";
 import {
   CalendarDays,
@@ -114,8 +116,10 @@ function WorkspaceLayout({
   const navLabel = (key: string, fallback: string) => key === "workers" && user.role === "supervisor"
     ? text("عمالي", "My workers", "میرے کارکنان")
     : navigationLabels[key]?.[language] ?? fallback;
+  const management=user.role==="admin"||user.role==="hr_admin";
   const items = navigationForUser(user);
   const active = items.find((item) => isNavigationActive(navigationLocation, item.path));
+  const props={items,active,navLabel};
   const primaryKeys: string[] = isMobile
     ? ["today", "workers", "shifts", "attendance"]
     : ["today", "workers", "schedule", "shifts", "attendance", "overtime", "reviews"];
@@ -150,15 +154,17 @@ function WorkspaceLayout({
   );
 
   return (
+    <ManagementProvider enabled={management}>
     <main
       dir={language === "en" ? "ltr" : "rtl"}
+      data-management={management||undefined}
       className="executive-theme relative flex min-h-svh w-full flex-col text-foreground"
     >
       <header className="wardia-head">
         <button className="wardia-wordmark" onClick={() => navigate("/dashboard")}>
           <CalendarDays aria-hidden="true" /><ProductBrand compact />
         </button>
-        <nav className="wardia-nav" aria-label={text("القائمة الرئيسية", "Main navigation", "مرکزی مینو")}>
+        {management?<ManagementNav {...props}/>:<nav className="wardia-nav" aria-label={text("القائمة الرئيسية", "Main navigation", "مرکزی مینو")}>
           {visible.map(item => {
             const Icon = icons[item.key];
             const label = navLabel(item.key, item.label);
@@ -185,8 +191,9 @@ function WorkspaceLayout({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-        </nav>
+        </nav>}
         <div className="wardia-tools">
+          {management&&<ManagementTools {...props} roleLabel={roleLabel}/>}
           <LanguageSwitcher />
           <Popover>
             <PopoverTrigger asChild>
@@ -204,9 +211,10 @@ function WorkspaceLayout({
         </div>
       </header>
       <div className="executive-page mx-auto w-full max-w-[1600px] min-w-0 p-4 pb-12 lg:p-6">
+        {management&&<ManagementTabs {...props}/>}
         {children}
         <footer className="product-footer"><ProductBrand compact /></footer>
       </div>
-    </main>
+    </main></ManagementProvider>
   );
 }

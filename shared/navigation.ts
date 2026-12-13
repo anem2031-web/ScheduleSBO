@@ -127,6 +127,14 @@ export function navigationForUser(user: { role: string; permissions?: string[]; 
     }
   });
 }
+export const managementSections = [
+ ["today"],["workers"],["schedule","shifts","whatsappDelivery"],
+ ["attendance","biometricAttendance","breaks","overtime"],
+ ["reviews","policyReviews"],["setup","policies"]
+] as const;
+export function groupNavigation(items:ReturnType<typeof navigationForUser>){
+ return managementSections.map((keys,index)=>({index,items:keys.flatMap(key=>items.filter(item=>item.key===key))})).filter(group=>group.items.length);
+}
 export function isNavigationActive(currentPath: string, target: string) {
   const [path, search = ""] = currentPath.split("#")[0].split("?");
   const biometric = path === "/attendance" && isBiometricAttendanceSearch(search);
