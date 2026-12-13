@@ -8,7 +8,6 @@ import { WorkerDutySummary } from "@/components/workers/WorkerDutySummary";
 import { workerDutyDraftFromStored, workerDutyDraftInput, type WorkerDutyDraft } from "@/components/workers/worker-duty-form";
 import { WorkerArchiveAction } from "@/components/workers/WorkerArchiveAction";
 import { WorkerCalendar, type WorkerHeading } from "@/components/workers/WorkerCalendar";
-import { useTheme } from "@/contexts/ThemeContext";
 import { WorkerAbsences } from "@/components/leaves/WorkerAbsences";
 import { WorkerRestMoves } from "@/components/policies/WorkerRestMoves";
 import WorkerPolicyHistory from "@/components/policies/WorkerPolicyHistory";
@@ -370,7 +369,6 @@ function WorkerTimelineCard({
   canManage: boolean;
   onSetup: () => void;
 }) {
-  const { theme } = useTheme();
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   const [date, setDate] = useState(todayStr);
@@ -381,7 +379,7 @@ function WorkerTimelineCard({
   const data = query.data;
   return (
     <>
-    {theme === "light" && <WorkerCalendar workerId={workerId} worker={worker}
+    <WorkerCalendar workerId={workerId} worker={worker}
       date={date} selectDate={setDate} onProfile={onSetup}
       totals={data?.hasCard ? {
         required: minutesToHoursLabel(data.month.requiredMinutes, language),
@@ -391,7 +389,7 @@ function WorkerTimelineCard({
       dayNote={data?.nonWorkingDayLabel ?? (data?.isOnLeaveToday
         ? text("إجازة", "Leave", "چھٹی")
         : data?.isRestDayToday ? text("راحة أسبوعية", "Weekly rest", "ہفتہ وار آرام") : undefined)}
-    />}
+    />
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-3">

@@ -2,8 +2,6 @@
 @import "tw-animate-css";
 @import "./daylight.css";
 
-@custom-variant dark (&:is(.dark *));
-
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -54,104 +52,6 @@
   --color-sidebar-ring: var(--sidebar-ring);
 }
 
-/*
- * متغيرات الهوية موضوعة عالميًا حتى ترثها النوافذ المنبثقة
- * والقوائم التي يتم عرضها مباشرة داخل body.
- */
-:root.dark {
-  --background: #080f1c;
-  --foreground: #f5f7fa;
-
-  --card: #111b2a;
-  --card-foreground: #f5f7fa;
-
-  --popover: #162234;
-  --popover-foreground: #f5f7fa;
-
-  --primary: #d2ad61;
-  --primary-foreground: #080f1c;
-
-  --secondary: #162234;
-  --secondary-foreground: #f5f7fa;
-
-  --muted: #1a283b;
-  --muted-foreground: #98a4b5;
-
-  --accent: #26b9d1;
-  --accent-foreground: #080f1c;
-
-  --destructive: #ef5b67;
-  --destructive-foreground: #f5f7fa;
-
-  --border: #263348;
-  --input: #162234;
-  --ring: #d2ad61;
-
-  --chart-1: #26b9d1;
-  --chart-2: #d2ad61;
-  --chart-3: #2ccb8c;
-  --chart-4: #8b7cf6;
-  --chart-5: #ef5b67;
-
-  --sidebar: #0b1423;
-  --sidebar-foreground: #f5f7fa;
-  --sidebar-primary: #d2ad61;
-  --sidebar-primary-foreground: #080f1c;
-  --sidebar-accent: #162234;
-  --sidebar-accent-foreground: #e6c982;
-  --sidebar-border: #263348;
-  --sidebar-ring: #d2ad61;
-
-  --radius: 0.75rem;
-
-  /* الألوان الأساسية المعتمدة */
-  --brand-background: #080f1c;
-  --brand-sidebar: #0b1423;
-  --brand-card: #111b2a;
-  --brand-card-elevated: #162234;
-  --brand-surface: #162234;
-  --brand-surface-hover: #1b2a40;
-  --brand-border: #263348;
-
-  --brand-gold: #d2ad61;
-  --brand-gold-light: #e6c982;
-  --brand-cyan: #26b9d1;
-
-  --brand-text: #f5f7fa;
-  --brand-text-secondary: #c8d1de;
-  --brand-text-muted: #98a4b5;
-  --brand-font-ar: "Cairo", system-ui, sans-serif;
-  --brand-font-en: "Inter", "Cairo", system-ui, sans-serif;
-
-  /* ألوان الحالات */
-  --status-success: #2ccb8c;
-  --status-warning: #f2b84b;
-  --status-danger: #ef5b67;
-  --status-info: #26b9d1;
-  --status-violet: #8b7cf6;
-
-  /* الظلال */
-  --shadow-card:
-    0 1px 0 rgb(255 255 255 / 2%),
-    0 8px 24px rgb(0 0 0 / 20%);
-
-  --shadow-card-hover:
-    0 1px 0 rgb(255 255 255 / 3%),
-    0 12px 30px rgb(0 0 0 / 26%);
-
-  --shadow-executive:
-    0 0 0 1px rgb(210 173 97 / 42%),
-    0 12px 32px rgb(0 0 0 / 26%),
-    0 0 22px rgb(210 173 97 / 8%);
-
-  /* الحركة */
-  --motion-fast: 150ms;
-  --motion-normal: 220ms;
-  --motion-slow: 320ms;
-
-  color-scheme: dark;
-}
-
 html {
   min-height: 100%;
   background: var(--brand-background);
@@ -169,26 +69,6 @@ body {
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-}
-
-:root.dark {
-  --workspace-background:
-    radial-gradient(
-      circle at 50% -15%,
-      rgb(38 185 209 / 7%),
-      transparent 35%
-    ),
-    radial-gradient(
-      circle at 100% 0%,
-      rgb(210 173 97 / 4%),
-      transparent 26%
-    ),
-    linear-gradient(
-      180deg,
-      #080f1c 0%,
-      #091321 50%,
-      #080f1c 100%
-    );
 }
 
 #root {
@@ -364,12 +244,7 @@ html[dir="ltr"] body {
     border: 1px solid var(--brand-border);
     border-radius: 12px;
 
-    background:
-      linear-gradient(
-        145deg,
-        rgb(22 34 52 / 82%),
-        rgb(17 27 42 / 98%)
-      );
+    background: var(--brand-card);
 
     box-shadow: var(--shadow-card);
 
@@ -442,55 +317,6 @@ html[dir="ltr"] body {
 
   .executive-kpi--gold .executive-kpi-value {
     color: var(--brand-gold-light);
-  }
-
-  /*
-   * القائمة الجانبية.
-   */
-  .executive-sidebar {
-    border-left: 1px solid var(--brand-border);
-
-    background:
-      linear-gradient(
-        180deg,
-        #0b1423 0%,
-        #09121f 100%
-      );
-  }
-
-  .executive-nav-item {
-    position: relative;
-    min-height: 44px;
-    border: 1px solid transparent;
-    border-radius: 9px;
-    color: var(--brand-text-muted);
-
-    transition:
-      color var(--motion-fast) ease,
-      background-color var(--motion-fast) ease,
-      border-color var(--motion-fast) ease,
-      box-shadow var(--motion-fast) ease;
-  }
-
-  .executive-nav-item:hover {
-    color: var(--brand-text);
-    background: rgb(22 34 52 / 86%);
-  }
-
-  .executive-nav-item[data-active="true"] {
-    color: var(--brand-gold-light);
-    border-color: rgb(210 173 97 / 42%);
-
-    background:
-      linear-gradient(
-        90deg,
-        rgb(210 173 97 / 15%),
-        rgb(210 173 97 / 4%)
-      );
-
-    box-shadow:
-      inset -3px 0 0 var(--brand-gold),
-      0 0 18px rgb(210 173 97 / 6%);
   }
 
   /*
@@ -608,7 +434,6 @@ html[dir="ltr"] body {
   /*
    * تحسين المكونات الافتراضية من shadcn.
    */
-  .dark [data-slot="card"],
   .executive-theme [data-slot="card"] {
     border-color: var(--brand-border);
     color: var(--brand-text);
@@ -616,19 +441,14 @@ html[dir="ltr"] body {
     box-shadow: var(--shadow-card);
   }
 
-  .dark [data-slot="card-title"],
   .executive-theme [data-slot="card-title"] {
     color: var(--brand-text);
   }
 
-  .dark [data-slot="card-description"],
   .executive-theme [data-slot="card-description"] {
     color: var(--brand-text-muted);
   }
 
-  .dark [data-slot="input"],
-  .dark [data-slot="textarea"],
-  .dark [data-slot="select-trigger"],
   .executive-theme [data-slot="input"],
   .executive-theme [data-slot="textarea"],
   .executive-theme [data-slot="select-trigger"] {
@@ -638,16 +458,11 @@ html[dir="ltr"] body {
     background: var(--brand-surface);
   }
 
-  .dark [data-slot="input"]::placeholder,
-  .dark [data-slot="textarea"]::placeholder,
   .executive-theme [data-slot="input"]::placeholder,
   .executive-theme [data-slot="textarea"]::placeholder {
     color: var(--brand-text-muted);
   }
 
-  .dark [data-slot="input"]:focus-visible,
-  .dark [data-slot="textarea"]:focus-visible,
-  .dark [data-slot="select-trigger"]:focus-visible,
   .executive-theme [data-slot="input"]:focus-visible,
   .executive-theme [data-slot="textarea"]:focus-visible,
   .executive-theme [data-slot="select-trigger"]:focus-visible {
@@ -655,11 +470,6 @@ html[dir="ltr"] body {
     box-shadow: 0 0 0 3px rgb(210 173 97 / 10%);
   }
 
-  .dark [data-slot="dialog-content"],
-  .dark [data-slot="alert-dialog-content"],
-  .dark [data-slot="dropdown-menu-content"],
-  .dark [data-slot="select-content"],
-  .dark [data-slot="popover-content"],
   .executive-theme [data-slot="dialog-content"],
   .executive-theme [data-slot="alert-dialog-content"],
   .executive-theme [data-slot="dropdown-menu-content"],
@@ -671,15 +481,11 @@ html[dir="ltr"] body {
     box-shadow: 0 20px 50px rgb(0 0 0 / 36%);
   }
 
-  .dark [data-slot="dialog-title"],
-  .dark [data-slot="alert-dialog-title"],
   .executive-theme [data-slot="dialog-title"],
   .executive-theme [data-slot="alert-dialog-title"] {
     color: var(--brand-text);
   }
 
-  .dark [data-slot="dialog-description"],
-  .dark [data-slot="alert-dialog-description"],
   .executive-theme [data-slot="dialog-description"],
   .executive-theme [data-slot="alert-dialog-description"] {
     color: var(--brand-text-muted);
@@ -688,17 +494,14 @@ html[dir="ltr"] body {
   /*
    * الجداول.
    */
-  .dark [data-slot="table"],
   .executive-theme [data-slot="table"] {
     color: var(--brand-text);
   }
 
-  .dark [data-slot="table-header"],
   .executive-theme [data-slot="table-header"] {
-    background: rgb(22 34 52 / 72%);
+    background: var(--muted);
   }
 
-  .dark [data-slot="table-head"],
   .executive-theme [data-slot="table-head"] {
     height: 48px;
     color: var(--brand-text-secondary);
@@ -707,7 +510,6 @@ html[dir="ltr"] body {
     white-space: nowrap;
   }
 
-  .dark [data-slot="table-row"],
   .executive-theme [data-slot="table-row"] {
     border-color: var(--brand-border);
     transition:
@@ -715,12 +517,10 @@ html[dir="ltr"] body {
       border-color var(--motion-fast) ease;
   }
 
-  .dark [data-slot="table-body"] [data-slot="table-row"]:hover,
   .executive-theme [data-slot="table-body"] [data-slot="table-row"]:hover {
     background: rgb(38 185 209 / 4%);
   }
 
-  .dark [data-slot="table-cell"],
   .executive-theme [data-slot="table-cell"] {
     min-height: 54px;
     padding-top: 0.85rem;
@@ -768,8 +568,7 @@ a,
 input,
 textarea,
 select,
-.executive-card,
-.executive-nav-item {
+.executive-card {
   transition-duration: var(--motion-normal);
   transition-timing-function: ease-out;
 }

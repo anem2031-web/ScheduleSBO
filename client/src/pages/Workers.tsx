@@ -23,7 +23,6 @@ import { toast } from "sonner";
 
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { LayoutGrid, Rows3 } from "lucide-react";
-import { useTheme } from "@/contexts/ThemeContext";
 import { ProductBrand } from "@/components/ProductBrand";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -181,9 +180,7 @@ export default function Workers() {
   const isSetup =
     new URLSearchParams(window.location.search).get("setup") === "1";
   const [page, setPage] = useState(1);
-  const { theme } = useTheme();
   const [showCards, setShowCards] = useState(true);
-  const directory = theme === "light" && showCards;
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -756,16 +753,14 @@ export default function Workers() {
                 </CardDescription>
               </div>
 
-              {theme === "light" && (
-                <div className="view-mode" role="group" aria-label={text("طريقة العرض", "View", "انداز")}>
-                  <Button size="sm" variant="ghost" aria-pressed={showCards} onClick={() => setShowCards(true)}>
-                    <LayoutGrid />{text("بطاقات", "Cards", "کارڈ")}
-                  </Button>
-                  <Button size="sm" variant="ghost" aria-pressed={!showCards} onClick={() => setShowCards(false)}>
-                    <Rows3 />{text("جدول", "Table", "جدول")}
-                  </Button>
-                </div>
-              )}
+              <div className="view-mode" role="group" aria-label={text("طريقة العرض", "View", "انداز")}>
+                <Button size="sm" variant="ghost" aria-pressed={showCards} onClick={() => setShowCards(true)}>
+                  <LayoutGrid />{text("بطاقات", "Cards", "کارڈ")}
+                </Button>
+                <Button size="sm" variant="ghost" aria-pressed={!showCards} onClick={() => setShowCards(false)}>
+                  <Rows3 />{text("جدول", "Table", "جدول")}
+                </Button>
+              </div>
               <Badge variant="outline" className="status-info w-fit">
                 {workers.length} {text("عامل معروض", "workers shown", "کارکن دکھائے گئے")}
               </Badge>
@@ -802,7 +797,7 @@ export default function Workers() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <Table className={directory ? "worker-directory" : undefined}>
+                <Table className={showCards ? "worker-directory" : undefined}>
                   <TableHeader>
                     <TableRow className="hover:bg-transparent">
                       {canManage && (
@@ -1214,7 +1209,7 @@ export default function Workers() {
                   return <SelectItem key={option.code} value={option.code}>{language === "ar" ? option.label : names[option.code]?.[language] ?? option.label}</SelectItem>;
                 })}</SelectContent>
               </Select>
-              {!["ar", "en"].includes(form.preferredLanguage) && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300" role="status">
+              {!["ar", "en"].includes(form.preferredLanguage) && <p className="mt-1 text-xs text-amber-700" role="status">
                 {text("لا يتوفر حاليًا قالب جدول واتساب بهذه اللغة؛ يحتاج العامل إلى قالب معتمد قبل إرسال جدوله بلغته.", "A WhatsApp schedule template is not yet available in this language; an approved template is needed before sending the schedule in this language.", "اس زبان میں واٹس ایپ شیڈول کا ٹیمپلیٹ فی الحال دستیاب نہیں؛ اس زبان میں شیڈول بھیجنے کے لیے منظور شدہ ٹیمپلیٹ درکار ہے۔")}
               </p>}
             </Field>

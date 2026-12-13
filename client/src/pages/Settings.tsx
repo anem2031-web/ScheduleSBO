@@ -84,8 +84,8 @@ export default function Settings() {
     <DashboardLayout>
       <div className="space-y-6" dir={language === "en" ? "ltr" : "rtl"}>
         <div>
-          <h1 className="text-3xl font-bold text-foreground dark:text-white">{text.title}</h1>
-          <p className="mt-2 text-muted-foreground dark:text-gray-300">
+          <h1 className="text-3xl font-bold text-foreground">{text.title}</h1>
+          <p className="mt-2 text-muted-foreground">
             {text.intro}
           </p>
         </div>

@@ -1120,7 +1120,7 @@ export function WeeklyBoard() {
               {text("إلى", "to", "تا")} <b dir="ltr">{data.weekEnd}</b> ·{" "}
               {formatNumber(data.totalWorkers)}{" "}
               {text("عامل", "workers", "کارکن")} ·{" "}
-              <span className="text-blue-700 dark:text-blue-300">
+              <span className="text-blue-700">
                 {text(
                   "الأزرق: فترات المشرف المختار",
                   "Blue: selected supervisor’s shifts",
@@ -1128,7 +1128,7 @@ export function WeeklyBoard() {
                 )}
               </span>{" "}
               ·{" "}
-              <span className="text-violet-700 dark:text-violet-300">
+              <span className="text-violet-700">
                 {text(
                   "البنفسجي: فترات المشرفين الآخرين",
                   "Purple: other supervisors’ shifts",
@@ -1306,7 +1306,7 @@ export function WeeklyBoard() {
             </div>
           </div>
           {!!Object.keys(drafts).length && (
-            <p className="text-xs text-amber-800 dark:text-amber-300">
+            <p className="text-xs text-amber-800">
               {text(
                 "احفظ تعديلات الصفحة أو تراجع عنها قبل البحث أو تغيير المركز أو الصفحة.",
                 "Save or discard this page’s changes before searching or changing cost center or page.",

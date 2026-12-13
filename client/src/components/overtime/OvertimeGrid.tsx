@@ -181,10 +181,10 @@ export function OvertimeGrid({
                         variant="outline"
                         className={
                           row.reviewStatus === "rejected"
-                            ? "border-red-400/40 text-red-700 dark:text-red-300"
+                            ? "border-red-400/40 text-red-700"
                             : row.reviewStatus === "approved"
-                              ? "border-emerald-400/40 text-emerald-700 dark:text-emerald-300"
-                              : "text-amber-800 dark:text-amber-200"
+                              ? "border-emerald-400/40 text-emerald-700"
+                              : "text-amber-800"
                         }
                       >
                         {row.reviewStatus === "approved"
@@ -212,10 +212,10 @@ export function OvertimeGrid({
                         variant="outline"
                         className={
                           row.status === "rejected"
-                            ? "border-red-400/40 text-red-700 dark:text-red-300"
+                            ? "border-red-400/40 text-red-700"
                             : row.status === "approved"
-                              ? "border-emerald-400/40 text-emerald-700 dark:text-emerald-300"
-                              : "text-amber-800 dark:text-amber-200"
+                              ? "border-emerald-400/40 text-emerald-700"
+                              : "text-amber-800"
                         }
                       >
                         {statusLabel(row, language)}

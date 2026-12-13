@@ -55,12 +55,12 @@ const WeeklyRosterCell = memo(function WeeklyRosterCell({
   const { mine, others, rest, total, changed, permissions } = cell;
   return (
     <td
-      className={`border-r p-2 ${changed ? "bg-amber-50/70 dark:bg-amber-950/40" : rest ? "bg-muted/40" : ""}`}
+      className={`border-r p-2 ${changed ? "bg-amber-50/70" : rest ? "bg-muted/40" : ""}`}
     >
       <div className="space-y-1">
         {rest && (
           <div
-            className={`rounded px-2 py-1 text-xs ${/سنوية|V\d+/.test(rest) ? "bg-emerald-100 text-emerald-950 dark:bg-emerald-950 dark:text-emerald-100" : "bg-muted"}`}
+            className={`rounded px-2 py-1 text-xs ${/سنوية|V\d+/.test(rest) ? "bg-emerald-100 text-emerald-950" : "bg-muted"}`}
           >
             {rest === "راحة أسبوعية"
               ? text("راحة أسبوعية", "Weekly day off", "ہفتہ وار چھٹی")
@@ -151,7 +151,7 @@ const WeeklyRosterCell = memo(function WeeklyRosterCell({
         })}
         {(total > 0 || (!rest && cell.required !== null)) && (
           <p
-            className={`py-1 text-center text-xs ${cell.required !== null && total > cell.required ? "font-semibold text-amber-800 dark:text-amber-300" : "text-muted-foreground"}`}
+            className={`py-1 text-center text-xs ${cell.required !== null && total > cell.required ? "font-semibold text-amber-800" : "text-muted-foreground"}`}
           >
             {hours(total, language)}
             {cell.required !== null && !rest
@@ -252,7 +252,7 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
               {normalizeDigits(worker.locationName)}
             </p>
             {worker.requiredDailyMinutes === null && (
-              <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+              <p className="mt-1 text-xs text-amber-700">
                 {text(
                   "أكمل بطاقة الدوام أولًا",
                   "Complete the work profile first",
@@ -307,7 +307,7 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
           </b>
         </p>
         <p
-          className={`mt-2 ${required !== null && planned > required ? "text-amber-800 dark:text-amber-300" : "text-emerald-800 dark:text-emerald-300"}`}
+          className={`mt-2 ${required !== null && planned > required ? "text-amber-800" : "text-emerald-800"}`}
         >
           {required === null
             ? text(

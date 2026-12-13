@@ -1,4 +1,4 @@
-html:not(.dark) .worker-hub > [data-slot=card] [data-slot=card-title] { font-size: 1.2rem; }
+html:root .worker-hub > [data-slot=card] [data-slot=card-title] { font-size: 1.2rem; }
 .worker-month {
   display: grid;
   grid-template-areas: "calendar profile";

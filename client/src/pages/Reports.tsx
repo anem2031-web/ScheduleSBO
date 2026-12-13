@@ -35,7 +35,7 @@ export default function Reports() {
   return (
     <DashboardLayout>
       <div className="space-y-6">
-        <div role="note" className="rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm font-medium text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+        <div role="note" className="rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm font-medium text-amber-950">
           {text("تنبيه: الأرقام والرسوم في هذه الصفحة بيانات تجريبية ثابتة، ولا تمثل البيانات الفعلية للنظام.", "Notice: The figures and charts on this page are static sample data and do not represent the system’s actual data.", "تنبیہ: اس صفحے کے اعداد و شمار اور چارٹ مقررہ آزمائشی ڈیٹا ہیں اور سسٹم کے حقیقی ڈیٹا کی نمائندگی نہیں کرتے۔")}
         </div>
         {/* رأس الصفحة */}

@@ -6,7 +6,6 @@ import { Route, Switch } from "wouter";
 
 import ErrorBoundary from "./components/ErrorBoundary";
 import { InstallBanner } from "./components/InstallBanner";
-import { ThemeProvider } from "./contexts/ThemeContext";
 import { useLanguage } from "./lib/i18n";
 
 const AIAssistant = lazy(() => import("./pages/AIAssistant"));
@@ -108,16 +107,14 @@ function App() {
   useLanguage();
   return (
     <ErrorBoundary>
-      <ThemeProvider switchable>
-        <TooltipProvider>
-          <Toaster position="top-left" richColors closeButton />
-          <InstallBanner />
+      <TooltipProvider delayDuration={0}>
+        <Toaster position="top-left" richColors closeButton />
+        <InstallBanner />
 
-          <Suspense fallback={<PageLoading />}>
-            <Router />
-          </Suspense>
-        </TooltipProvider>
-      </ThemeProvider>
+        <Suspense fallback={<PageLoading />}>
+          <Router />
+        </Suspense>
+      </TooltipProvider>
     </ErrorBoundary>
   );
 }

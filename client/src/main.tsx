@@ -23,15 +23,19 @@ import App from "./App";
 import { startLogin } from "./const";
 import "./index.css";
 
-import { applyTheme, preferredTheme } from "./lib/appearance";
-
 const documentElement = document.documentElement;
 
 const initialLanguage = currentLanguage();
 documentElement.lang = displayLanguage(initialLanguage);
 documentElement.dir = initialLanguage === "en" ? "ltr" : "rtl";
 document.title = productSignature(initialLanguage);
-applyTheme(preferredTheme());
+
+// Retire the old local preference without touching language, login or PWA state.
+try {
+  localStorage.removeItem("wardia.appearance");
+} catch {
+  // The interface also works when browser storage is disabled.
+}
 
 // Vite's build mode remains "production" even on hosts with NODE_ENV=development in .env.
 if (import.meta.env.MODE === "production" && window.isSecureContext && "serviceWorker" in navigator) {

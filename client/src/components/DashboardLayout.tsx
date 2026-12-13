@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useLocation, useSearch } from "wouter";
 import {
   CalendarDays,
@@ -10,29 +10,14 @@ import {
   LogOut,
   MessageCircle,
   MoreHorizontal,
-  Sun,
-  Moon,
   UserRound,
   Settings,
   Users,
-  X,
 } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { DashboardLayoutSkeleton } from "./DashboardLayoutSkeleton";
 import { Button } from "./ui/button";
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarHeader,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-  SidebarTrigger,
-  useSidebar,
-} from "./ui/sidebar";
+import { useIsMobile } from "@/hooks/useMobile";
 import { navigationForUser, isNavigationActive } from "@shared/navigation";
 import { PERMISSION_CATALOG } from "@shared/access-control";
 import { normalizeDigits } from "@shared/display-format";
@@ -40,7 +25,6 @@ import { ProductBrand } from "./ProductBrand";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { useLanguage, type Language } from "@/lib/i18n";
 import { permissionLabel } from "@/lib/permission-labels";
-import { useTheme } from "@/contexts/ThemeContext";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
@@ -106,18 +90,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
         </div>
       </div>
     );
-  return (
-    <SidebarProvider
-      style={
-        {
-          "--sidebar-width": "15rem",
-          "--sidebar-width-icon": "3.5rem",
-        } as CSSProperties
-      }
-    >
-      <WorkspaceLayout user={user}>{children}</WorkspaceLayout>
-    </SidebarProvider>
-  );
+  return <WorkspaceLayout user={user}>{children}</WorkspaceLayout>;
 }
 
 function WorkspaceLayout({
@@ -130,9 +103,7 @@ function WorkspaceLayout({
   const [location, navigate] = useLocation();
   const search = useSearch();
   const navigationLocation = search ? `${location}?${search}` : location;
-  const { state, isMobile, setOpenMobile } = useSidebar();
-  const { theme, toggleTheme } = useTheme();
-  const daylight = theme === "light";
+  const isMobile = useIsMobile();
   const { logout } = useAuth();
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
@@ -140,13 +111,8 @@ function WorkspaceLayout({
   const navLabel = (key: string, fallback: string) => key === "workers" && user.role === "supervisor"
     ? text("عمالي", "My workers", "میرے کارکنان")
     : navigationLabels[key]?.[language] ?? fallback;
-  const expanded = state !== "collapsed" || isMobile;
   const items = navigationForUser(user);
   const active = items.find((item) => isNavigationActive(navigationLocation, item.path));
-  const go = (path: string) => {
-    navigate(path);
-    if (isMobile) setOpenMobile(false);
-  };
   const primaryKeys: string[] = isMobile
     ? ["today", "workers", "shifts", "attendance"]
     : ["today", "workers", "schedule", "shifts", "attendance", "overtime", "reviews"];
@@ -160,15 +126,6 @@ function WorkspaceLayout({
     overtime: text("الإضافي", "Overtime", "اوور ٹائم"),
     reviews: text("الطلبات", "Requests", "درخواستیں"),
   };
-  const appearanceLabel = daylight
-    ? text("المظهر السابق", "Classic appearance", "پرانا انداز")
-    : text("المظهر الفاتح", "Light appearance", "روشن انداز");
-  const appearanceButton = (
-    <Button variant="ghost" size="icon" onClick={toggleTheme}
-      aria-label={appearanceLabel} title={appearanceLabel}>
-      {daylight ? <Moon /> : <Sun />}
-    </Button>
-  );
   const signOut = async () => {
     await logout();
     window.location.assign("/login");
@@ -190,141 +147,63 @@ function WorkspaceLayout({
   );
 
   return (
-    <div
+    <main
       dir={language === "en" ? "ltr" : "rtl"}
-      className="executive-theme flex min-h-screen w-full bg-background text-foreground"
+      className="executive-theme relative flex min-h-svh w-full flex-col text-foreground"
     >
-      {!daylight && <Sidebar
-        side={language === "en" ? "left" : "right"}
-        collapsible="icon"
-        className="border-l border-border"
-      >
-        <SidebarHeader className="border-b border-border p-4">
-          <div className="flex items-center gap-3">
-            <CalendarDays className="h-7 w-7 shrink-0 text-primary" />
-            {expanded && (
-              <div className="min-w-0 flex-1">
-                <ProductBrand compact />
-              </div>
-            )}
-            {isMobile && (
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={text("إغلاق القائمة", "Close menu", "مینو بند کریں")}
-                onClick={() => setOpenMobile(false)}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            )}
-          </div>
-        </SidebarHeader>
-        <SidebarContent className="px-2 py-4">
-          <SidebarMenu className="gap-2">
-            {items.map((item) => {
-              const Icon = icons[item.key];
-              const selected = isNavigationActive(navigationLocation, item.path);
-              return (
-                <SidebarMenuItem key={item.key}>
-                  <SidebarMenuButton
-                    isActive={selected}
-                    tooltip={navLabel(item.key, item.label)}
-                    onClick={() => go(item.path)}
-                    aria-current={selected ? "page" : undefined}
-                    className="h-12 gap-3 rounded-xl px-3 text-sm"
-                  >
-                    <Icon className="h-5 w-5 shrink-0" />
-                    <span>
-                      {navLabel(item.key, item.label)}
-                    </span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              );
-            })}
-          </SidebarMenu>
-        </SidebarContent>
-        <SidebarFooter className="border-t border-border p-3">
-          {expanded && <div className="mb-3 px-2">{account}</div>}
-          <SidebarMenuButton
-            tooltip={text("تسجيل الخروج", "Sign out", "سائن آؤٹ")}
-            onClick={signOut}
-            className="h-10"
-          >
-            <LogOut className="h-4 w-4" />
-            <span>{text("تسجيل الخروج", "Sign out", "سائن آؤٹ")}</span>
-          </SidebarMenuButton>
-        </SidebarFooter>
-      </Sidebar>}
-      <SidebarInset className="min-w-0 bg-background">
-        {daylight ? (
-          <header className="wardia-head">
-            <button className="wardia-wordmark" onClick={() => go("/dashboard")}>
-              <CalendarDays aria-hidden="true" /><ProductBrand compact />
-            </button>
-            <nav className="wardia-nav" aria-label={text("القائمة الرئيسية", "Main navigation", "مرکزی مینو")}>
-              {visible.map(item => {
-                const Icon = icons[item.key];
-                const label = navLabel(item.key, item.label);
-                return (
-                  <button key={item.key} aria-current={active === item ? "page" : undefined}
-                    title={label} onClick={() => go(item.path)}>
-                    <Icon aria-hidden="true" />{captions[item.key] ?? label}
-                  </button>
-                );
-              })}
-              {more.length > 0 && (
-                <DropdownMenu dir={language === "en" ? "ltr" : "rtl"}>
-                  <DropdownMenuTrigger data-selected={active && more.includes(active)}>
-                    <MoreHorizontal aria-hidden="true" />{text("المزيد", "More", "مزید")}
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent className="wardia-overflow" align="end" collisionPadding={12}>
-                    {more.map(item => {
-                      const Icon = icons[item.key];
-                      return <DropdownMenuItem key={item.key} aria-current={active === item ? "page" : undefined}
-                        onSelect={() => go(item.path)}>
-                        <Icon aria-hidden="true" />{navLabel(item.key, item.label)}
-                      </DropdownMenuItem>;
-                    })}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </nav>
-            <div className="wardia-tools">
-              <LanguageSwitcher />
-              {appearanceButton}
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button variant="ghost" size="icon" aria-label={text("حسابي", "My account", "میرا اکاؤنٹ")}>
-                    <UserRound />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent align="end" collisionPadding={12} className="wardia-account">
-                  {account}
-                  <Button variant="secondary" className="mt-4 w-full" onClick={signOut}>
-                    <LogOut />{text("تسجيل الخروج", "Sign out", "سائن آؤٹ")}
-                  </Button>
-                </PopoverContent>
-              </Popover>
-            </div>
-          </header>
-        ) : <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur lg:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <SidebarTrigger aria-label={text("فتح أو إغلاق القائمة", "Toggle menu", "مینو کھولیں یا بند کریں")} />
-            <p className="truncate text-sm font-semibold">
-              {active ? navLabel(active.key, active.label) : text("إدارة الدوام", "Schedule management", "شیڈول کا انتظام")}
-            </p>
-          </div>
-          <span className="truncate text-xs text-muted-foreground">
-            {roleLabel}
-          </span>
-          {appearanceButton}
+      <header className="wardia-head">
+        <button className="wardia-wordmark" onClick={() => navigate("/dashboard")}>
+          <CalendarDays aria-hidden="true" /><ProductBrand compact />
+        </button>
+        <nav className="wardia-nav" aria-label={text("القائمة الرئيسية", "Main navigation", "مرکزی مینو")}>
+          {visible.map(item => {
+            const Icon = icons[item.key];
+            const label = navLabel(item.key, item.label);
+            return (
+              <button key={item.key} aria-current={active === item ? "page" : undefined}
+                title={label} onClick={() => navigate(item.path)}>
+                <Icon aria-hidden="true" />{captions[item.key] ?? label}
+              </button>
+            );
+          })}
+          {more.length > 0 && (
+            <DropdownMenu dir={language === "en" ? "ltr" : "rtl"}>
+              <DropdownMenuTrigger data-selected={active && more.includes(active)}>
+                <MoreHorizontal aria-hidden="true" />{text("المزيد", "More", "مزید")}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="wardia-overflow" align="end" collisionPadding={12}>
+                {more.map(item => {
+                  const Icon = icons[item.key];
+                  return <DropdownMenuItem key={item.key} aria-current={active === item ? "page" : undefined}
+                    onSelect={() => navigate(item.path)}>
+                    <Icon aria-hidden="true" />{navLabel(item.key, item.label)}
+                  </DropdownMenuItem>;
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </nav>
+        <div className="wardia-tools">
           <LanguageSwitcher />
-        </header>}
-        <div className="executive-page mx-auto w-full max-w-[1600px] min-w-0 p-4 pb-12 lg:p-6">
-          {children}
-          <footer className="product-footer"><ProductBrand compact /></footer>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label={text("حسابي", "My account", "میرا اکاؤنٹ")}>
+                <UserRound />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" collisionPadding={12} className="wardia-account">
+              {account}
+              <Button variant="secondary" className="mt-4 w-full" onClick={signOut}>
+                <LogOut />{text("تسجيل الخروج", "Sign out", "سائن آؤٹ")}
+              </Button>
+            </PopoverContent>
+          </Popover>
         </div>
-      </SidebarInset>
-    </div>
+      </header>
+      <div className="executive-page mx-auto w-full max-w-[1600px] min-w-0 p-4 pb-12 lg:p-6">
+        {children}
+        <footer className="product-footer"><ProductBrand compact /></footer>
+      </div>
+    </main>
   );
 }

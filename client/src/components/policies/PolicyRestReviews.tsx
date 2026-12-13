@@ -361,7 +361,7 @@ export function PolicyRestReviews({
                     )}
                     <RestEvidenceNotice evidence={row.evidence} />
                     {row.stage && row.replacementDate < today ? (
-                      <p className="text-sm text-amber-700 dark:text-amber-300">
+                      <p className="text-sm text-amber-700">
                         {text(
                           "مضى اليوم البديل. اختر تاريخًا جديدًا.",
                           "The replacement date has passed. Choose another date.",

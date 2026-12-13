@@ -3,16 +3,8 @@
     --install-height: 50px;
     scroll-padding-top: var(--install-height);
   }
-  .pwa-install-bar ~ :is(.login-page, [data-slot="sidebar-wrapper"]),
-  .pwa-install-bar ~ [data-slot="sidebar-wrapper"] > .executive-theme {
+  .pwa-install-bar ~ :is(.login-page, .executive-theme) {
     min-height: calc(100svh - var(--install-height));
-  }
-  .pwa-install-bar ~ [data-slot="sidebar-wrapper"] [data-slot="sidebar-container"] {
-    top: var(--install-height);
-    height: calc(100svh - var(--install-height));
-  }
-  .pwa-install-bar ~ [data-slot="sidebar-wrapper"] [data-slot="sidebar-inset"] > header.sticky {
-    top: var(--install-height);
   }
 }
 .pwa-install-bar {
