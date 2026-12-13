@@ -23,6 +23,7 @@ import {
 } from "./overtime-model";
 
 export type OvertimeDecision = {
+  allocation?: number;
   confirmedBreakWork?: boolean;
   kind: "review" | "final" | "reopen" | "submit";
   approved: boolean;
@@ -95,11 +96,14 @@ export function OvertimeDetails({
     ({ ar, en, ur })[language];
   const [approved, setApproved] = useState<boolean | null>(null);
   const [confirmedBreakWork, setConfirmedBreakWork] = useState(false);
+  const [allocation, setAllocation] = useState(0);
+  const weekly = row?.settlementPart === "weekly" && row.id === null;
   const [note, setNote] = useState("");
   useEffect(() => {
     setApproved(null);
     setConfirmedBreakWork(false);
     setNote("");
+    setAllocation(row?.minutes ?? 0);
   }, [row?.key]);
   const canReview = Boolean(row?.canReview);
   const canDecide = Boolean(row?.canDecide);
@@ -117,7 +121,13 @@ export function OvertimeDetails({
   const chosen = canReopen || canSubmit || approved !== null;
   const workedBreak = row?.settlementPart === "break_work";
   const needsConfirmation = workedBreak && canReview && approved === true;
-  const ready = chosen && (!needsNote || note.trim().length >= 3) &&
+  const ready =
+    chosen &&
+    (!weekly ||
+      (Number.isInteger(allocation) &&
+        allocation > 0 &&
+        allocation <= row.minutes)) &&
+    (!needsNote || note.trim().length >= 3) &&
     (!needsConfirmation || confirmedBreakWork);
   const label = canReopen
     ? text(
@@ -155,20 +165,32 @@ export function OvertimeDetails({
                 "صرف منصوبہ بندی؛ اصل کام کی تصدیق ضروری ہے",
               )
             : workedBreak
-              ? text("العمل خلال الاستراحة المعتمدة", "Worked through a paid break", "منظور شدہ وقفے میں کام")
-            : row.settlementPart === "planned"
               ? text(
-                  "تحقق الإضافي المخطط بعد الانصراف",
-                  "Planned overtime verified after checkout",
-                  "حاضری کے بعد منصوبہ بند اضافی وقت کی تصدیق",
+                  "العمل خلال الاستراحة المعتمدة",
+                  "Worked through a paid break",
+                  "منظور شدہ وقفے میں کام",
                 )
-              : row.settlementPart === "overrun"
-                ? text(
-                    "تجاوز فعلي إضافي فوق الخطة",
-                    "Actual excess beyond the plan",
-                    "منصوبے سے زیادہ اصل اضافی وقت",
-                  )
-                : text("زيادة فعلية", "Actual overtime", "اصل اضافی وقت"),
+              : row.settlementPart === "weekly"
+                ? text("إضافي أسبوعي", "Weekly overtime", "ہفتہ وار اوور ٹائم")
+                : row.settlementPart === "independent"
+                  ? text(
+                      "عمل أثناء الراحة أو الإجازة",
+                      "Rest or leave work",
+                      "چھٹی کے دوران کام",
+                    )
+                  : row.settlementPart === "planned"
+                    ? text(
+                        "تحقق الإضافي المخطط بعد الانصراف",
+                        "Planned overtime verified after checkout",
+                        "حاضری کے بعد منصوبہ بند اضافی وقت کی تصدیق",
+                      )
+                    : row.settlementPart === "overrun"
+                      ? text(
+                          "تجاوز فعلي إضافي فوق الخطة",
+                          "Actual excess beyond the plan",
+                          "منصوبے سے زیادہ اصل اضافی وقت",
+                        )
+                      : text("زيادة فعلية", "Actual overtime", "اصل اضافی وقت"),
         ],
         [
           text("اليوم والتاريخ", "Day and date", "دن اور تاریخ"),
@@ -179,7 +201,13 @@ export function OvertimeDetails({
           clockRange(row.assignmentStart, row.assignmentEnd),
         ],
         [
-          row.settlementPart ? text("فترة المصدر للمراجعة", "Source interval for review", "جائزے کے لیے اصل وقفہ") : text("فترة الزيادة", "Overtime period", "اضافی وقت کی مدت"),
+          row.settlementPart
+            ? text(
+                "فترة المصدر للمراجعة",
+                "Source interval for review",
+                "جائزے کے لیے اصل وقفہ",
+              )
+            : text("فترة الزيادة", "Overtime period", "اضافی وقت کی مدت"),
           clockRange(row.extraStart, row.extraEnd),
         ],
         [
@@ -316,11 +344,12 @@ export function OvertimeDetails({
                     className="space-y-4 rounded-lg border bg-secondary/30 p-4"
                     onSubmit={(event) => {
                       event.preventDefault();
-                      if (!ready || busy)
-                        return;
+                      if (!ready || busy) return;
                       onDecide(row, {
+                        allocation: weekly ? allocation : undefined,
                         kind,
-                        confirmedBreakWork: needsConfirmation && confirmedBreakWork,
+                        confirmedBreakWork:
+                          needsConfirmation && confirmedBreakWork,
                         approved: canReopen || canSubmit ? false : approved!,
                         note: note.trim(),
                       });
@@ -405,13 +434,53 @@ export function OvertimeDetails({
                     )}
                     {workedBreak && canReview && (
                       <div className="space-y-3 rounded-md border bg-background p-3 text-sm">
-                        <p>{text("بصمتا الحضور والانصراف موجودتان ولم تُسجّل استراحة. تحقّق من استمرار العامل بالعمل قبل القبول. الرفض لا يخصم من دوامه المعتمد.", "Check-in and checkout were recorded without a break. Verify continuous work before accepting. Rejection leaves regular pay unchanged.", "حاضری اور روانگی موجود ہیں، وقفہ درج نہیں۔ منظوری سے پہلے مسلسل کام کی تصدیق کریں۔ انکار سے معمول کی اجرت نہیں کٹے گی۔")}</p>
-                        {needsConfirmation && <label className="flex items-start gap-2">
-                          <input type="checkbox" required checked={confirmedBreakWork} disabled={busy}
-                            onChange={event => setConfirmedBreakWork(event.target.checked)} />
-                          {text("أؤكد أن العامل واصل العمل طوال الاستراحة المعتمدة", "I confirm the employee worked throughout the scheduled break", "میں تصدیق کرتا ہوں کہ ملازم نے پورے وقفے میں کام کیا")}
-                        </label>}
+                        <p>
+                          {text(
+                            "بصمتا الحضور والانصراف موجودتان ولم تُسجّل استراحة. تحقّق من استمرار العامل بالعمل قبل القبول. الرفض لا يخصم من دوامه المعتمد.",
+                            "Check-in and checkout were recorded without a break. Verify continuous work before accepting. Rejection leaves regular pay unchanged.",
+                            "حاضری اور روانگی موجود ہیں، وقفہ درج نہیں۔ منظوری سے پہلے مسلسل کام کی تصدیق کریں۔ انکار سے معمول کی اجرت نہیں کٹے گی۔",
+                          )}
+                        </p>
+                        {needsConfirmation && (
+                          <label className="flex items-start gap-2">
+                            <input
+                              type="checkbox"
+                              required
+                              checked={confirmedBreakWork}
+                              disabled={busy}
+                              onChange={(event) =>
+                                setConfirmedBreakWork(event.target.checked)
+                              }
+                            />
+                            {text(
+                              "أؤكد أن العامل واصل العمل طوال الاستراحة المعتمدة",
+                              "I confirm the employee worked throughout the scheduled break",
+                              "میں تصدیق کرتا ہوں کہ ملازم نے پورے وقفے میں کام کیا",
+                            )}
+                          </label>
+                        )}
                       </div>
+                    )}
+                    {weekly && (
+                      <label className="block">
+                        {text(
+                          "دقائق الزيادة لهذه الفترة من رصيد الأسبوع",
+                          "Minutes allocated to this shift",
+                          "اس شفٹ کے اضافی منٹ",
+                        )}{" "}
+                        (1–{row.minutes})
+                        <input
+                          className="block rounded border p-2"
+                          type="number"
+                          required
+                          min={1}
+                          max={row.minutes}
+                          value={allocation || ""}
+                          onChange={(e) =>
+                            setAllocation(Number(e.target.value))
+                          }
+                        />
+                      </label>
                     )}
                     {chosen && needsNote && (
                       <div className="space-y-2">
@@ -461,12 +530,7 @@ export function OvertimeDetails({
                         )}
                       </p>
                     )}
-                    <Button
-                      type="submit"
-                      disabled={
-                        busy || !ready
-                      }
-                    >
+                    <Button type="submit" disabled={busy || !ready}>
                       {busy
                         ? text("جارٍ الحفظ…", "Saving…", "محفوظ ہو رہا ہے…")
                         : !chosen
@@ -544,11 +608,17 @@ export function OvertimeDetails({
                 </h3>
                 {!row.history.length ? (
                   <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                    {workedBreak ? text("بانتظار مراجعة مشرف الفترة", "Awaiting the shift supervisor", "شفٹ سپروائزر کے جائزے کا انتظار") : text(
-                      "تجاوز مرصود من الحضور والانصراف؛ لم يسجل المشرف قراره بعد.",
-                      "An attendance overrun was detected; the supervisor has not recorded a decision yet.",
-                      "حاضری میں اضافی وقت پایا گیا؛ سپروائزر نے ابھی فیصلہ درج نہیں کیا۔",
-                    )}
+                    {workedBreak
+                      ? text(
+                          "بانتظار مراجعة مشرف الفترة",
+                          "Awaiting the shift supervisor",
+                          "شفٹ سپروائزر کے جائزے کا انتظار",
+                        )
+                      : text(
+                          "تجاوز مرصود من الحضور والانصراف؛ لم يسجل المشرف قراره بعد.",
+                          "An attendance overrun was detected; the supervisor has not recorded a decision yet.",
+                          "حاضری میں اضافی وقت پایا گیا؛ سپروائزر نے ابھی فیصلہ درج نہیں کیا۔",
+                        )}
                   </p>
                 ) : (
                   <ol className="space-y-5 border-r pr-4">

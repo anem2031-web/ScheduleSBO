@@ -388,7 +388,7 @@ export async function getWorkerTimeline(workerId: number, refDate: string) {
   );
   // Stored punches remain elapsed attendance; the work budget deducts the daily break once.
   attendance.forEach((minutes, ds) => attendance.set(ds, Math.max(0, minutes - Math.min(30, breaksByDate.get(ds) ?? 0))));
-  const {approved:approvedByDate,paidBreaks,evaluations} = await attendanceCreditsForRange(workerId, monthStartStr < weekStart.toISOString().slice(0, 10) ? monthStartStr : weekStart.toISOString().slice(0, 10), monthEndStr > weekEnd.toISOString().slice(0, 10) ? monthEndStr : weekEnd.toISOString().slice(0, 10));
+  const {approved:approvedByDate,paidBreaks,evaluations,weekSummaries} = await attendanceCreditsForRange(workerId, monthStartStr < weekStart.toISOString().slice(0, 10) ? monthStartStr : weekStart.toISOString().slice(0, 10), monthEndStr > weekEnd.toISOString().slice(0, 10) ? monthEndStr : weekEnd.toISOString().slice(0, 10));
   const dayDates = [refDate];
   const weekDates = dateRangeStrings(weekStart, weekEnd);
   const monthDates = dateRangeStrings(monthStart, monthEnd);
@@ -419,7 +419,14 @@ export async function getWorkerTimeline(workerId: number, refDate: string) {
     hasCard: !!settings,
     dailyRequiredMinutes: dailyMinutes,
     day: build(dayDates),
-    week: build(weekDates),
+    week: (()=> {
+      const base=build(weekDates);
+      const weekly=weekSummaries?.get(workerId+":"+weekDates[0]);
+      if(!weekly)return base;
+      const requiredMinutes=weekly.exempt?0:Math.max(0,3780-weekly.leave-weekly.compensation);
+      return {...base,requiredMinutes,actualMinutes:weekly.attendance,doneMinutes:weekly.attendance,
+        remainingMinutes:Math.max(0,requiredMinutes-base.scheduledMinutes),weekly};
+    })(),
     month: build(monthDates),
     isRestDayToday: policyCalendarRest(refDate,restDaysByDate.get(refDate),calendar.find(row=>(typeof row.date === "string"?String(row.date).slice(0,10):row.date.toISOString().slice(0,10))===refDate)?.dayTypeCode),
     isOnLeaveToday: leaveDates.has(refDate),

@@ -1,3 +1,5 @@
+import { weeklyEvaluations, type WeeklyEvidence } from "./malqa-week";
+import { sundayOf } from "../../../shared/weekly-schedule";
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray } from "drizzle-orm";
 import {
@@ -7,10 +9,7 @@ import {
   overtimeReasons,
   shiftAssignments,
 } from "../../../drizzle/schema";
-import {
-  evaluateWorkersForRange,
-  type PolicyDayEvaluation,
-} from "../policies/policy-evaluation";
+import type { PolicyDayEvaluation } from "../policies/policy-evaluation";
 import {
   policyContentHash,
   type PolicyClient,
@@ -18,19 +17,31 @@ import {
 import { auditObject } from "./overtime-workflow";
 import { riyadhParts } from "../../../shared/operational-day";
 
-export const SETTLEMENT_PARTS = ["planned", "overrun", "break_work"] as const;
-export type SettlementPart = typeof SETTLEMENT_PARTS[number];
+export const SETTLEMENT_PARTS = [
+  "planned",
+  "overrun",
+  "break_work",
+  "weekly",
+  "independent",
+] as const;
+export type SettlementPart = (typeof SETTLEMENT_PARTS)[number];
 export const WORKED_BREAK = "العمل خلال الاستراحة المعتمدة";
 export function requireWorkedBreakConfirmation(
-  part: string | undefined, approved: boolean | undefined, confirmed: boolean | undefined,
+  part: string | undefined,
+  approved: boolean | undefined,
+  confirmed: boolean | undefined,
 ) {
   if (part === "break_work" && approved && confirmed !== true)
-    throw new TRPCError({code:"BAD_REQUEST",message:"تحقق من استمرار العمل طوال الاستراحة وسجّل تبرير المشرف أولًا"});
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "تحقق من استمرار العمل طوال الاستراحة وسجّل تبرير المشرف أولًا",
+    });
 }
 export const ACTUAL_SETTLEMENT = "actual_settlement";
 export function settlementEvidence(
   day: PolicyDayEvaluation | undefined,
   assignmentId: number,
+  week?: WeeklyEvidence,
 ) {
   const p = day?.result.periods.find((p) => p.id === assignmentId);
   if (
@@ -39,7 +50,7 @@ export function settlementEvidence(
     p.actualMinutes === null ||
     p.excluded ||
     p.isTakeoverBackup ||
-    day?.result.issues?.some(i => i.code === "official_absence_conflict") ||
+    day?.result.issues?.some((i) => i.code === "official_absence_conflict") ||
     p.status !== "completed"
   )
     return null;
@@ -49,16 +60,25 @@ export function settlementEvidence(
     Math.max(0, Math.floor(p.plannedMinutes - p.regularQuotaMinutes)),
   );
   return {
-    planned,
-    overrun: actual - planned,
+    weekly: week?.part === "weekly" ? week.limit : 0,
+    independent: week?.part === "independent" ? week.limit : 0,
+    planned: week ? 0 : planned,
+    overrun: week ? 0 : actual - planned,
     break_work: p.breakWorkCandidateMinutes ?? 0,
     breakFingerprint: policyContentHash({
-      id: p.id, supervisor: p.supervisorId, workDate: day!.result.workDate,
-      start: p.startTime, end: p.endTime, in: p.checkInUtc, out: p.checkOutUtc,
-      minutes: p.breakWorkCandidateMinutes, sources: p.breakWorkEvidenceIds,
+      id: p.id,
+      supervisor: p.supervisorId,
+      workDate: day!.result.workDate,
+      start: p.startTime,
+      end: p.endTime,
+      in: p.checkInUtc,
+      out: p.checkOutUtc,
+      minutes: p.breakWorkCandidateMinutes,
+      sources: p.breakWorkEvidenceIds,
     }),
     checkOutUtc: p.checkOutUtc,
     fingerprint: policyContentHash({
+      ...(week && { week: week.fingerprint, part: week.part }),
       required: day!.result.requiredMinutes,
       id: p.id,
       supervisor: p.supervisorId,
@@ -82,9 +102,33 @@ export async function currentSettlement(
   workerId: number,
   workDate: string,
   assignmentId: number,
+  ignoreId?: number,
+  dailyApproval?: number,
 ) {
-  const days = await evaluateWorkersForRange([workerId], workDate, workDate);
-  return settlementEvidence(days?.get(workerId)?.get(workDate), assignmentId);
+  const ledger = await weeklyEvaluations(
+    [workerId],
+    workDate,
+    workDate,
+    ignoreId,
+  );
+  const { evaluations, evidence, summaries } = ledger;
+  const summary = summaries.get(workerId + ":" + sundayOf(workDate));
+  if (
+    dailyApproval &&
+    summary?.reserved &&
+    !evidence.has(assignmentId) &&
+    summary.remaining < dailyApproval
+  )
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "راجع توزيع رصيد الملقا الأسبوعي قبل اعتماد هذه الزيادة اليومية حتى لا تتكرر الساعات",
+    });
+  return settlementEvidence(
+    evaluations?.get(workerId)?.get(workDate),
+    assignmentId,
+    evidence.get(assignmentId),
+  );
 }
 export async function assertSettlementCurrent(
   row: typeof overtimes.$inferSelect,
@@ -94,14 +138,25 @@ export async function assertSettlementCurrent(
     typeof (row.overtimeDate as string | Date) === "string"
       ? String(row.overtimeDate).slice(0, 10)
       : row.overtimeDate.toISOString().slice(0, 10);
-  const current = await currentSettlement(row.workerId, day, row.assignmentId!);
+  const current = await currentSettlement(
+    row.workerId,
+    day,
+    row.assignmentId!,
+    row.id,
+    ["planned", "overrun"].includes(event.settlementPart)
+      ? Math.round(Number(row.hours) * 60)
+      : undefined,
+  );
   const part = event.settlementPart as SettlementPart;
   if (
     !current ||
     !SETTLEMENT_PARTS.includes(part) ||
-    (part === "break_work" ? current.breakFingerprint : current.fingerprint) !== event.evidenceFingerprint ||
+    (part === "break_work" ? current.breakFingerprint : current.fingerprint) !==
+      event.evidenceFingerprint ||
     current[part] <= 0 ||
-    current[part] !== Math.round(Number(row.hours) * 60)
+    (part === "weekly"
+      ? current[part] < Math.round(Number(row.hours) * 60)
+      : current[part] !== Math.round(Number(row.hours) * 60))
   )
     throw new TRPCError({
       code: "CONFLICT",
@@ -115,6 +170,7 @@ export async function createActualSettlement(
   input: {
     assignment: typeof shiftAssignments.$inferSelect;
     part: SettlementPart;
+    allocation?: number;
     actorId: number;
     reason: string;
     initialDecision?: boolean;
@@ -130,13 +186,27 @@ export async function createActualSettlement(
       message: "تسوية الإضافي الفعلي تتطلب جدولًا معتمدًا",
     });
   const day = a.workDate.toISOString().slice(0, 10);
-  requireWorkedBreakConfirmation(input.part, input.initialDecision, input.confirmedBreakWork);
-  const evidence = input.automaticEvidence ?? await currentSettlement(a.workerId, day, a.id);
+  requireWorkedBreakConfirmation(
+    input.part,
+    input.initialDecision,
+    input.confirmedBreakWork,
+  );
+  const evidence =
+    input.automaticEvidence ?? (await currentSettlement(a.workerId, day, a.id));
   if (!evidence || evidence[input.part] <= 0)
     throw new TRPCError({
       code: "CONFLICT",
       message: "لا توجد زيادة مكتملة ومثبتة من هذا النوع بعد الانصراف",
     });
+  if (input.part === "weekly") {
+    const amount = input.allocation ?? evidence.weekly;
+    if (!Number.isInteger(amount) || amount < 1 || amount > evidence.weekly)
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "تجاوزت الدقائق رصيد الأسبوع أو حضور الفترة. حدّث التسوية.",
+      });
+    evidence.weekly = amount;
+  }
   const existing = await tx
     .select()
     .from(overtimes)
@@ -177,12 +247,27 @@ export async function createActualSettlement(
     });
   }
   const isBreak = input.part === "break_work";
-  const code = isBreak ? "WORKED_BREAK" : "ACTUAL_SETTLEMENT";
-  const reasonAr = isBreak ? WORKED_BREAK : "تسوية الإضافي بعد بصمة الانصراف";
+  const code =
+    input.part === "weekly"
+      ? "MALQA_WEEKLY"
+      : input.part === "independent"
+        ? "MALQA_INDEPENDENT"
+        : isBreak
+          ? "WORKED_BREAK"
+          : "ACTUAL_SETTLEMENT";
+  const reasonAr =
+    input.part === "weekly"
+      ? "إضافي الملقا الأسبوعي"
+      : input.part === "independent"
+        ? "عمل أثناء الراحة أو الإجازة"
+        : isBreak
+          ? WORKED_BREAK
+          : "تسوية الإضافي بعد بصمة الانصراف";
   await tx
     .insert(overtimeReasons)
     .values({
-      code, reasonAr,
+      code,
+      reasonAr,
     })
     .onDuplicateKeyUpdate({
       set: { reasonAr },
@@ -200,8 +285,8 @@ export async function createActualSettlement(
     requestedBy: input.automaticEvidence ? null : input.actorId,
     requestedStartTime: a.startTime,
     requestedEndTime: (() => {
-      const minute=riyadhParts(new Date(evidence.checkOutUtc)).minutes;
-      return `${String(Math.floor(minute/60)).padStart(2,"0")}:${String(minute%60).padStart(2,"0")}`;
+      const minute = riyadhParts(new Date(evidence.checkOutUtc)).minutes;
+      return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
     })(),
     originalEndTime: a.endTime,
     hours: (evidence[input.part] / 60).toFixed(2),
@@ -223,33 +308,36 @@ export async function createActualSettlement(
     reviewNote: reviewed ? input.reason : null,
   };
   const [{ id }] = await tx.insert(overtimes).values(values).$returningId();
-  await tx
-    .insert(auditLogs)
-    .values({
-      entityType: "overtime",
-      entityId: id,
-      action: "create",
-      performedBy: input.actorId,
-      reason: input.reason,
-      newValues: JSON.stringify({
-        ...values,
-        stage: "request_created",
-        origin: ACTUAL_SETTLEMENT,
-        settlementPart: input.part,
-        evidenceFingerprint: isBreak ? evidence.breakFingerprint : evidence.fingerprint,
-        ...(isBreak && { confirmedBreakWork: input.initialDecision === true && input.confirmedBreakWork === true }),
-        sourceSnapshot: input.sourceSnapshot,
+  await tx.insert(auditLogs).values({
+    entityType: "overtime",
+    entityId: id,
+    action: "create",
+    performedBy: input.actorId,
+    reason: input.reason,
+    newValues: JSON.stringify({
+      ...values,
+      stage: "request_created",
+      origin: ACTUAL_SETTLEMENT,
+      settlementPart: input.part,
+      evidenceFingerprint: isBreak
+        ? evidence.breakFingerprint
+        : evidence.fingerprint,
+      ...(isBreak && {
+        confirmedBreakWork:
+          input.initialDecision === true && input.confirmedBreakWork === true,
       }),
-    });
+      sourceSnapshot: input.sourceSnapshot,
+    }),
+  });
   if (!reviewed)
-    await tx
-      .insert(notifications)
-      .values({
-        userId: a.supervisorId,
-        title: isBreak ? WORKED_BREAK : "الإضافي الفعلي يحتاج تبريرك بعد الانصراف",
-        message: `الطلب #${id}: ${evidence[input.part]} دقيقة ${isBreak ? "بانتظار تحققك من استمرار العمل خلال الاستراحة" : input.part === "planned" ? "من الزيادة المخططة" : "تجاوزت الجدول"}.`,
-        type: "info",
-        actionUrl: "/overtime",
-      });
+    await tx.insert(notifications).values({
+      userId: a.supervisorId,
+      title: isBreak
+        ? WORKED_BREAK
+        : "الإضافي الفعلي يحتاج تبريرك بعد الانصراف",
+      message: `الطلب #${id}: ${evidence[input.part]} دقيقة ${isBreak ? "بانتظار تحققك من استمرار العمل خلال الاستراحة" : input.part === "planned" ? "من الزيادة المخططة" : "تجاوزت الجدول"}.`,
+      type: "info",
+      actionUrl: "/overtime",
+    });
   return { id, status: values.status, reviewStatus: values.reviewStatus };
 }

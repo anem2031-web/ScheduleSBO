@@ -309,7 +309,10 @@ describe("Operational-day evidence for a worked weekly rest",()=>{
     mocks.db=fakeDb([[move],[person],[settings],[],[],[move],[],[]]);
     await expect(decideRestMove(hr,{...decision,id:move.id,reviewedEvidence:"no_punches"})).rejects.toThrow("تغيّرت نتيجة");
     expect(mocks.db.writes).toEqual([]);
-    mocks.db=fakeDb([[move],[person],[settings],[],[],[move],[],[],[],[{id:5}],[],[],[]]);
+    mocks.db=fakeDb([[move],[person],[settings],[],[],[move],[],[],[{id:77}]]);
+    await expect(decideRestMove(hr,{...decision,id:move.id,reviewedEvidence:"worked"})).rejects.toThrow("يوجد طلب إضافي");
+    expect(mocks.db.writes).toEqual([]);
+    mocks.db=fakeDb([[move],[person],[settings],[],[],[move],[],[],[],[],[{id:5}],[],[],[]]);
     await expect(decideRestMove(hr,{...decision,id:move.id,reviewedEvidence:"worked"})).resolves.toMatchObject({status:"approved"});
     expect(mocks.punches).toHaveBeenLastCalledWith([12],"2026-12-04","2026-12-04",{refresh:true});
     expect(affectedDays()).toHaveLength(1);

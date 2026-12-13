@@ -1,3 +1,4 @@
+import {isMalqa} from "./malqa-week";
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray } from "drizzle-orm";
 import {
@@ -182,6 +183,11 @@ export async function syncScheduleExcess(
             .select()
             .from(branches)
             .where(eq(branches.id, period.costCenterId));
+    if(isMalqa(center?.nameAr)||isMalqa(center?.nameEn)||isMalqa(center?.code))continue;
+    if(period.costCenterId==null){
+      const [setting]=await tx.select().from(workerScheduleSettings).where(eq(workerScheduleSettings.workerId,input.workerId));
+      if(isMalqa(setting?.branch))continue;
+    }
     const [supervisor] = await tx
       .select()
       .from(users)

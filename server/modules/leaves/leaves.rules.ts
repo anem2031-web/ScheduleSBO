@@ -18,8 +18,8 @@ export const leaveInputSchema = z.object({
   if (isCalendarDate(value.startDate) && isCalendarDate(value.endDate) && value.endDate > addCalendarDays(value.startDate, 365))
     ctx.addIssue({ code: "custom", path: ["endDate"], message: "الحد الأقصى للطلب سنة واحدة" });
   if (value.leaveScope === "period" && (!value.assignmentId || value.startDate !== value.endDate)) ctx.addIssue({code:"custom",path:["assignmentId"],message:"اختر وردية واحدة في يوم محدد"});
-  if (value.leaveKind !== "permission" && value.leaveScope === "interval") ctx.addIssue({code:"custom",path:["leaveScope"],message:"الخروج خلال الدوام يسجل كاستئذان"});
-  if (value.leaveKind === "permission" && value.leaveScope !== "period") {
+  if (value.leaveKind !== "permission" && value.leaveKind !== "sick" && value.leaveScope === "interval") ctx.addIssue({code:"custom",path:["leaveScope"],message:"الخروج خلال الدوام يسجل كاستئذان"});
+  if ((value.leaveKind === "permission" && value.leaveScope !== "period") || (value.leaveKind==="sick" && value.leaveScope==="interval")) {
     if (value.startDate !== value.endDate) ctx.addIssue({ code: "custom", path: ["endDate"], message: "حدد الاستئذان ضمن يوم تشغيلي واحد" });
     if (!value.startTime || !value.endTime) ctx.addIssue({ code: "custom", path: ["startTime"], message: "حدد بداية الاستئذان ونهايته" });
     else if (operationalEndMinute(value.endTime) <= operationalMinute(value.startTime))

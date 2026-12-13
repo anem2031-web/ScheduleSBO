@@ -608,6 +608,7 @@ export function WorkerAbsences({ workerId }: { workerId?: number }) {
                     <option value="period">
                       {text("وردية واحدة فقط", "One shift only", "صرف ایک شفٹ")}
                     </option>
+                    {form.leaveKind==="sick" && <option value="interval">{text("مرضية جزئية بعد الحضور","Partial sick leave after check-in","حاضری کے بعد جزوی بیماری کی چھٹی")}</option>}
                     {form.leaveKind === "permission" && (
                       <option value="interval">
                         {text(

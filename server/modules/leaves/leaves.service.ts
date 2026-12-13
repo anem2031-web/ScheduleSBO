@@ -69,7 +69,7 @@ export async function saveLeave(actor: Actor, raw: LeaveInput & { requestId?: nu
     const active = await tx.select().from(requests).where(and(eq(requests.workerId, input.workerId), inArray(requests.status, ["pending", "approved"]), isNotNull(requests.leaveKind), calendarOnOrBefore(requests.startDate, date(input.endDate)), calendarOnOrAfter(requests.endDate, date(input.startDate)), raw.requestId ? ne(requests.id, raw.requestId) : undefined));
     if (active.some((row) => requestsOverlap({...input,leaveScope:scope,startTime:selectedAssignment?.startTime??input.startTime,endTime:selectedAssignment?.endTime??input.endTime}, { ...row, startDate: leaveDateKey(row.startDate!), endDate: leaveDateKey(row.endDate!) })))
       throw new TRPCError({ code: "CONFLICT", message: "يوجد طلب إجازة أو استئذان معتمد أو معلق يتداخل مع هذه المدة" });
-    const values = { workerId: input.workerId, requestType: "leave" as const, requestDate: date(input.startDate), leaveKind: input.leaveKind, leaveScope:scope, assignmentId:scope==="period"?input.assignmentId:null, startDate: date(input.startDate), endDate: date(input.endDate), startTime: scope==="period"?selectedAssignment!.startTime.slice(0,5):input.leaveKind === "permission" ? input.startTime : null, endTime: scope==="period"?selectedAssignment!.endTime.slice(0,5):input.leaveKind === "permission" ? input.endTime : null, reason: input.reason };
+    const values = { workerId: input.workerId, requestType: "leave" as const, requestDate: date(input.startDate), leaveKind: input.leaveKind, leaveScope:scope, assignmentId:scope==="period"?input.assignmentId:null, startDate: date(input.startDate), endDate: date(input.endDate), startTime: scope==="period"?selectedAssignment!.startTime.slice(0,5):scope==="interval" ? input.startTime : null, endTime: scope==="period"?selectedAssignment!.endTime.slice(0,5):scope==="interval" ? input.endTime : null, reason: input.reason };
     const id = existing ? existing.id : (await tx.insert(requests).values({ ...values, submittedBy: actor.id }).$returningId())[0].id;
     if (existing) await tx.update(requests).set(values).where(eq(requests.id, id));
     await tx.insert(auditLogs).values({ entityType: "leave_request", entityId: id, action: existing ? "update" : "create", performedBy: actor.id, oldValues: existing ? JSON.stringify(existing) : null, newValues: JSON.stringify(values), reason: input.reason });
@@ -91,7 +91,8 @@ export async function decideLeave(actor: Actor, input: { requestId: number; appr
     if (!requestTransition(request.status, input.approved ? "approve" : "reject")) throw new TRPCError({ code: "CONFLICT", message: "تمت معالجة الطلب بالفعل؛ حدّث القائمة" });
     const policy = await getPolicyForDate(leaveDateKey(request.startDate),tx);
     const wholePeriod = request.leaveScope === "period";
-    const fullDay = request.leaveKind !== "permission" && !wholePeriod;
+    const partialSick=request.leaveKind==="sick"&&request.leaveScope==="interval";
+    const fullDay = request.leaveKind !== "permission" && !wholePeriod && !partialSick;
     const intervalDeparture = request.leaveKind === "permission" && !wholePeriod;
     if (input.approved && intervalDeparture && !policy && !input.permissionMode) throw new TRPCError({ code: "BAD_REQUEST", message: "حدد عند الاعتماد: إعفاء من الساعات أو تعويضها" });
     const permissionMode = intervalDeparture && policy ? "departure" : input.permissionMode;
@@ -114,7 +115,7 @@ export async function decideLeave(actor: Actor, input: { requestId: number; appr
             : checkOut !== undefined && checkOut > start && checkOut <= end;
         })) throw conflict();
       }
-      if (intervalDeparture) {
+      if (intervalDeparture || partialSick) {
         const start = operationalMinute(request.startTime!), end = operationalEndMinute(request.endTime!);
         if (!assignments.some((a) => operationalMinute(a.startTime) <= start && operationalEndMinute(a.endTime) >= end))
           throw new TRPCError({ code: "CONFLICT", message: "وقت الاستئذان يجب أن يقع داخل فترة عمل مجدولة للعامل؛ راجع جدوله أولًا" });
@@ -148,7 +149,7 @@ export async function decideLeave(actor: Actor, input: { requestId: number; appr
       }
       const links = await tx.select({ supervisorId: supervisorAssignments.supervisorId }).from(supervisorAssignments).where(and(eq(supervisorAssignments.workerId, request.workerId), calendarOnOrBefore(supervisorAssignments.effectiveFrom, request.endDate), or(calendarOnOrAfter(supervisorAssignments.effectiveTo, request.startDate), isNull(supervisorAssignments.effectiveTo))));
       const recipients = Array.from(new Set([request.submittedBy, ...links.map((row) => row.supervisorId), ...assignments.map((row) => row.supervisorId)])).filter((id): id is number => !!id);
-      if (recipients.length) await tx.insert(notifications).values(recipients.map((id) => ({ userId: id, title: request.leaveKind === "permission" ? "اعتماد استئذان عامل" : "اعتماد إجازة عامل", message: `تم اعتماد الطلب #${request.id} من ${leaveDateKey(request.startDate!)} إلى ${leaveDateKey(request.endDate!)}.${affectedAssignments ? request.leaveKind === "permission" ? " راجع تغطية فترة الاستئذان في جدول العامل." : " أُلغيت فترات العمل المخططة خلال الإجازة مع حفظ تاريخها؛ راجع التغطية البديلة." : ""}`, type: affectedAssignments ? "warning" as const : "info" as const, actionUrl: `/workers/${request.workerId}` })));
+      if (recipients.length) await tx.insert(notifications).values(recipients.map((id) => ({ userId: id, title: request.leaveKind === "permission" ? "اعتماد استئذان عامل" : "اعتماد إجازة عامل", message: `تم اعتماد الطلب #${request.id} من ${leaveDateKey(request.startDate!)} إلى ${leaveDateKey(request.endDate!)}.${affectedAssignments ? partialSick || request.leaveKind === "permission" ? " راجع تغطية فترة الاستئذان في جدول العامل." : " أُلغيت فترات العمل المخططة خلال الإجازة مع حفظ تاريخها؛ راجع التغطية البديلة." : ""}`, type: affectedAssignments ? "warning" as const : "info" as const, actionUrl: `/workers/${request.workerId}` })));
       if (policy) for (const recipientId of recipients) await queuePolicyAction({workerId:request.workerId,workDate:leaveDateKey(request.startDate!),action:"notify_supervisor",eventKey:`leave:${request.id}:${recipientId}:approved`,payload:{recipientId,title:"تحديث إجازة أو إذن عامل",message:`اعتمد الطلب #${request.id} للعامل #${request.workerId}؛ راجع تغطية ${wholePeriod?"الوردية المختارة":fullDay?"ورديات الإجازة":"فترة الخروج أثناء الدوام"}.`,actionUrl:`/workers/${request.workerId}`,channel:"whatsapp"}},tx);
     } else {
       await tx.insert(notifications).values({ userId: request.submittedBy, title: "رفض طلب إجازة أو استئذان", message: `رُفض الطلب #${request.id}: ${input.decisionNote?.trim()}`, actionUrl: `/workers/${request.workerId}`, type: "warning" });

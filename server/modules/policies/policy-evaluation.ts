@@ -48,6 +48,7 @@ export type PolicyDayEvaluation = {
   policy: NonNullable<Awaited<ReturnType<typeof getPolicyForDate>>>;
   input: PolicySimulationInput;
   result: PolicyDayResult;
+  ledger?: { branch:string|null; centers:Map<number,number|null>; calendar?:string; partialSick:boolean; usualRest:boolean };
 };
 
 /** One authorized worker set, one evidence scan, and one cross-day assignment pass.
@@ -433,7 +434,13 @@ export async function evaluateWorkersForRange(
           `غياب معتمد من الشؤون الإدارية، سجل الحضور #${officialState.id}؛ لا توجد ساعات حضور مثبتة.`,
         );
       }
-      byDate.set(date, { policy, input, result: dayResult });
+      byDate.set(date, { policy, input, result: dayResult, ledger:{
+        branch:settingsById.get(person.id)?.branch ?? null,
+        centers:new Map(inDay.map(p=>[p.id,p.costCenterId])),
+        calendar:dayCalendar?.code.toUpperCase(),
+        usualRest:policyCalendarRest(date,restDays.get(date),undefined),
+        partialSick: absences.get(person.id)?.permissions.some(p=>p.workDate===date && p.sick===true) ?? false,
+      }});
     }
     result.set(person.id, byDate);
   }

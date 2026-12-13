@@ -28,7 +28,7 @@ export type OvertimeRow = {
   employeeId: string;
   workDate: string;
   kind: "planned" | "actual";
-  settlementPart?: "planned" | "overrun" | "break_work";
+  settlementPart?: "planned" | "overrun" | "break_work" | "weekly" | "independent";
   minutes: number;
   extraStart: string | null;
   extraEnd: string | null;
@@ -274,7 +274,7 @@ export function overtimeRows(data: OvertimeList | undefined): OvertimeRow[] {
     reopened: false,
     requiresApprovalReason: false,
     reason:
-      candidate.settlementPart === "break_work"
+      candidate.settlementPart==="weekly"?"توزيع رصيد الأسبوع على هذه الفترة":candidate.settlementPart==="independent"?"عمل أثناء الراحة أو الإجازة":candidate.settlementPart === "break_work"
         ? "العمل خلال الاستراحة المعتمدة — بانتظار تحقق المشرف"
         : candidate.settlementPart === "planned"
         ? "مراجعة الزيادة المخططة التي أثبتتها بصمة الانصراف"

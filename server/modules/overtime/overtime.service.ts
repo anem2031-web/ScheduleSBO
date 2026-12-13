@@ -62,6 +62,8 @@ import {
 import { assertPolicyOperationalInterval } from "../../../shared/work-policy";
 import { evaluateWorkersForRange, type PolicyDayEvaluation } from "../policies/policy-evaluation";
 import { scheduleExcessEvent, validateScheduleExcess } from "./schedule-excess";
+import {weeklyEvaluations,isMalqa,type WeekSummary} from "./malqa-week";
+import {sundayOf as settlementSunday} from "../../../shared/weekly-schedule";
 import { settlementEvidence, actualSettlementEvent, assertSettlementCurrent, createActualSettlement, requireWorkedBreakConfirmation, SETTLEMENT_PARTS, WORKED_BREAK, type SettlementPart } from "./actual-settlement";
 type Actor = Pick<User, "id" | "role"> & {
   name?: string | null;
@@ -501,7 +503,7 @@ export async function listOvertime(
           requiresApprovalReason: reopened,
           canReview:
             capabilities.canReview &&
-            (settlementPart !== "break_work" || actor.id === origin.supervisorId) &&
+            (!["weekly","independent","break_work"].includes(settlementPart??"") || actor.id === origin.supervisorId) &&
             overtime.status === "pending" &&
             overtime.reviewStatus === "pending",
           canDecide:
@@ -552,13 +554,33 @@ export async function listOvertime(
       (row) => `${row.overtime.attendanceId}:${row.overtime.assignmentId}`,
     ),
   );
-  const evaluations = assignments.length ? await evaluateWorkersForRange(Array.from(new Set(assignments.map(x=>x.assignment.workerId))),input.fromDate,input.toDate) : undefined;
+  const localCenters=centers.filter(c=>isCostCenterAllowed(actor,c.id)&&(isMalqa(c.nameAr)||isMalqa(c.nameEn)||isMalqa(c.code)));
+  const branchKeys=localCenters.flatMap(c=>[String(c.id),c.code,c.nameAr,c.nameEn].filter((s):s is string=>!!s));
+  const members=branchKeys.length?await db.select({id:workers.id,name:workers.nameAr,branch:workerScheduleSettings.branch}).from(workerScheduleSettings)
+    .innerJoin(workers,eq(workers.id,workerScheduleSettings.workerId))
+    .where(and(inArray(workerScheduleSettings.branch,branchKeys),ids?inArray(workers.id,ids):undefined,eq(workers.isActive,true))):[];
+  const evaluationIds=Array.from(new Set([...members.map(m=>m.id),...assignments.map(x=>x.assignment.workerId)]));
+  const weeks=evaluationIds.length?await weeklyEvaluations(evaluationIds,input.fromDate,input.toDate):undefined;
+  const evaluations=weeks?.evaluations;
+  const weeklyRows=new Map<string,WeekSummary & {name:string;workerId:number;costCenterId:number|null}>();
+  for(const member of members){
+    const center=localCenters.find(c=>[String(c.id),c.nameAr,c.nameEn,c.code].includes(member.branch));
+    if(!center)continue;
+    for(let start=settlementSunday(input.fromDate);start<=input.toDate;start=addCalendarDays(start,7)){
+      const k=member.id+":"+start;
+      const summary=weeks?.summaries.get(k);
+      if(summary?.exempt)weeklyRows.set(k,{...summary,workerId:member.id,name:member.name,costCenterId:center.id});
+    }
+  }
   const settlementCandidates = assignments.flatMap(({assignment,primaryBranch,workerName,employeeId})=>{
     if(!["confirmed","completed"].includes(assignment.status)) return [];
     const workDate=key(assignment.workDate);
-    const evidence=settlementEvidence(evaluations?.get(assignment.workerId)?.get(workDate),assignment.id);
+    const week=weeks?.evidence.get(assignment.id);
+    const evidence=settlementEvidence(evaluations?.get(assignment.workerId)?.get(workDate),assignment.id,week);
     const origin=source(assignment,primaryBranch);
-    if(!evidence || !allowed(origin))return [];
+    if(!allowed(origin))return [];
+    if(week?.part==="weekly")weeklyRows.set(assignment.workerId+":"+settlementSunday(workDate),{...week.summary,name:workerName??String(assignment.workerId),workerId:assignment.workerId,costCenterId:origin.costCenterId});
+    if(!evidence)return [];
     const person=records.find(x=>x.overtime.workerId===assignment.workerId) ?? punches.find(x=>x.punch.workerId===assignment.workerId);
     const actualRecords=records.filter(x=>x.overtime.assignmentId===assignment.id && x.overtime.overtimeKind==="actual");
     return SETTLEMENT_PARTS.flatMap(part=>{
@@ -567,7 +589,7 @@ export async function listOvertime(
       }))return [];
       return [{attendanceId:null,assignmentId:assignment.id,workerId:assignment.workerId,name:workerName??person?.name??`عامل #${assignment.workerId}`,employeeId:employeeId??person?.employeeId??String(assignment.workerId),workDate,
         plannedEnd:assignment.startTime.slice(0,5),actualEnd:riyadhParts(new Date(evidence.checkOutUtc)).minutes,minutes:evidence[part],totalMinutes:evidence[part],settlementPart:part,...origin,canCreate:capabilities.canCreate,
-        canReview:capabilities.canReview && (part !== "break_work" || actor.id === assignment.supervisorId)}];
+        canReview:capabilities.canReview && (!["weekly","independent","break_work"].includes(part) || actor.id === assignment.supervisorId)}];
     });
   });
   const candidates = punches.flatMap(({ punch, name, employeeId }) => {
@@ -618,6 +640,7 @@ export async function listOvertime(
   });
   return {
     items,
+    weeklyRows:Array.from(weeklyRows.values()),
     candidates: [...candidates,...settlementCandidates],
     centers: centers
       .filter((center) => isCostCenterAllowed(actor, center.id))
@@ -658,6 +681,7 @@ export async function createOvertime(
     initialDecision?: boolean;
     confirmedBreakWork?: boolean;
     settlementPart?: SettlementPart;
+    allocation?:number;
   },
 ) {
   requirePermission(actor, "overtime:create");
@@ -704,11 +728,12 @@ export async function createOvertime(
       if(evaluated?.get(assignment.workerId)?.has(key(assignment.workDate))) throw new TRPCError({code:"BAD_REQUEST",message:"استخدم بند تسوية الإضافي الفعلي بعد الانصراف لهذا اليوم"});
     }
     if (input.settlementPart) {
+      if (["weekly","independent"].includes(input.settlementPart)&&input.initialDecision!==undefined&&actor.id!==assignment.supervisorId)throw new TRPCError({code:"FORBIDDEN",message:"التبرير لمشرف الفترة فقط"});
       if (input.settlementPart === "break_work" && input.initialDecision !== undefined && actor.id !== assignment.supervisorId)
         throw new TRPCError({code:"FORBIDDEN",message:"مراجعة العمل خلال الاستراحة لمشرف الفترة فقط"});
       if(input.overtimeKind!=="actual") throw new TRPCError({code:"BAD_REQUEST",message:"التسوية تخص الإضافي الفعلي فقط"});
       if(input.initialDecision!==undefined && !hasPermission(actor as User,"overtime:review")) throw new TRPCError({code:"FORBIDDEN",message:"ليس لديك صلاحية مراجعة الإضافي"});
-      return createActualSettlement(tx,{assignment,part:input.settlementPart,actorId:actor.id,reason:reasonText,initialDecision:input.initialDecision,confirmedBreakWork:input.confirmedBreakWork,sourceSnapshot});
+      return createActualSettlement(tx,{assignment,part:input.settlementPart,allocation:input.allocation,actorId:actor.id,reason:reasonText,initialDecision:input.initialDecision,confirmedBreakWork:input.confirmedBreakWork,sourceSnapshot});
     }
     const [period] = await tx
       .select()
@@ -925,6 +950,7 @@ export async function reviewOvertime(
       sourceSnapshot,
     );
     const actualSettlement = actualSettlementEvent(events);
+    if (["weekly","independent"].includes(actualSettlement?.settlementPart)&&actor.id!==assignment.supervisorId)throw new TRPCError({code:"FORBIDDEN",message:"التبرير لمشرف الفترة فقط"});
     if (actualSettlement?.settlementPart === "break_work" &&
         (actor.id !== assignment.supervisorId || actor.id !== sourceSnapshot.supervisorId))
       throw new TRPCError({code:"FORBIDDEN",message:"مراجعة العمل خلال الاستراحة لمشرف الفترة فقط"});
@@ -1022,6 +1048,7 @@ export async function decideOvertime(
     const performedByName = await actorName(tx, actor);
     let periodId: number | undefined;
     const actualSettlement = actualSettlementEvent(events);
+    if(input.approved&&["weekly","independent"].includes(actualSettlement?.settlementPart)&&(!sourceAssignment||sourceAssignment.supervisorId!==row.reviewedBy||!["confirmed","completed"].includes(sourceAssignment.status)))throw new TRPCError({code:"CONFLICT",message:"يجب مراجعة طلب الملقا من مشرف الفترة الحالي"});
     if (input.approved && actualSettlement?.settlementPart === "break_work" &&
         (!sourceAssignment || sourceAssignment.supervisorId !== row.reviewedBy ||
          !["confirmed", "completed"].includes(sourceAssignment.status) ||
@@ -1467,9 +1494,9 @@ export async function attendanceCreditsForRange(
       (result.get(day) ?? 0) + Math.min(elapsed, recorded, regular + extra),
     );
   }
-  const evaluations = (
-    await evaluateWorkersForRange([workerId], fromDate, toDate)
-  ).get(workerId);
+  const ledger=await weeklyEvaluations([workerId],fromDate,toDate);
+  const evaluations=ledger.evaluations.get(workerId);
+  for(const day of evaluations?.keys()??[])if(day<fromDate||day>toDate)evaluations?.delete(day);
   const needsDecisions = [...(evaluations?.values() ?? [])].some(e =>
     e.result.issues?.some(i => ["break_second","break_unplanned","break_excess"].includes(i.kind)));
   const decisions = needsDecisions ? await db.select().from(workPolicyReviews)
@@ -1533,5 +1560,5 @@ export async function attendanceCreditsForRange(
       result.set(day, Math.max(0, minutes - rest));
     }
   });
-  return {approved: result, paidBreaks, evaluations};
+  return {approved: result, paidBreaks, evaluations,weekSummaries:ledger.summaries};
 }

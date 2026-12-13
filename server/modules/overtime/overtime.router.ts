@@ -35,6 +35,7 @@ export const overtimeRouter = router({
         endTime: leaveTimeSchema.optional(),
         reason: note,
         initialDecision: z.boolean().optional(),
+        allocation:z.number().int().positive().max(1440).optional(),
         settlementPart: z.enum(SETTLEMENT_PARTS).optional(),
         confirmedBreakWork: z.boolean().optional(),
       }),

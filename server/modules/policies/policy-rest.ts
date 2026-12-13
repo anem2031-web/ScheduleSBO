@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
-import { auditLogs, branches, dayTypes, schedulePeriods, shiftAssignments, supervisorAssignments, userAccessScopes, users, workers, workerCalendar, workerScheduleSettings, workPolicyRestMoves } from "../../../drizzle/schema";
+import { overtimes, auditLogs, branches, dayTypes, schedulePeriods, shiftAssignments, supervisorAssignments, userAccessScopes, users, workers, workerCalendar, workerScheduleSettings, workPolicyRestMoves } from "../../../drizzle/schema";
 import { addCalendarDays, isCalendarDate, sundayOf } from "../../../shared/weekly-schedule";
 import { operationalDate } from "../../../shared/operational-day";
 import { policyCalendarRest } from "../../../shared/policy-scheduling";
@@ -311,6 +311,10 @@ export async function decideRestMove(actor: PolicyActor, input: RestDecision) {
       ...(forward ? {} : { decidedBy: actor.id, decidedAt: now, decisionNote: event.reason }),
     };
     const resolved = { ...move, ...next };
+    if(status==="approved" && compensation){
+      const [extra]=await tx.select({id:overtimes.id}).from(overtimes).where(and(eq(overtimes.workerId,move.workerId),sql`${overtimes.overtimeDate} = ${move.originalDate}`,eq(overtimes.overtimeKind,"actual"),inArray(overtimes.status,["pending","approved","paid"]))).for("update");
+      if(extra)throw new TRPCError({code:"CONFLICT",message:"يوجد طلب إضافي فعلي ليوم الراحة. راجع الطلب قبل اعتماد التعويض."});
+    }
     const supervisors = status === "approved" ? await applyRestMove(tx, resolved, context, actor, target, compensation) : [];
     await tx.update(workPolicyRestMoves).set(next).where(eq(workPolicyRestMoves.id, move.id));
     await tx.insert(auditLogs).values({
