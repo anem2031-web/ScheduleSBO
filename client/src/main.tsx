@@ -23,22 +23,22 @@ import App from "./App";
 import { startLogin } from "./const";
 import "./index.css";
 
-/*
- * إعدادات الهوية العامة:
- * - اللغة العربية
- * - اتجاه RTL
- * - الوضع الداكن المعتمد
- *
- * نضيف dark إلى html حتى تعمل تنسيقات النوافذ
- * المنبثقة والقوائم التي تُعرض مباشرة داخل body.
- */
+import { applyTheme, preferredTheme } from "./lib/appearance";
+
 const documentElement = document.documentElement;
 
 const initialLanguage = currentLanguage();
 documentElement.lang = displayLanguage(initialLanguage);
 documentElement.dir = initialLanguage === "en" ? "ltr" : "rtl";
 document.title = productSignature(initialLanguage);
-documentElement.classList.add("dark");
+applyTheme(preferredTheme());
+
+// Vite's build mode remains "production" even on hosts with NODE_ENV=development in .env.
+if (import.meta.env.MODE === "production" && window.isSecureContext && "serviceWorker" in navigator) {
+  void navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {
+    // Some private browsing modes disable service workers. Keep the online application usable.
+  });
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {

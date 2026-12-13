@@ -37,9 +37,9 @@ export function WorkerBiometricStatus({
         {label}
       </Badge>
       {linked ? (
-        <bdi dir="ltr" className="font-numeric text-[#C8D1DE]">{normalizeDigits(linkedPin)}</bdi>
+        <bdi dir="ltr" className="font-numeric text-[var(--brand-text-secondary)]">{normalizeDigits(linkedPin)}</bdi>
       ) : legacyPin ? (
-        <span className="text-xs text-[#98A4B5]">
+        <span className="text-xs text-muted-foreground">
           {text("رقم يدوي", "Manual ID", "دستی نمبر")}{" "}
           <bdi dir="ltr" className="font-numeric">{normalizeDigits(legacyPin)}</bdi>
         </span>
@@ -67,7 +67,7 @@ function IdentityDetails({
         </>
       )}
       <bdi>{name || { ar: "بلا اسم", en: "Unnamed", ur: "بے نام" }[language]}</bdi>
-      <span className="block text-xs text-[#98A4B5]"><bdi>{deviceName}</bdi></span>
+      <span className="block text-xs text-muted-foreground"><bdi>{deviceName}</bdi></span>
     </span>
   );
 }
@@ -145,7 +145,7 @@ export function WorkerBiometricLink({ workerId }: { workerId: number }) {
   const check = links.isError ? "unavailable" : links.isPending ? "loading" : "ready";
 
   return (
-    <section aria-labelledby={headingId} className="space-y-3 rounded-lg border border-[#263348] p-4">
+    <section aria-labelledby={headingId} className="space-y-3 rounded-lg border border-border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 id={headingId} className="text-sm font-semibold">
@@ -193,12 +193,12 @@ export function WorkerBiometricLink({ workerId }: { workerId: number }) {
       {showPicker && (
         <div className="space-y-3">
           {directory.isPending ? (
-            <p role="status" className="text-sm text-[#98A4B5]">
+            <p role="status" className="text-sm text-muted-foreground">
               {text("جارٍ تحميل مستخدمي البصمة…", "Loading biometric users…", "بایومیٹرک صارفین لوڈ ہو رہے ہیں…")}
             </p>
           ) : directory.isError ? (
             <div className="flex flex-wrap items-center gap-2">
-              <p role="alert" className="text-sm text-[#E6C982]">
+              <p role="alert" className="text-sm text-[var(--brand-gold-light)]">
                 {text("تعذّر قراءة مستخدمي البصمة.", "Could not read biometric users.", "بایومیٹرک صارفین نہیں پڑھے جا سکے۔")}
               </p>
               <Button type="button" size="sm" variant="outline" className="executive-button-secondary"
@@ -207,37 +207,37 @@ export function WorkerBiometricLink({ workerId }: { workerId: number }) {
               </Button>
             </div>
           ) : !directory.data?.configured ? (
-            <p role="status" className="text-sm text-[#E6C982]">
+            <p role="status" className="text-sm text-[var(--brand-gold-light)]">
               {text("الاتصال ببرنامج البصمة غير مهيأ.", "Biometric connection is not configured.", "بایومیٹرک کنکشن ترتیب نہیں دیا گیا۔")}
             </p>
           ) : (
             <>
               <Label htmlFor={searchId}>{text("البحث بالاسم أو الرقم", "Search by name or number", "نام یا نمبر سے تلاش کریں")}</Label>
               <Input id={searchId} type="search" value={search} disabled={busy}
-                className="border-[#263348] bg-[#162234] text-[#F5F7FA]"
+                className="border-border bg-[var(--brand-surface)] text-foreground"
                 onChange={event => {
                   setSearch(event.target.value);
                   setSelectedId(null);
                   setVisibleCount(RESULT_BATCH_SIZE);
                 }} />
               {results.length === 0 ? (
-                <p role="status" className="text-sm text-[#98A4B5]">
+                <p role="status" className="text-sm text-muted-foreground">
                   {text("لا توجد نتائج.", "No results.", "کوئی نتیجہ نہیں۔")}
                 </p>
               ) : (
                 <fieldset disabled={busy || directory.isFetching}
-                  className="max-h-56 space-y-1 overflow-y-auto rounded-md border border-[#263348] p-2">
+                  className="max-h-56 space-y-1 overflow-y-auto rounded-md border border-border p-2">
                   <legend className="sr-only">{text("مستخدم البصمة", "Biometric user", "بایومیٹرک صارف")}</legend>
                   {results.slice(0, visibleCount).map(item => {
                     const alreadyLinked = item.linkedWorkerId !== null;
                     return (
                       <label key={item.identityId}
-                        className="flex items-center gap-3 rounded-md px-2 py-1.5 has-[:checked]:bg-[#263348] has-[:disabled]:opacity-65">
+                        className="flex items-center gap-3 rounded-md px-2 py-1.5 has-[:checked]:bg-muted has-[:disabled]:opacity-65">
                         <input type="radio" name={searchId} value={item.identityId}
                           disabled={alreadyLinked} checked={item.identityId === selectedId}
-                          onChange={() => setSelectedId(item.identityId)} className="accent-[#26B9D1]" />
+                          onChange={() => setSelectedId(item.identityId)} className="accent-[var(--brand-cyan)]" />
                         <IdentityDetails {...item} />
-                        {alreadyLinked && <span className="ms-auto text-xs text-[#E6C982]">
+                        {alreadyLinked && <span className="ms-auto text-xs text-[var(--brand-gold-light)]">
                           {text("مرتبط بعامل", "Already linked", "پہلے سے منسلک")}
                         </span>}
                       </label>

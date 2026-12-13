@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "./daylight.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -57,9 +58,7 @@
  * متغيرات الهوية موضوعة عالميًا حتى ترثها النوافذ المنبثقة
  * والقوائم التي يتم عرضها مباشرة داخل body.
  */
-:root,
-.dark,
-.executive-theme {
+:root.dark {
   --background: #080f1c;
   --foreground: #f5f7fa;
 
@@ -154,7 +153,6 @@
 }
 
 html {
-  direction: rtl;
   min-height: 100%;
   background: var(--brand-background);
 }
@@ -164,7 +162,17 @@ body {
   margin: 0;
   color: var(--brand-text);
 
-  background:
+  background: var(--workspace-background);
+
+  font-family: var(--brand-font-ar);
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+:root.dark {
+  --workspace-background:
     radial-gradient(
       circle at 50% -15%,
       rgb(38 185 209 / 7%),
@@ -181,19 +189,6 @@ body {
       #091321 50%,
       #080f1c 100%
     );
-
-  font-family:
-    "Cairo",
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
-
-  font-size: 14px;
-  line-height: 1.6;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
 }
 
 #root {

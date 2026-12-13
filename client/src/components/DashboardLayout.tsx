@@ -9,6 +9,10 @@ import {
   Timer,
   LogOut,
   MessageCircle,
+  MoreHorizontal,
+  Sun,
+  Moon,
+  UserRound,
   Settings,
   Users,
   X,
@@ -36,6 +40,11 @@ import { ProductBrand } from "./ProductBrand";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { useLanguage, type Language } from "@/lib/i18n";
 import { permissionLabel } from "@/lib/permission-labels";
+import { useTheme } from "@/contexts/ThemeContext";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import {
+  DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
+} from "./ui/dropdown-menu";
 
 const icons = {
   today: Clock3,
@@ -122,6 +131,8 @@ function WorkspaceLayout({
   const search = useSearch();
   const navigationLocation = search ? `${location}?${search}` : location;
   const { state, isMobile, setOpenMobile } = useSidebar();
+  const { theme, toggleTheme } = useTheme();
+  const daylight = theme === "light";
   const { logout } = useAuth();
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
@@ -136,13 +147,54 @@ function WorkspaceLayout({
     navigate(path);
     if (isMobile) setOpenMobile(false);
   };
+  const primaryKeys: string[] = isMobile
+    ? ["today", "workers", "shifts", "attendance"]
+    : ["today", "workers", "schedule", "shifts", "attendance", "overtime", "reviews"];
+  // Partition the authorized list, including permission-specific navigation entries.
+  const visible = items.filter(item => primaryKeys.includes(item.key))
+    .sort((a, b) => primaryKeys.indexOf(a.key) - primaryKeys.indexOf(b.key));
+  const more = items.filter(item => !visible.includes(item));
+  const captions: Record<string, string> = {
+    schedule: text("الجداول", "Schedules", "شیڈول"),
+    attendance: text("الحضور", "Attendance", "حاضری"),
+    overtime: text("الإضافي", "Overtime", "اوور ٹائم"),
+    reviews: text("الطلبات", "Requests", "درخواستیں"),
+  };
+  const appearanceLabel = daylight
+    ? text("المظهر السابق", "Classic appearance", "پرانا انداز")
+    : text("المظهر الفاتح", "Light appearance", "روشن انداز");
+  const appearanceButton = (
+    <Button variant="ghost" size="icon" onClick={toggleTheme}
+      aria-label={appearanceLabel} title={appearanceLabel}>
+      {daylight ? <Moon /> : <Sun />}
+    </Button>
+  );
+  const signOut = async () => {
+    await logout();
+    window.location.assign("/login");
+  };
+  const account = (
+    <div className="space-y-1 break-words text-xs text-muted-foreground">
+      <p className="text-sm font-semibold text-foreground">{normalizeDigits(user.name || roleLabel)}</p>
+      <p>{roleLabel}</p>
+      {user.accessScope && <p>{text("نطاق العمل", "Work scope", "کام کا دائرہ")}: {user.accessScope.costCenterIds.length} {text("مركز تكلفة", "cost centers", "لاگت کے مراکز")}</p>}
+      <details className="mt-2">
+        <summary className="cursor-pointer">{text("صلاحياتي", "My permissions", "میری اجازتیں")}</summary>
+        <div className="mt-2 max-h-44 space-y-1 overflow-y-auto">
+          {user.permissions?.includes("*") ? text("جميع الصلاحيات", "All permissions", "تمام اجازتیں")
+            : PERMISSION_CATALOG.filter(([code]) => user.permissions?.includes(code))
+                .map(([code, , label]) => <p key={code}>{permissionLabel(code, label, language)}</p>)}
+        </div>
+      </details>
+    </div>
+  );
 
   return (
     <div
       dir={language === "en" ? "ltr" : "rtl"}
       className="executive-theme flex min-h-screen w-full bg-background text-foreground"
     >
-      <Sidebar
+      {!daylight && <Sidebar
         side={language === "en" ? "left" : "right"}
         collapsible="icon"
         className="border-l border-border"
@@ -192,33 +244,70 @@ function WorkspaceLayout({
           </SidebarMenu>
         </SidebarContent>
         <SidebarFooter className="border-t border-border p-3">
-          {expanded && (
-            <div className="mb-3 px-2">
-              <p className="truncate text-sm font-semibold">
-                {normalizeDigits(user.name || roleLabel)}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {roleLabel}
-              </p>
-              {user.accessScope && <p className="mt-1 text-xs text-muted-foreground">{text("نطاق العمل", "Work scope", "کام کا دائرہ")}: {user.accessScope.costCenterIds.length} {text("مركز تكلفة", "cost centers", "لاگت کے مراکز")}</p>}
-              <details className="mt-2 text-xs"><summary className="cursor-pointer text-muted-foreground">{text("صلاحياتي", "My permissions", "میری اجازتیں")}</summary><div className="mt-2 max-h-44 overflow-y-auto space-y-1">{user.permissions?.includes("*") ? text("جميع الصلاحيات", "All permissions", "تمام اجازتیں") : PERMISSION_CATALOG.filter(([code]) => user.permissions?.includes(code)).map(([code, , label]) => <p key={code}>{permissionLabel(code, label, language)}</p>)}</div></details>
-            </div>
-          )}
+          {expanded && <div className="mb-3 px-2">{account}</div>}
           <SidebarMenuButton
             tooltip={text("تسجيل الخروج", "Sign out", "سائن آؤٹ")}
-            onClick={async () => {
-              await logout();
-              window.location.assign("/login");
-            }}
+            onClick={signOut}
             className="h-10"
           >
             <LogOut className="h-4 w-4" />
             <span>{text("تسجيل الخروج", "Sign out", "سائن آؤٹ")}</span>
           </SidebarMenuButton>
         </SidebarFooter>
-      </Sidebar>
+      </Sidebar>}
       <SidebarInset className="min-w-0 bg-background">
-        <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur lg:px-6">
+        {daylight ? (
+          <header className="wardia-head">
+            <button className="wardia-wordmark" onClick={() => go("/dashboard")}>
+              <CalendarDays aria-hidden="true" /><ProductBrand compact />
+            </button>
+            <nav className="wardia-nav" aria-label={text("القائمة الرئيسية", "Main navigation", "مرکزی مینو")}>
+              {visible.map(item => {
+                const Icon = icons[item.key];
+                const label = navLabel(item.key, item.label);
+                return (
+                  <button key={item.key} aria-current={active === item ? "page" : undefined}
+                    title={label} onClick={() => go(item.path)}>
+                    <Icon aria-hidden="true" />{captions[item.key] ?? label}
+                  </button>
+                );
+              })}
+              {more.length > 0 && (
+                <DropdownMenu dir={language === "en" ? "ltr" : "rtl"}>
+                  <DropdownMenuTrigger data-selected={active && more.includes(active)}>
+                    <MoreHorizontal aria-hidden="true" />{text("المزيد", "More", "مزید")}
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent className="wardia-overflow" align="end" collisionPadding={12}>
+                    {more.map(item => {
+                      const Icon = icons[item.key];
+                      return <DropdownMenuItem key={item.key} aria-current={active === item ? "page" : undefined}
+                        onSelect={() => go(item.path)}>
+                        <Icon aria-hidden="true" />{navLabel(item.key, item.label)}
+                      </DropdownMenuItem>;
+                    })}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </nav>
+            <div className="wardia-tools">
+              <LanguageSwitcher />
+              {appearanceButton}
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label={text("حسابي", "My account", "میرا اکاؤنٹ")}>
+                    <UserRound />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" collisionPadding={12} className="wardia-account">
+                  {account}
+                  <Button variant="secondary" className="mt-4 w-full" onClick={signOut}>
+                    <LogOut />{text("تسجيل الخروج", "Sign out", "سائن آؤٹ")}
+                  </Button>
+                </PopoverContent>
+              </Popover>
+            </div>
+          </header>
+        ) : <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur lg:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <SidebarTrigger aria-label={text("فتح أو إغلاق القائمة", "Toggle menu", "مینو کھولیں یا بند کریں")} />
             <p className="truncate text-sm font-semibold">
@@ -228,8 +317,9 @@ function WorkspaceLayout({
           <span className="truncate text-xs text-muted-foreground">
             {roleLabel}
           </span>
+          {appearanceButton}
           <LanguageSwitcher />
-        </header>
+        </header>}
         <div className="executive-page mx-auto w-full max-w-[1600px] min-w-0 p-4 pb-12 lg:p-6">
           {children}
           <footer className="product-footer"><ProductBrand compact /></footer>

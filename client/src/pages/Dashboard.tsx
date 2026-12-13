@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import {
   CalendarDays,
+  Clock3,
+  CircleCheck,
+  UserRoundCheck,
   CheckSquare,
   Loader2,
   RefreshCcw,
@@ -156,7 +159,7 @@ export default function Dashboard() {
           )}
         </div>
         {links.length > 0 && (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="daily-actions grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {links.map((link) => (
               <button
                 key={link.path}
@@ -202,15 +205,16 @@ export default function Dashboard() {
                 </Button>
               </div>
             )}
-            <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <div className="daily-metrics grid grid-cols-2 gap-3 xl:grid-cols-4">
               {[
-                [text("العمال", "Workers", "کارکنان"), summary?.workers],
-                [text("سجّلوا الحضور", "Checked in", "حاضری درج"), summary?.attended],
-                [text("على رأس العمل", "On site", "کام پر موجود"), summary?.onSite],
-                [text("حضور متأخر", "Late arrivals", "دیر سے آنے والے"), summary?.late],
-              ].map(([label, value]) => (
+                { label: text("العمال", "Workers", "کارکنان"), value: summary?.workers, Icon: Users },
+                { label: text("سجّلوا الحضور", "Checked in", "حاضری درج"), value: summary?.attended, Icon: CircleCheck },
+                { label: text("على رأس العمل", "On site", "کام پر موجود"), value: summary?.onSite, Icon: UserRoundCheck },
+                { label: text("حضور متأخر", "Late arrivals", "دیر سے آنے والے"), value: summary?.late, Icon: Clock3 },
+              ].map(({label, value, Icon}) => (
                 <Card key={String(label)}>
                   <CardContent className="pt-5">
+                    <Icon className="daily-metric-icon" aria-hidden />
                     <p className="text-sm text-muted-foreground">{label}</p>
                     <p className="mt-3 text-3xl font-bold tabular-nums">
                       {query.isLoading ? "…" : (value ?? "—")}

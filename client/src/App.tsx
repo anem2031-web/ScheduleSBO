@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { Route, Switch } from "wouter";
 
 import ErrorBoundary from "./components/ErrorBoundary";
+import { InstallBanner } from "./components/InstallBanner";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { useLanguage } from "./lib/i18n";
 
@@ -107,9 +108,10 @@ function App() {
   useLanguage();
   return (
     <ErrorBoundary>
-      <ThemeProvider defaultTheme="dark">
+      <ThemeProvider switchable>
         <TooltipProvider>
           <Toaster position="top-left" richColors closeButton />
+          <InstallBanner />
 
           <Suspense fallback={<PageLoading />}>
             <Router />

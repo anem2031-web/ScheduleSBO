@@ -7,6 +7,8 @@ import { WorkerDutyHoursFields } from "@/components/workers/WorkerDutyHoursField
 import { WorkerDutySummary } from "@/components/workers/WorkerDutySummary";
 import { workerDutyDraftFromStored, workerDutyDraftInput, type WorkerDutyDraft } from "@/components/workers/worker-duty-form";
 import { WorkerArchiveAction } from "@/components/workers/WorkerArchiveAction";
+import { WorkerCalendar, type WorkerHeading } from "@/components/workers/WorkerCalendar";
+import { useTheme } from "@/contexts/ThemeContext";
 import { WorkerAbsences } from "@/components/leaves/WorkerAbsences";
 import { WorkerRestMoves } from "@/components/policies/WorkerRestMoves";
 import WorkerPolicyHistory from "@/components/policies/WorkerPolicyHistory";
@@ -145,9 +147,9 @@ export default function WorkerHub() {
     );
   return (
     <DashboardLayout>
-      <div className="space-y-5" dir={language === "en" ? "ltr" : "rtl"}>
+      <div className="worker-hub space-y-5" dir={language === "en" ? "ltr" : "rtl"}>
         <Button variant="outline" onClick={() => navigate("/workers")}>
-          <ArrowRight className="ml-2 h-4 w-4" />
+          <ArrowRight className="h-4 w-4 ltr:rotate-180" />
           {text("العودة إلى العمال", "Back to workers", "کارکنوں پر واپس جائیں")}
         </Button>
         <Card>
@@ -174,7 +176,7 @@ export default function WorkerHub() {
             </div>
           </CardHeader>
         </Card>
-        <Tabs dir={language === "en" ? "ltr" : "rtl"} value={activeTab} onValueChange={setActiveTab}>
+        <Tabs key={workerId} dir={language === "en" ? "ltr" : "rtl"} value={activeTab} onValueChange={setActiveTab}>
           <TabsList className={`grid h-auto w-full ${canReadPolicyHistory ? "grid-cols-3" : "grid-cols-2"}`}>
             <TabsTrigger value="duty" className="gap-2 whitespace-normal px-2 py-3">
               <Clock3 className="h-4 w-4" />
@@ -189,6 +191,12 @@ export default function WorkerHub() {
           <TabsContent value="duty" className="space-y-5 pt-3">
             <WorkerTimelineCard
               workerId={workerId}
+              worker={{
+                name: normalizeDigits(localizedName(worker, language)),
+                number: normalizeDigits(worker.employeeId),
+                job: job ? localizedJobTitle(job, language) : "—",
+                department: department ? localizedName(department, language) : "—",
+              }}
               canManage={canManage}
               onSetup={() => setActiveTab("profile")}
             />
@@ -353,13 +361,16 @@ function WorkerOrganizationPath({ departmentId }: { departmentId: number }) {
 
 function WorkerTimelineCard({
   workerId,
+  worker,
   canManage,
   onSetup,
 }: {
   workerId: number;
+  worker: WorkerHeading;
   canManage: boolean;
   onSetup: () => void;
 }) {
+  const { theme } = useTheme();
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   const [date, setDate] = useState(todayStr);
@@ -369,6 +380,18 @@ function WorkerTimelineCard({
   );
   const data = query.data;
   return (
+    <>
+    {theme === "light" && <WorkerCalendar workerId={workerId} worker={worker}
+      date={date} selectDate={setDate} onProfile={onSetup}
+      totals={data?.hasCard ? {
+        required: minutesToHoursLabel(data.month.requiredMinutes, language),
+        scheduled: minutesToHoursLabel(data.month.scheduledMinutes, language),
+        actual: minutesToHoursLabel(data.month.actualMinutes, language),
+      } : undefined}
+      dayNote={data?.nonWorkingDayLabel ?? (data?.isOnLeaveToday
+        ? text("إجازة", "Leave", "چھٹی")
+        : data?.isRestDayToday ? text("راحة أسبوعية", "Weekly rest", "ہفتہ وار آرام") : undefined)}
+    />}
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -475,6 +498,7 @@ function WorkerTimelineCard({
         )}
       </CardContent>
     </Card>
+    </>
   );
 }
 

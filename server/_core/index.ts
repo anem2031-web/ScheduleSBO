@@ -10,6 +10,7 @@ import { registerStorageProxy } from "./storageProxy";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
+import { serveAppManifest } from "./pwa-manifest";
 import { handleDailyLockdownCallback } from "../routers/scheduled-tasks";
 import { createApiDeliveryMiddleware } from "./api-delivery";
 import { registerWhatsAppWebhook } from "../modules/notifications/whatsapp-webhook";
@@ -37,6 +38,7 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 async function startServer() {
   const app = express();
   const server = createServer(app);
+  app.get("/manifest.webmanifest", serveAppManifest);
   app.use("/api", createApiDeliveryMiddleware());
   registerWhatsAppWebhook(app);
   // Configure body parser with larger size limit for file uploads

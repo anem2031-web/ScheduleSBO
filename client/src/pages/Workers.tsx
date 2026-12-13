@@ -22,6 +22,8 @@ import {
 import { toast } from "sonner";
 
 import { DashboardLayout } from "@/components/DashboardLayout";
+import { LayoutGrid, Rows3 } from "lucide-react";
+import { useTheme } from "@/contexts/ThemeContext";
 import { ProductBrand } from "@/components/ProductBrand";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -123,12 +125,12 @@ const statusTranslated: Record<WorkerStatus, { en: string; ur: string }> = {
 };
 
 const fieldClassName =
-  "h-11 border-[#263348] bg-[#162234] text-[#F5F7FA] placeholder:text-[#98A4B5] focus-visible:border-[#D2AD61]/70 focus-visible:ring-[#D2AD61]/10";
+  "h-11 border-border bg-[var(--brand-surface)] text-foreground placeholder:text-muted-foreground focus-visible:border-[var(--brand-gold)]/70 focus-visible:ring-[var(--brand-gold)]/10";
 
 const selectTriggerClassName =
-  "h-11 w-full border-[#263348] bg-[#162234] text-[#F5F7FA] focus:border-[#D2AD61]/70 focus:ring-[#D2AD61]/10";
+  "h-11 w-full border-border bg-[var(--brand-surface)] text-foreground focus:border-[var(--brand-gold)]/70 focus:ring-[var(--brand-gold)]/10";
 
-const selectContentClassName = "border-[#263348] bg-[#162234] text-[#F5F7FA]";
+const selectContentClassName = "border-border bg-[var(--brand-surface)] text-foreground";
 
 function getStatusClass(status: WorkerStatus) {
   switch (status) {
@@ -179,6 +181,9 @@ export default function Workers() {
   const isSetup =
     new URLSearchParams(window.location.search).get("setup") === "1";
   const [page, setPage] = useState(1);
+  const { theme } = useTheme();
+  const [showCards, setShowCards] = useState(true);
+  const directory = theme === "light" && showCards;
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -546,7 +551,7 @@ export default function Workers() {
 
   return (
     <DashboardLayout>
-      <div className="executive-page space-y-6">
+      <div className="executive-page workers-page space-y-6">
         {translationWorkerId && <div role="status" className="rounded-lg border bg-card p-3 text-sm">
           {translationStatus.isError
             ? (language === "en" ? "Name translation status is unavailable. Check permissions or the server." : language === "ur" ? "نام کے ترجمے کی حیثیت دستیاب نہیں۔ اجازت یا سرور چیک کریں۔" : "تعذر معرفة حالة ترجمة الاسم؛ تحقق من الصلاحيات أو الخادم.")
@@ -562,7 +567,7 @@ export default function Workers() {
         </div>}
         <section className="executive-page-header">
           <div className="flex min-w-0 items-start gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#D2AD61]/40 bg-[#D2AD61]/10 text-[#E6C982] shadow-[0_0_18px_rgba(210,173,97,0.06)]">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[var(--brand-gold)]/40 bg-[var(--brand-gold)]/10 text-[var(--brand-gold-light)] shadow-[0_0_18px_rgba(210,173,97,0.06)]">
               <Users className="h-6 w-6" />
             </div>
 
@@ -622,22 +627,22 @@ export default function Workers() {
           </div>
         )}
 
-        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <section className="workers-metrics grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="executive-kpi executive-card--highlight">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="executive-kpi-label">{debouncedSearch ? text("نتائج البحث", "Search results", "تلاش کے نتائج") : text("إجمالي العمال", "Total workers", "کل کارکنان")}</p>
 
-                <p className="executive-kpi-value text-[#E6C982]">
+                <p className="executive-kpi-value text-[var(--brand-gold-light)]">
                   {workersQuery.data?.total ?? 0}
                 </p>
 
-                <p className="mt-2 text-xs text-[#98A4B5]">
+                <p className="mt-2 text-xs text-muted-foreground">
                   {debouncedSearch ? text("إجمالي العمال المطابقين للبحث", "Total workers matching the search", "تلاش سے مماثل کل کارکن") : text("إجمالي السجلات في النظام", "Total records in the system", "سسٹم میں کل ریکارڈ")}
                 </p>
               </div>
 
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#D2AD61]/30 bg-[#D2AD61]/10 text-[#E6C982]">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--brand-gold)]/30 bg-[var(--brand-gold)]/10 text-[var(--brand-gold-light)]">
                 <Users className="h-5 w-5" />
               </div>
             </div>
@@ -650,12 +655,12 @@ export default function Workers() {
 
                 <p className="executive-kpi-value">{workerStatistics.active}</p>
 
-                <p className="mt-2 text-xs text-[#98A4B5]">
+                <p className="mt-2 text-xs text-muted-foreground">
                   {text("ضمن النتائج المعروضة", "In displayed results", "دکھائے گئے نتائج میں")}
                 </p>
               </div>
 
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#2CCB8C]/30 bg-[#2CCB8C]/10 text-[#2CCB8C]">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--status-success)]/30 bg-[var(--status-success)]/10 text-[var(--status-success)]">
                 <CheckCircle2 className="h-5 w-5" />
               </div>
             </div>
@@ -666,16 +671,16 @@ export default function Workers() {
               <div>
                 <p className="executive-kpi-label">{text("في إجازة", "On leave", "چھٹی پر")}</p>
 
-                <p className="executive-kpi-value text-[#F2B84B]">
+                <p className="executive-kpi-value text-[var(--status-warning)]">
                   {workerStatistics.onLeave}
                 </p>
 
-                <p className="mt-2 text-xs text-[#98A4B5]">
+                <p className="mt-2 text-xs text-muted-foreground">
                   {text("ضمن النتائج المعروضة", "In displayed results", "دکھائے گئے نتائج میں")}
                 </p>
               </div>
 
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#F2B84B]/30 bg-[#F2B84B]/10 text-[#F2B84B]">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--status-warning)]/30 bg-[var(--status-warning)]/10 text-[var(--status-warning)]">
                 <Clock className="h-5 w-5" />
               </div>
             </div>
@@ -686,27 +691,27 @@ export default function Workers() {
               <div>
                 <p className="executive-kpi-label">{text("منتهية خدمتهم", "Employment ended", "ملازمت ختم")}</p>
 
-                <p className="executive-kpi-value text-[#EF5B67]">
+                <p className="executive-kpi-value text-[var(--status-danger)]">
                   {workerStatistics.terminated}
                 </p>
 
-                <p className="mt-2 text-xs text-[#98A4B5]">
+                <p className="mt-2 text-xs text-muted-foreground">
                   {text("ضمن النتائج المعروضة", "In displayed results", "دکھائے گئے نتائج میں")}
                 </p>
               </div>
 
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#EF5B67]/30 bg-[#EF5B67]/10 text-[#EF5B67]">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--status-danger)]/30 bg-[var(--status-danger)]/10 text-[var(--status-danger)]">
                 <UserX className="h-5 w-5" />
               </div>
             </div>
           </div>
         </section>
 
-        <Card className="executive-card border-[#263348] bg-transparent">
+        <Card className="executive-card border-border bg-transparent">
           <CardContent className="p-4 sm:p-5">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
               <div className="relative flex-1">
-                <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#98A4B5]" />
+                <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
 
                 <Input
                   value={searchTerm}
@@ -718,8 +723,8 @@ export default function Workers() {
                 />
               </div>
 
-              <div className="flex items-center gap-2 text-xs text-[#98A4B5]">
-                <Fingerprint className="h-4 w-4 text-[#26B9D1]" />
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Fingerprint className="h-4 w-4 text-[var(--brand-cyan)]" />
 
                 <span>{text("البحث يتم تلقائيًا أثناء الكتابة", "Search updates as you type", "لکھتے ہی تلاش تازہ ہوتی ہے")}</span>
               </div>
@@ -738,8 +743,8 @@ export default function Workers() {
           </CardContent>
         </Card>
 
-        <Card className="executive-card overflow-hidden border-[#263348] bg-transparent">
-          <CardHeader className="border-b border-[#263348] px-5 py-5 sm:px-6">
+        <Card className="executive-card overflow-hidden border-border bg-transparent">
+          <CardHeader className="border-b border-border px-5 py-5 sm:px-6">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <CardTitle className="executive-section-title">
@@ -751,6 +756,16 @@ export default function Workers() {
                 </CardDescription>
               </div>
 
+              {theme === "light" && (
+                <div className="view-mode" role="group" aria-label={text("طريقة العرض", "View", "انداز")}>
+                  <Button size="sm" variant="ghost" aria-pressed={showCards} onClick={() => setShowCards(true)}>
+                    <LayoutGrid />{text("بطاقات", "Cards", "کارڈ")}
+                  </Button>
+                  <Button size="sm" variant="ghost" aria-pressed={!showCards} onClick={() => setShowCards(false)}>
+                    <Rows3 />{text("جدول", "Table", "جدول")}
+                  </Button>
+                </div>
+              )}
               <Badge variant="outline" className="status-info w-fit">
                 {workers.length} {text("عامل معروض", "workers shown", "کارکن دکھائے گئے")}
               </Badge>
@@ -759,20 +774,20 @@ export default function Workers() {
 
           <CardContent className="p-0">
             {isInitialLoading ? (
-              <div className="flex min-h-64 flex-col items-center justify-center gap-3 text-[#98A4B5]">
-                <Loader2 className="h-7 w-7 animate-spin text-[#26B9D1]" />
+              <div className="flex min-h-64 flex-col items-center justify-center gap-3 text-muted-foreground">
+                <Loader2 className="h-7 w-7 animate-spin text-[var(--brand-cyan)]" />
 
                 <p className="text-sm">{text("جارٍ تحميل بيانات العمال...", "Loading workers...", "کارکنوں کی تفصیلات لوڈ ہو رہی ہیں...")}</p>
               </div>
             ) : workersQuery.isError ? (
               <div className="flex min-h-64 flex-col items-center justify-center gap-3 px-4 text-center">
-                <UserX className="h-8 w-8 text-[#EF5B67]" />
+                <UserX className="h-8 w-8 text-[var(--status-danger)]" />
 
-                <p className="font-semibold text-[#F5F7FA]">
+                <p className="font-semibold text-foreground">
                   {text("تعذر تحميل بيانات العمال", "Could not load workers", "کارکنوں کی تفصیلات لوڈ نہیں ہو سکیں")}
                 </p>
 
-                <p className="max-w-md text-sm text-[#98A4B5]">
+                <p className="max-w-md text-sm text-muted-foreground">
                   {workersQuery.error.message}
                 </p>
 
@@ -787,11 +802,11 @@ export default function Workers() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <Table>
+                <Table className={directory ? "worker-directory" : undefined}>
                   <TableHeader>
                     <TableRow className="hover:bg-transparent">
                       {canManage && (
-                        <TableHead className="w-12">
+                        <TableHead className="w-12" data-label={text("تحديد الكل", "Select all", "سب منتخب کریں")}>
                           <Checkbox
                             aria-label={text("تحديد كل العمال المعروضين", "Select all displayed workers", "دکھائے گئے تمام کارکن منتخب کریں")}
                             checked={
@@ -852,22 +867,22 @@ export default function Workers() {
                             />
                           </TableCell>
                         )}
-                        <TableCell>
-                          <span className="font-numeric font-semibold text-[#26B9D1]">
+                        <TableCell className="worker-code">
+                          <span className="font-numeric font-semibold text-[var(--brand-cyan)]">
                             {normalizeDigits(worker.employeeId)}
                           </span>
                         </TableCell>
 
-                        <TableCell>
+                        <TableCell className="worker-name">
                           <div className="min-w-[170px]">
-                            <p className="font-semibold text-[#F5F7FA]">
+                            <p className="font-semibold text-foreground">
                               {normalizeDigits(localizedName(worker, language))}
                             </p>
 
                             {language === "ar" && worker.nameEn && (
                               <p
                                 dir="ltr"
-                                className="font-numeric mt-0.5 text-right text-[11px] uppercase text-[#98A4B5]"
+                                className="font-numeric mt-0.5 text-right text-[11px] uppercase text-muted-foreground"
                               >
                                 {normalizeDigits(worker.nameEn)}
                               </p>
@@ -875,7 +890,7 @@ export default function Workers() {
                           </div>
                         </TableCell>
 
-                        <TableCell>
+                        <TableCell data-label={text("البصمة", "Biometric", "فنگر پرنٹ")}>
                           {canLinkBiometric ? (
                             <WorkerBiometricStatus
                               check={biometricCheck}
@@ -883,16 +898,16 @@ export default function Workers() {
                               legacyPin={worker.fingerprintId}
                             />
                           ) : worker.fingerprintId ? (
-                            <span className="font-numeric text-[#C8D1DE]">
+                            <span className="font-numeric text-[var(--brand-text-secondary)]">
                               {normalizeDigits(worker.fingerprintId)}
                             </span>
                           ) : (
-                            <span className="text-[#6F7B8D]">{text("غير مسجل", "Not set", "درج نہیں")}</span>
+                            <span className="text-muted-foreground">{text("غير مسجل", "Not set", "درج نہیں")}</span>
                           )}
                         </TableCell>
 
-                        <TableCell>
-                          <span className="text-[#C8D1DE]">
+                        <TableCell data-label={text("القسم", "Department", "شعبہ")}>
+                          <span className="text-[var(--brand-text-secondary)]">
                             {normalizeDigits(
                               departmentNames.get(worker.departmentId) ??
                                 text(`قسم رقم ${worker.departmentId}`, `Department ${worker.departmentId}`, `شعبہ ${worker.departmentId}`),
@@ -900,13 +915,13 @@ export default function Workers() {
                           </span>
                         </TableCell>
 
-                        <TableCell>
-                          <span className="font-numeric whitespace-nowrap text-[#C8D1DE]">
+                        <TableCell data-label={text("تاريخ التعيين", "Hire date", "ملازمت کی تاریخ")}>
+                          <span className="font-numeric whitespace-nowrap text-[var(--brand-text-secondary)]">
                             {formatDate(worker.hireDate, language)}
                           </span>
                         </TableCell>
 
-                        <TableCell>
+                        <TableCell className="worker-status">
                           <Badge
                             variant="outline"
                             className={getStatusClass(worker.status)}
@@ -915,14 +930,14 @@ export default function Workers() {
                           </Badge>
                         </TableCell>
 
-                        <TableCell>
+                        <TableCell className="worker-actions">
                           <div className="flex min-w-max flex-wrap items-center gap-1.5">
                             <Button
                               type="button"
                               variant="ghost"
                               size="sm"
                               onClick={() => navigate(`/workers/${worker.id}`)}
-                              className="h-9 gap-1.5 rounded-lg px-3 text-[#26B9D1] hover:bg-[#26B9D1]/10 hover:text-[#52CEE1]"
+                              className="h-9 gap-1.5 rounded-lg px-3 text-[var(--brand-cyan)] hover:bg-[var(--brand-cyan)]/10 hover:text-[var(--brand-cyan)]"
                             >
                               <Eye className="h-4 w-4" />
                               {text("البطاقة", "Profile", "پروفائل")}
@@ -934,7 +949,7 @@ export default function Workers() {
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => openEdit(worker)}
-                                className="h-9 gap-1.5 rounded-lg px-3 text-[#E6C982] hover:bg-[#D2AD61]/10 hover:text-[#E6C982]"
+                                className="h-9 gap-1.5 rounded-lg px-3 text-[var(--brand-gold-light)] hover:bg-[var(--brand-gold)]/10 hover:text-[var(--brand-gold-light)]"
                               >
                                 <Edit className="h-4 w-4" />
                                 {text("تعديل", "Edit", "ترمیم")}
@@ -964,16 +979,16 @@ export default function Workers() {
                           className="h-64 text-center"
                         >
                           <div className="flex flex-col items-center justify-center gap-3">
-                            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#263348] bg-[#162234] text-[#98A4B5]">
+                            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-[var(--brand-surface)] text-muted-foreground">
                               <Users className="h-6 w-6" />
                             </div>
 
                             <div>
-                              <p className="font-semibold text-[#F5F7FA]">
+                              <p className="font-semibold text-foreground">
                                 {text("لا توجد بيانات", "No data", "کوئی ڈیٹا نہیں")}
                               </p>
 
-                              <p className="mt-1 text-sm text-[#98A4B5]">
+                              <p className="mt-1 text-sm text-muted-foreground">
                                 {debouncedSearch
                                   ? text("لا توجد نتائج مطابقة لعبارة البحث.", "No results match your search.", "تلاش سے کوئی نتیجہ نہیں ملا۔")
                                   : text("لم تتم إضافة أي عامل حتى الآن.", "No workers have been added yet.", "ابھی تک کوئی کارکن شامل نہیں کیا گیا۔")}
@@ -1034,11 +1049,11 @@ export default function Workers() {
       <Dialog open={dialogOpen} onOpenChange={handleDialogOpenChange}>
         <DialogContent
           dir={language === "en" ? "ltr" : "rtl"}
-          className="max-h-[90vh] overflow-y-auto border-[#263348] bg-[#111B2A] text-[#F5F7FA] sm:max-w-2xl"
+          className="max-h-[90vh] overflow-y-auto border-border bg-card text-foreground sm:max-w-2xl"
         >
-          <DialogHeader className="border-b border-[#263348] pb-4 text-start">
+          <DialogHeader className="border-b border-border pb-4 text-start">
             <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#D2AD61]/35 bg-[#D2AD61]/10 text-[#E6C982]">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--brand-gold)]/35 bg-[var(--brand-gold)]/10 text-[var(--brand-gold-light)]">
                 {editingId ? (
                   <Edit className="h-5 w-5" />
                 ) : (
@@ -1047,11 +1062,11 @@ export default function Workers() {
               </div>
 
               <div>
-                <DialogTitle className="text-xl font-bold text-[#F5F7FA]">
+                <DialogTitle className="text-xl font-bold text-foreground">
                   {editingId ? text("تعديل بيانات العامل", "Edit worker", "کارکن میں ترمیم") : text("إضافة عامل جديد", "Add worker", "کارکن شامل کریں")}
                 </DialogTitle>
 
-                <DialogDescription className="mt-1 text-sm leading-6 text-[#98A4B5]">
+                <DialogDescription className="mt-1 text-sm leading-6 text-muted-foreground">
                   {text("أدخل البيانات الأساسية والوظيفية للعامل، ثم احفظ السجل.", "Enter the worker’s basic and employment details, then save.", "کارکن کی بنیادی اور ملازمت کی تفصیلات درج کریں، پھر محفوظ کریں۔")}
                 </DialogDescription>
               </div>
@@ -1169,7 +1184,7 @@ export default function Workers() {
                 }
                 className={`${fieldClassName} font-numeric text-left`}
               />
-              <p className="text-xs text-[#98A4B5]">
+              <p className="text-xs text-muted-foreground">
                 {text("اختياري؛ أدخل الرقم المحلي أو مع رمز الدولة.", "Optional; enter a local number or include the country code.", "اختیاری؛ مقامی نمبر درج کریں یا ملک کا کوڈ شامل کریں۔")}
               </p>
             </Field>
@@ -1225,7 +1240,7 @@ export default function Workers() {
 
             {!editingId && canSetRequiredHours && <div className="space-y-2">
               <WorkerDutyHoursFields id="worker-create-duty" value={{hours:form.requiredDailyHours,hoursIncludeBreak:form.hoursIncludeBreak,breakMinutes:form.breakMinutes}} onChange={value=>setForm(current=>({...current,requiredDailyHours:value.hours,hoursIncludeBreak:value.hoursIncludeBreak,breakMinutes:value.breakMinutes}))} inputClassName={fieldClassName} />
-              <p className="text-xs leading-6 text-[#98A4B5]">{text("تعدّل الشؤون الإدارية هذا الإعداد لاحقًا من بطاقة الدوام، بتاريخ سريان للمستقبل.", "Administration can later change this setting in the duty card, with a future effective date.", "انتظامیہ بعد میں ڈیوٹی کارڈ میں اس ترتیب کو آئندہ نفاذ کی تاریخ کے ساتھ تبدیل کر سکتی ہے۔")}</p>
+              <p className="text-xs leading-6 text-muted-foreground">{text("تعدّل الشؤون الإدارية هذا الإعداد لاحقًا من بطاقة الدوام، بتاريخ سريان للمستقبل.", "Administration can later change this setting in the duty card, with a future effective date.", "انتظامیہ بعد میں ڈیوٹی کارڈ میں اس ترتیب کو آئندہ نفاذ کی تاریخ کے ساتھ تبدیل کر سکتی ہے۔")}</p>
             </div>}
 
             <Field label={text("القسم", "Department", "شعبہ")} required>
@@ -1364,7 +1379,7 @@ export default function Workers() {
               </Select>
             </Field>
 
-            <DialogFooter className="mt-2 gap-2 border-t border-[#263348] pt-5 md:col-span-2 sm:justify-start">
+            <DialogFooter className="mt-2 gap-2 border-t border-border pt-5 md:col-span-2 sm:justify-start">
               <Button
                 type="submit"
                 disabled={busy}
@@ -1403,11 +1418,11 @@ function Field({
 }) {
   return (
     <div className="space-y-2">
-      <Label className="text-sm font-medium text-[#C8D1DE]">
+      <Label className="text-sm font-medium text-[var(--brand-text-secondary)]">
         {label}
 
         {required && (
-          <span className="mr-1 text-[#EF5B67]" aria-hidden="true">
+          <span className="mr-1 text-[var(--status-danger)]" aria-hidden="true">
             *
           </span>
         )}

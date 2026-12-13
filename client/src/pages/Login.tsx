@@ -27,8 +27,8 @@ export default function Login() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
-      <div className="rounded-xl border bg-background p-8 shadow-sm">
+    <div className="login-page flex min-h-screen items-center justify-center bg-muted/30 p-4">
+      <div className="login-panel rounded-xl border bg-background p-8 shadow-sm">
         <LoginForm />
       </div>
     </div>
