@@ -1,3 +1,6 @@
+import { listBreakReport } from "./break-report";
+import { breakPolicyInput } from "../../../shared/paid-breaks";
+import { breakConfiguration, saveBreakPolicy } from "./break-plans";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure, router } from "../../_core/trpc";
@@ -22,6 +25,12 @@ const safe = async <T>(work: () => Promise<T>): Promise<T> => {
 
 export const policiesRouter = router({
   rest: policyRestRouter,
+  breakReport: protectedProcedure.input(z.object({
+    fromDate:day,toDate:day,workerId:z.number().int().positive().optional()
+  }).refine(input=>input.toDate>=input.fromDate && input.toDate<=addCalendarDays(input.fromDate,30),"اختر نطاقًا حتى 31 يومًا"))
+    .query(({ctx,input})=>safe(()=>listBreakReport(ctx.user,input))),
+  breakConfiguration: protectedProcedure.query(({ctx})=>safe(()=>breakConfiguration(ctx.user))),
+  saveBreakPolicy: protectedProcedure.input(breakPolicyInput).mutation(({ctx,input})=>safe(()=>saveBreakPolicy(ctx.user,input))),
   list: protectedProcedure.query(({ ctx }) => service.loadPolicyState(ctx.user)),
   publish: protectedProcedure.input(z.object({ name: z.string().trim().min(3).max(120), effectiveFrom: day, rules: policyRulesSchema, reason })).mutation(({ ctx, input }) => safe(() => service.publishPolicy(ctx.user, input))),
   simulate: protectedProcedure.input(policySimulationSchema).mutation(({ ctx, input }) => { requirePolicyRead(ctx.user); return calculatePolicyDay(input); }),

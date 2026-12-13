@@ -1,3 +1,7 @@
+import { TRPCError } from "@trpc/server";
+import { readBreakBook, freezeBreakPlan } from "../policies/break-plans";
+import { getPolicyForDate, getEffectiveWorkerBreakMinutesByDate, getEffectiveWorkerMinutesByDate, type PolicyClient } from "../policies/policy-storage";
+import { breakConflict, remainingBreaks } from "../../../shared/paid-breaks";
 import { and, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import {
   attendance,
@@ -95,12 +99,42 @@ export async function listAssignments(filters: {
     .where(conditions.length ? and(...conditions) : undefined);
 }
 
+async function checkBreakDay(tx: PolicyClient, workerId:number, date:Date,
+  change: {add:number} | {confirm:number;actor:number}) {
+  const day = date.toISOString().slice(0,10);
+  await tx.select({id:workers.id}).from(workers).where(eq(workers.id,workerId)).for("update");
+  const current=await tx.select().from(shiftAssignments).where(and(
+    eq(shiftAssignments.workerId,workerId),eq(shiftAssignments.workDate,date),
+    inArray(shiftAssignments.status,[...ACTIVE_STATUSES]))).for("update");
+  if ("confirm" in change && !current.some(p=>p.id===change.confirm && p.status==="planned"))
+    throw new TRPCError({code:"CONFLICT",message:"تغيرت الفترة قبل التأكيد. حدّث الجدول."});
+  const policy=await getPolicyForDate(day,tx);
+  const [settings]=await tx.select().from(workerScheduleSettings).where(eq(workerScheduleSettings.workerId,workerId));
+  const override=policy?(await getEffectiveWorkerBreakMinutesByDate(workerId,[day],settings?.breakMinutes??null,tx)).get(day):null;
+  const book=await readBreakBook(tx,[workerId],day,day);
+  const plan=book.plan(workerId,day,override,policy?.rules??{breakMinutes:30,breakGraceMinutes:5});
+  const slots=policy?plan.slots:[30];
+  if(!remainingBreaks(slots,"add" in change?[...current,{breakMinutes:change.add}]:current))
+    throw new TRPCError({code:"CONFLICT",message:breakConflict(day,slots)});
+  if ("confirm" in change) {
+    if(slots.length && !current.some(p=>p.breakMinutes) && settings) {
+      const required=(await getEffectiveWorkerMinutesByDate(workerId,[day],Math.round(Number(settings.requiredHoursPerDay)*60),tx)).get(day);
+      if(required && current.reduce((sum,p)=>sum+p.plannedMinutes,0)>=required)
+        throw new TRPCError({code:"CONFLICT",message:"حدد استراحة مدفوعة قبل اعتماد اليوم الكامل."});
+    }
+    if(policy && book.ready) await freezeBreakPlan(tx,workerId,day,plan,change.actor);
+  }
+}
+
 export async function insertAssignment(
   values: typeof shiftAssignments.$inferInsert
 ) {
   const db = await requireDb();
-  const [res] = await db.insert(shiftAssignments).values(values).$returningId();
-  return res.id;
+  return db.transaction(async tx=>{
+    await checkBreakDay(tx,values.workerId,values.workDate,{add:values.breakMinutes??0});
+    const [res] = await tx.insert(shiftAssignments).values(values).$returningId();
+    return res.id;
+  });
 }
 
 export async function updateAssignment(
@@ -108,6 +142,15 @@ export async function updateAssignment(
   values: Partial<typeof shiftAssignments.$inferInsert>
 ) {
   const db = await requireDb();
+  if(values.status==="confirmed"){
+    const row=await findAssignmentById(id);
+    if(!row || !values.updatedBy) throw new TRPCError({code:"BAD_REQUEST",message:"تعذر تحديد الفترة أو المسؤول."});
+    const actor=values.updatedBy;
+    return db.transaction(async tx=>{
+      await checkBreakDay(tx,row.workerId,row.workDate,{confirm:id,actor});
+      return tx.update(shiftAssignments).set(values).where(eq(shiftAssignments.id,id));
+    });
+  }
   return db
     .update(shiftAssignments)
     .set(values)

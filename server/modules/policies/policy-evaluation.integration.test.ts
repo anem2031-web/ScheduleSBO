@@ -57,42 +57,19 @@ vi.mock("./policy-storage", () => ({
     createdAt: new Date("2026-12-01T00:00:00Z"),
     reason: "تفعيل",
   }),
-  getEffectiveWorkerMinutesByDate: (
-    workerId: number,
-    dates: string[],
-    fallback: number,
-  ) => {
-    mocks.hoursLookup(workerId, dates, fallback);
-    return Promise.resolve(
-      new Map(dates.map((date) => [date, mocks.hours.get(date) ?? fallback])),
-    );
-  },
-  getEffectiveWorkerRestDaysByDate: (
-    _workerId: number,
-    dates: string[],
-    fallback: number | null,
-  ) =>
-    Promise.resolve(
-      new Map(
-        dates.map((date) => [
-          date,
-          mocks.restDays.has(date) ? mocks.restDays.get(date)! : fallback,
-        ]),
-      ),
-    ),
-  getEffectiveWorkerBreakMinutesByDate: (
-    _workerId: number,
-    dates: string[],
-    fallback: number | null,
-  ) =>
-    Promise.resolve(
-      new Map(
-        dates.map((date) => [
-          date,
-          mocks.breaks.has(date) ? mocks.breaks.get(date)! : fallback,
-        ]),
-      ),
-    ),
+  getWorkerSettingsByDate: async (_db: unknown, defaults: {
+    workerId: number;
+    requiredMinutes: number;
+    weeklyRestDay: number | null;
+    breakMinutes: number | null;
+  }[], dates: string[]) => new Map(defaults.map((row) => {
+    mocks.hoursLookup(row.workerId, dates, row.requiredMinutes);
+    return [row.workerId, {
+      required: new Map(dates.map((day) => [day, mocks.hours.get(day) ?? row.requiredMinutes])),
+      restDays: new Map(dates.map((day) => [day, mocks.restDays.has(day) ? mocks.restDays.get(day) : row.weeklyRestDay])),
+      breakOverrides: new Map(dates.map((day) => [day, mocks.breaks.has(day) ? mocks.breaks.get(day) : row.breakMinutes])),
+    }];
+  })),
 }));
 
 const day = "2026-12-03";
@@ -444,4 +421,13 @@ describe("Policy read-model integration preserves evidence, decisions and effect
         .filter((row) => row.id === "next-early"),
     ).toHaveLength(1);
   });
+});
+
+it("uses the supplied Shifts evidence even when the external reader would produce different movements", async () => {
+  const evidence = { ...mocks.evidence };
+  mocks.evidence = { state: "unavailable", items: [], linkedEmployeeIds: [] };
+  const result = await evaluateWorkersForRange([12], day, day, closed(), undefined, {
+    records: [], biometric: evidence, attendanceAvailable: true,
+  });
+  expect(result.get(12)!.get(day)!.input.punches).toHaveLength(4);
 });

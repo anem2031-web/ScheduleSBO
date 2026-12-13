@@ -3,7 +3,7 @@ import { biometricAttendancePath, isNavigationActive, navigationForUser } from "
 describe("Navigation uses account grants", () => {
   it("retains all admin tasks, including the existing attendance biometric tab", () => {
     expect(navigationForUser({ role: "admin", permissions: ["*"] }).map(item => item.key))
-      .toEqual(["today", "workers", "attendance", "biometricAttendance", "schedule", "shifts", "whatsappDelivery", "overtime", "reviews", "policyReviews", "policies", "setup"]);
+      .toEqual(["today", "workers", "attendance", "biometricAttendance", "schedule", "shifts", "breaks", "whatsappDelivery", "overtime", "reviews", "policyReviews", "policies", "setup"]);
     expect(isNavigationActive(biometricAttendancePath, biometricAttendancePath)).toBe(true);
     expect(isNavigationActive(biometricAttendancePath, "/dashboard")).toBe(false);
     expect(isNavigationActive("/attendance", "/dashboard")).toBe(false);
@@ -52,6 +52,11 @@ describe("Navigation uses account grants", () => {
     }
     expect(navigationForUser({ role: "worker", permissions: ["schedule:read:self"] }).some(item => item.key === "shifts")).toBe(false);
     expect(navigationForUser({ role: "guard", permissions: ["attendance:record"] }).some(item => item.key === "shifts")).toBe(false);
+  });
+  it("limits the break report to attendance oversight roles",()=>{
+    expect(navigationForUser({role:"supervisor",permissions:["attendance:read"]}).some(item=>item.key==="breaks")).toBe(true);
+    for(const role of ["worker","guard","supervisor"] as const)
+      expect(navigationForUser({role,permissions:["schedule:read"]}).some(item=>item.key==="breaks")).toBe(false);
   });
   it("keeps shifts navigation distinct from schedules, attendance and biometric movements", () => {
     expect(isNavigationActive("/shifts", "/shifts")).toBe(true);

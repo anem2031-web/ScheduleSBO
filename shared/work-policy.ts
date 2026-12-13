@@ -134,7 +134,7 @@ export const POLICY_CATALOG = [
     group: "breaks",
     nameAr: "الاستراحة اليومية",
     descriptionAr:
-      "الاستراحة المدفوعة تخص الفترة المحددة في الجدول. تُراجع الثانية إداريًا، ولا يمنح تقصيرها إضافيًا. العمل طوال الاستراحة يحتاج إثباتًا واعتمادًا.",
+      "الاستراحة المدفوعة تخص الفترة المحددة في الجدول. تحدد الشؤون الإدارية عدد الاستراحات ومددها للعامل في اليوم، ولا يمنح تقصير الاستراحة إضافيًا. العمل طوال الاستراحة يحتاج إثباتًا واعتمادًا.",
     setting: "breakMinutes",
   },
   {
@@ -226,18 +226,6 @@ export function assertPolicyOperationalInterval(
 ) {
   assertOperationalInterval({ ...interval, breakMinutes: 0 });
   policyIntervalWorkMinutes(interval, allowedBreakMinutes);
-}
-
-/** A second paid allowance may be planned once across the morning/evening boundary.
- * Its use is reviewed by administration after the punches are matched. */
-export function hasSecondBreakAllocation(
-  periods: readonly Pick<TimeInterval, "startTime" | "breakMinutes">[],
-  allowance: number,
-) {
-  const assigned = periods.filter(p => (p.breakMinutes ?? 0) > 0);
-  return allowance > 0 && assigned.length === 2 &&
-    assigned.every(p => p.breakMinutes === allowance) &&
-    new Set(assigned.map(p => operationalClockMinutes(p.startTime.slice(0, 5)) < 720)).size === 2;
 }
 
 export type PolicyBreakPunch = {

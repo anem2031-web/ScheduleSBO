@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import { workers, workerPolicyHours, workPolicyVersions, workPolicyEvaluations, workPolicyReviews, workPolicyReviewEvents, workPolicyOutbox } from "../../../drizzle/schema";
 import { policyRulesSchema, type PolicyRules } from "../../../shared/work-policy";
 import { operationalDate } from "../../../shared/operational-day";
@@ -85,6 +85,68 @@ export async function getEffectiveWorkerMinutes(workerId: number, workDate: stri
     if (await getPolicyForDate(workDate)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "سجل ساعات العامل المؤرخ غير مهيأ رغم وجود سياسة نافذة" });
     return fallbackMinutes;
   }
+}
+
+type WorkerDefaults = Pick<typeof workerPolicyHours.$inferSelect,
+  "workerId" | "requiredMinutes" | "weeklyRestDay" | "breakMinutes">;
+
+/** Read the same effective revision for all three settings, once per authorized page.
+ * Null in a dated revision explicitly clears the rest day or break override. */
+export async function getWorkerSettingsByDate(
+  db: Pick<PolicyClient, "select">,
+  defaults: WorkerDefaults[],
+  dates: string[],
+) {
+  const result = new Map<number, {
+    required: Map<string, number>;
+    restDays: Map<string, number | null>;
+    breakOverrides: Map<string, number | null>;
+  }>();
+  if (!defaults.length || !dates.length) return result;
+  const days = [...dates].sort();
+  const lastDay = days[days.length - 1];
+  type Revision = WorkerDefaults & { effectiveFrom: string };
+  const byWorker = new Map<number, Revision[]>();
+  try {
+    const rows = await db.select({
+      workerId: workerPolicyHours.workerId,
+      effectiveFrom: workerPolicyHours.effectiveFrom,
+      requiredMinutes: workerPolicyHours.requiredMinutes,
+      weeklyRestDay: workerPolicyHours.weeklyRestDay,
+      breakMinutes: workerPolicyHours.breakMinutes,
+    }).from(workerPolicyHours).where(and(
+      inArray(workerPolicyHours.workerId, defaults.map(row => row.workerId)),
+      lte(workerPolicyHours.effectiveFrom, lastDay),
+    )).orderBy(asc(workerPolicyHours.workerId), asc(workerPolicyHours.effectiveFrom), asc(workerPolicyHours.id));
+    for (const row of rows) {
+      const history = byWorker.get(row.workerId) ?? [];
+      history.push(row);
+      byWorker.set(row.workerId, history);
+    }
+  } catch (error) {
+    if (!isPolicySchemaMissing(error)) throw error;
+    if (await getPolicyForDate(lastDay)) throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "سجل ساعات العامل المؤرخ غير مهيأ رغم وجود سياسة نافذة",
+    });
+  }
+  for (const fallback of defaults) {
+    const required = new Map<string, number>();
+    const restDays = new Map<string, number | null>();
+    const breakOverrides = new Map<string, number | null>();
+    const history = byWorker.get(fallback.workerId) ?? [];
+    let current = fallback;
+    let next = 0;
+    for (const day of days) {
+      while (next < history.length && history[next].effectiveFrom <= day)
+        current = history[next++];
+      required.set(day, current.requiredMinutes);
+      restDays.set(day, current.weeklyRestDay);
+      breakOverrides.set(day, current.breakMinutes);
+    }
+    result.set(fallback.workerId, { required, restDays, breakOverrides });
+  }
+  return result;
 }
 
 export async function getEffectiveWorkerMinutesByDate(workerId: number, dates: string[], fallbackMinutes: number, client?: PolicyClient) {
@@ -232,6 +294,11 @@ export async function recordEvaluation(input: EvaluationRecordInput, client?: Po
       await tx.insert(workPolicyReviewEvents).values({ id: randomUUID(), reviewId: id, action: previous ? "evidence_changed" : "created", beforeSnapshot: previous ? { ...previous } : null, afterSnapshot: next, reason: note });
     }
     for (const previous of current) {
+      // An outage is not evidence that a known break discrepancy was corrected.
+      if (previous.kind.startsWith("break_") &&
+          (input.input.biometricComplete === false || input.input.biometricAvailable === false) &&
+          Array.isArray(input.input.periods) &&
+          input.input.periods.some(p => p?.id === previous.periodId)) continue;
       if (seen.has(previous.caseKey) || !["awaiting_explanation", "awaiting_hr", "awaiting_settlement"].includes(previous.status)) continue;
       await tx.update(workPolicyReviews).set({ status: "withdrawn", updatedAt: new Date() }).where(eq(workPolicyReviews.id, previous.id));
       await tx.insert(workPolicyReviewEvents).values({ id: randomUUID(), reviewId: previous.id, action: "withdrawn", beforeSnapshot: { ...previous }, afterSnapshot: { status: "withdrawn", evaluationId }, reason: "زالت الحالة بعد وصول دليل جديد أو تصحيح معتمد" });

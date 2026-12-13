@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useLocation, useSearch } from "wouter";
 import {
   CalendarDays,
+  Coffee,
   CheckSquare,
   ClipboardCheck,
   Clock3,
@@ -37,6 +38,7 @@ const icons = {
   biometricAttendance: Fingerprint,
   schedule: CalendarDays,
   shifts: CalendarDays,
+  breaks: Coffee,
   whatsappDelivery: MessageCircle,
   overtime: Timer,
   reviews: CheckSquare,
@@ -62,6 +64,7 @@ const navigationLabels: Record<string, Record<Language, string>> = {
   attendance: { ar: "الحضور والانصراف", en: "Attendance", ur: "حاضری اور روانگی" },
   biometricAttendance: { ar: "حركات البصمة", en: "Biometric movements", ur: "بایومیٹرک اندراجات" },
   schedule: { ar: "الجدول الأسبوعي", en: "Weekly schedule", ur: "ہفتہ وار شیڈول" },
+  breaks: { ar: "الاستراحات", en: "Breaks", ur: "وقفے" },
   shifts: { ar: "شفتات", en: "Shifts", ur: "شفٹیں" },
   whatsappDelivery: { ar: "متابعة رسائل واتساب", en: "WhatsApp delivery", ur: "واٹس ایپ پیغامات" },
   overtime: { ar: "العمل الإضافي", en: "Overtime", ur: "اضافی کام" },

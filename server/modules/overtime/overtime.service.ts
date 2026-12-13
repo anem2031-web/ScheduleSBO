@@ -55,7 +55,6 @@ import {
   type OvertimePeriodSnapshot,
 } from "./overtime-workflow";
 import {
-  getEffectiveWorkerBreakMinutesByDate,
   getPolicyForDate,
   reviewEvidenceHash,
   type PolicyClient,
@@ -114,20 +113,8 @@ async function assertExtendedInterval(
   };
   const policy = await getPolicyForDate(workDate, client);
   if (!policy) return assertOperationalInterval(interval);
-  const [setting] = await client
-    .select({ breakMinutes: workerScheduleSettings.breakMinutes })
-    .from(workerScheduleSettings)
-    .where(eq(workerScheduleSettings.workerId, assignment.workerId));
-  const allowance =
-    (
-      await getEffectiveWorkerBreakMinutesByDate(
-        assignment.workerId,
-        [workDate],
-        setting?.breakMinutes ?? null,
-        client,
-      )
-    ).get(workDate) ?? policy.rules.breakMinutes;
-  assertPolicyOperationalInterval(interval, allowance);
+  // Only the end time changes. Keep the break approved with this period.
+  assertPolicyOperationalInterval(interval, assignment.breakMinutes);
 }
 type Source = OvertimeDestination & OvertimePeriodSnapshot;
 const linkedScopeActor = (actor: Actor): Actor =>
@@ -323,6 +310,7 @@ export async function overtimePeriodOptions(
 export async function listOvertime(
   actor: Actor,
   input: { workerId?: number; fromDate: string; toDate: string },
+  view?: { shiftWorkerIds: readonly number[] },
 ) {
   requirePermission(actor, "overtime:read");
   if (
@@ -343,7 +331,13 @@ export async function listOvertime(
       code: "FORBIDDEN",
       message: "العامل خارج نطاق صلاحيات حسابك خلال المدة المطلوبة",
     });
-  const ids = input.workerId ? [input.workerId] : scopedIds;
+  // The Shifts board needs existing requests only. Narrow the overtime scope
+  // before querying, without replacing the supervisor or snapshot checks.
+  const scope = input.workerId ? [input.workerId] : scopedIds;
+  const visible = view && new Set(view.shiftWorkerIds);
+  const ids = visible
+    ? (scope ? scope.filter((id) => visible.has(id)) : [...visible])
+    : scope;
   const capabilities = {
     canCreate: hasPermission(actor as User, "overtime:create"),
     canReview: hasPermission(actor as User, "overtime:review"),
@@ -380,7 +374,7 @@ export async function listOvertime(
         ),
       )
       .orderBy(desc(overtimes.createdAt)),
-    db
+    view ? [] : db
       .select({
         punch: attendance,
         name: workers.nameAr,
@@ -395,7 +389,7 @@ export async function listOvertime(
           ids ? inArray(attendance.workerId, ids) : undefined,
         ),
       ),
-    db
+    view ? [] : db
       .select({
         assignment: shiftAssignments,
         workerName: workers.nameAr,
@@ -545,6 +539,7 @@ export async function listOvertime(
       ];
     },
   );
+  if (view) return { items, candidates: [], centers: [], ...capabilities };
   const byWorkerDay = new Map<string, typeof assignments>();
   for (const entry of assignments) {
     const id = `${entry.assignment.workerId}:${key(entry.assignment.workDate)}`,

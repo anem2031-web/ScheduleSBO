@@ -248,6 +248,11 @@ export function shiftIssueLabel(issue: string, language: Language) {
       "A recorded day absence conflicts with attendance movements and needs review.",
       "دن کی درج شدہ غیر حاضری حاضری کے اندراجات سے مختلف ہے؛ جائزہ درکار ہے۔",
     ],
+    policy_unavailable: [
+      "تعذّر احتساب الحضور حسب السياسة",
+      "Attendance calculation unavailable",
+      "حاضری کا حساب دستیاب نہیں",
+    ],
     biometric_worker_unlinked: [
       "ربط بصمة العامل غير مكتمل؛ راجع بطاقة العامل.",
       "The worker's biometric link is incomplete; review the worker profile.",

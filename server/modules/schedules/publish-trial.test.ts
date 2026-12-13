@@ -10,14 +10,22 @@ const mocks = vi.hoisted(() => ({
   hours: vi.fn(),
   rest: vi.fn(),
   breaks: vi.fn(),
+  breakBookReady: vi.fn(),
   findPeriod: vi.fn(),
 }));
+vi.mock("../policies/break-plans", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../policies/break-plans")>();
+  return {...actual, readBreakBook: async () => actual.breakBook([], [], [], !!mocks.breakBookReady())};
+});
 vi.mock("../../shared/db", () => ({ getDb: mocks.getDb }));
 vi.mock("../policies/policy-storage", () => ({
   getPolicyForDate: mocks.policy,
-  getEffectiveWorkerMinutesByDate: mocks.hours,
-  getEffectiveWorkerRestDaysByDate: mocks.rest,
-  getEffectiveWorkerBreakMinutesByDate: mocks.breaks,
+  getWorkerSettingsByDate: async (_db:unknown, profiles: {workerId:number;requiredMinutes:number;weeklyRestDay:number|null;breakMinutes:number|null}[], dates:string[]) =>
+    new Map(await Promise.all(profiles.map(async p=>[p.workerId,{
+      required:await mocks.hours(p.workerId, dates, p.requiredMinutes),
+      restDays:await mocks.rest(p.workerId, dates, p.weeklyRestDay),
+      breakOverrides:await mocks.breaks(p.workerId, dates, p.breakMinutes)
+    }] as const))),
 }));
 vi.mock("../overtime/approved-overtime", () => ({
   approvedOvertimeForWorkers: async () => new Map(),
@@ -51,6 +59,7 @@ function fixture(rest: number, work = 540, daily = "9") {
   ];
   const writes: unknown[] = [];
   const tx = {
+    insert: () => ({values: async (row:unknown)=>{writes.push(row)}}),
     select: () => {
       const result = rows.shift() ?? [];
       const q: any = {
@@ -212,6 +221,13 @@ describe("weekly approval validates daily work and separate breaks", () => {
     await expect(
       publishPeriod({ periodId: 3, publishedBy: 1 }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+  it("persists the first approved employee-day allowance in the publication transaction",async()=>{
+    mocks.breakBookReady.mockReturnValueOnce(true);
+    mocks.policy.mockResolvedValue({ id:1,rules:{breakMinutes:30,breakGraceMinutes:5} });
+    const writes=fixture(30);
+    await publishPeriod({periodId:3,publishedBy:1});
+    expect(writes[0]).toMatchObject({workerId:7,workDate:"2026-10-17",slots:[30],graceMinutes:5,approvedBy:1});
   });
   it("blocks a full work day without its break before changing approval", async () => {
     const writes = fixture(0);

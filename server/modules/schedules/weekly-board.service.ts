@@ -1,3 +1,5 @@
+import { readBreakBook } from "../policies/break-plans";
+import { allowedIntervalBreak, remainingBreaks, breakConflict } from "../../../shared/paid-breaks";
 import { TRPCError } from "@trpc/server";
 import { randomUUID } from "node:crypto";
 import { and, eq, gte, inArray, isNull, lte, ne, or } from "drizzle-orm";
@@ -50,13 +52,10 @@ import {
   assertPolicyOperationalInterval,
   policyIntervalWorkMinutes,
   deriveMorningTakeover,
-  hasSecondBreakAllocation,
   takeoverBackupPair,
 } from "../../../shared/work-policy";
 import {
-  getEffectiveWorkerMinutesByDate,
-  getEffectiveWorkerRestDaysByDate,
-  getEffectiveWorkerBreakMinutesByDate,
+  getWorkerSettingsByDate,
   getPolicyForDate,
   policyContentHash,
   queuePolicyAction,
@@ -331,31 +330,28 @@ export async function saveWeeklyCells(
         policyByDate.set(workDate, await getPolicyForDate(workDate, tx));
       return policyByDate.get(workDate)!;
     };
-    const breakMinutesByWorkerDate = new Map<string, number>();
-    const breakAt = async (workerId: number, workDate: string) => {
+    const defaults = settings.map(s=>({
+      workerId:s.workerId, requiredMinutes:Math.round(Number(s.requiredHoursPerDay)*60),
+      weeklyRestDay:s.weeklyRestDay??null, breakMinutes:s.breakMinutes??null
+    }));
+    const weekDates=Array.from({length:7},(_,index)=>addCalendarDays(input.weekStart,index));
+    const effective=await getWorkerSettingsByDate(tx,defaults,weekDates);
+    const book = await readBreakBook(tx, ids, input.weekStart, weekEnd);
+    const breakMinutesByWorkerDate = new Map<string, number[]>();
+    const slotsAt = async (workerId: number, workDate: string) => {
       const key = `${workerId}:${workDate}`;
       if (!breakMinutesByWorkerDate.has(key)) {
         const policy = await policyAt(workDate);
-        const config = settings.find(
-          (setting) => setting.workerId === workerId,
-        );
-        const override = policy
-          ? (
-              await getEffectiveWorkerBreakMinutesByDate(
-                workerId,
-                [workDate],
-                config?.breakMinutes ?? null,
-                tx,
-              )
-            ).get(workDate)
-          : null;
+        const override = policy ? effective.get(workerId)?.breakOverrides.get(workDate) : null;
         breakMinutesByWorkerDate.set(
           key,
-          override ?? policy?.rules.breakMinutes ?? 30,
+          policy ? book.plan(workerId, workDate, override, policy.rules).slots : [30],
         );
       }
       return breakMinutesByWorkerDate.get(key)!;
     };
+    const breakAt = async (workerId: number, workDate: string, requested?:number) =>
+      allowedIntervalBreak(await slotsAt(workerId,workDate), requested);
     const today = operationalDate();
     const controlPolicy = await policyAt(today);
     const policyChanges = [] as WeeklyCellChange[];
@@ -402,7 +398,7 @@ export async function saveWeeklyCells(
           if (policy)
             assertPolicyOperationalInterval(
               interval,
-              await breakAt(cell.workerId, cell.workDate),
+              await breakAt(cell.workerId, cell.workDate, interval.breakMinutes),
             );
           else assertOperationalInterval(interval);
         } catch (error) {
@@ -554,23 +550,11 @@ export async function saveWeeklyCells(
       if (!config)
         fail("أكمل ساعات العامل ويوم راحته في بطاقته قبل إعداد الجدول");
       const policy = await policyAt(cell.workDate);
-      const effectiveBreak = await breakAt(cell.workerId, cell.workDate);
-      const effectiveRequired = (
-        await getEffectiveWorkerMinutesByDate(
-          cell.workerId,
-          [cell.workDate],
-          Math.round(Number(config.requiredHoursPerDay) * 60),
-          tx,
-        )
-      ).get(cell.workDate)!;
-      const effectiveRest = (
-        await getEffectiveWorkerRestDaysByDate(
-          cell.workerId,
-          [cell.workDate],
-          config.weeklyRestDay,
-          tx,
-        )
-      ).get(cell.workDate);
+      const dailySlots = await slotsAt(cell.workerId, cell.workDate);
+      const effectiveBreak = dailySlots[0] ?? 0;
+      const workerSettings=effective.get(cell.workerId)!;
+      const effectiveRequired=workerSettings.required.get(cell.workDate)!;
+      const effectiveRest=workerSettings.restDays.get(cell.workDate);
       await validateApprovedPermissionOverlap(
         cell.workerId,
         cell.workDate,
@@ -611,7 +595,7 @@ export async function saveWeeklyCells(
         id: -proposed.length - index - 1,
         workerId: cell.workerId,
         plannedMinutes: policy
-          ? policyIntervalWorkMinutes(interval, effectiveBreak)
+          ? policyIntervalWorkMinutes(interval, allowedIntervalBreak(dailySlots, interval.breakMinutes))
           : intervalWorkMinutes(interval),
         workDate: cell.workDate,
         crossesMidnight: interval.endTime < interval.startTime,
@@ -663,9 +647,8 @@ export async function saveWeeklyCells(
             a.workDate === cell.workDate &&
             !backupIds.has(a.id),
         );
-      const breaks = committed.reduce((sum, a) => sum + (a.breakMinutes ?? 0), 0);
-      if (breaks > effectiveBreak && !(policy && hasSecondBreakAllocation(committed, effectiveBreak)))
-        fail("تُحدد استراحة واحدة لكل من الفترتين الصباحية والمسائية، وتخضع الثانية للمراجعة الإدارية", "CONFLICT");
+      if (!remainingBreaks(dailySlots, committed))
+        fail(breakConflict(cell.workDate, dailySlots), "CONFLICT");
       const allowed = Array.isArray(config.allowedShifts)
         ? config.allowedShifts.map(String)
         : [];
@@ -813,7 +796,7 @@ export async function saveWeeklyCells(
           plannedMinutes: policyByDate.get(cell.workDate)
             ? policyIntervalWorkMinutes(
                 interval,
-                await breakAt(cell.workerId, cell.workDate),
+                await breakAt(cell.workerId, cell.workDate, interval.breakMinutes),
               )
             : intervalWorkMinutes(interval),
           breakMinutes: interval.breakMinutes ?? 0,
@@ -854,9 +837,15 @@ export async function saveWeeklyCells(
         ...excessContext.get(`${cell.workerId}:${cell.workDate}`)!,
       });
     }
+    // Read dated settings once for the entire batch. Legacy multi-week
+    // schedules also need the days outside the edited week.
+    const balanceDates: string[] = [];
+    for (let cursor=ds(period.startDate);cursor<=ds(period.endDate);cursor=addCalendarDays(cursor,1)) balanceDates.push(cursor);
+    for (const cursor of balanceDates) await policyAt(cursor);
+    const extended = balanceDates.some(day=>!weekDates.includes(day));
+    const balanceSettings = extended ? await getWorkerSettingsByDate(tx,defaults,balanceDates) : effective;
+    const balanceBook = extended ? await readBreakBook(tx,ids,ds(period.startDate),ds(period.endDate)) : book;
     for (const workerId of ids) {
-      const config = settings.find((s) => s.workerId === workerId)!;
-      // A legacy multi-week period still retains its full balance range.
       const periodCalendar = latestCalendar(
         await tx
           .select({ entry: workerCalendar, code: dayTypes.code })
@@ -870,26 +859,7 @@ export async function saveWeeklyCells(
             ),
           ),
       );
-      const balanceDates: string[] = [];
-      for (
-        let cursor = ds(period.startDate);
-        cursor <= ds(period.endDate);
-        cursor = addCalendarDays(cursor, 1)
-      )
-        balanceDates.push(cursor);
-      for (const cursor of balanceDates) await policyAt(cursor);
-      const effectiveRequiredByDate = await getEffectiveWorkerMinutesByDate(
-        workerId,
-        balanceDates,
-        Math.round(Number(config.requiredHoursPerDay) * 60),
-        tx,
-      );
-      const effectiveRestByDate = await getEffectiveWorkerRestDaysByDate(
-        workerId,
-        balanceDates,
-        config.weeklyRestDay,
-        tx,
-      );
+      const {required:effectiveRequiredByDate,restDays:effectiveRestByDate,breakOverrides} = balanceSettings.get(workerId)!;
       const workingDate = (cursor: string) => {
         const entries = periodCalendar.filter(
           (entry) => ds(entry.entry.date) === cursor,
@@ -944,7 +914,7 @@ export async function saveWeeklyCells(
         const takeover = deriveMorningTakeover(
           current.filter((assignment) => ds(assignment.workDate) === cursor),
           effectiveRequiredByDate.get(cursor)!,
-          await breakAt(workerId, cursor),
+          balanceBook.plan(workerId,cursor,breakOverrides.get(cursor),policy.rules).slots[0]??0,
         );
         for (const id of takeover?.backupEveningPeriodIds ?? [])
           backupPeriodIds.add(id);

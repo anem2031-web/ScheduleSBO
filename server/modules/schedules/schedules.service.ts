@@ -1,3 +1,5 @@
+import { readBreakBook, freezeBreakPlan } from "../policies/break-plans";
+import { remainingBreaks, breakConflict } from "../../../shared/paid-breaks";
 import { createAuditLog } from "../../shared/audit";
 import { syncScheduleExcess } from "../overtime/schedule-excess";
 import { getDb } from "../../shared/db";
@@ -14,9 +16,7 @@ import type { AuthorizedUser } from "../../shared/rbac";
 
 import { operationalDate } from "../../../shared/operational-day";
 import {
-  getEffectiveWorkerMinutesByDate,
-  getEffectiveWorkerRestDaysByDate,
-  getEffectiveWorkerBreakMinutesByDate,
+  getWorkerSettingsByDate,
   getPolicyForDate,
 } from "../policies/policy-storage";
 import { isCostCenterAllowed } from "../../shared/rbac";
@@ -26,7 +26,7 @@ import {
   sundayOf,
 } from "../../../shared/weekly-schedule";
 import * as repo from "./schedules.repository";
-import { deriveMorningTakeover, hasSecondBreakAllocation } from "../../../shared/work-policy";
+import { deriveMorningTakeover } from "../../../shared/work-policy";
 import {
   policyCalendarRest,
   latestDatedEntries,
@@ -287,7 +287,7 @@ export async function publishPeriod(input: {
             "completed",
           ]),
         ),
-      );
+      ).for("update");
     const dateKey = (value: Date | string) =>
       value instanceof Date
         ? value.toISOString().slice(0, 10)
@@ -315,6 +315,7 @@ export async function publishPeriod(input: {
           : "أضف فترات العمل قبل اعتماد الأسبوع",
       );
     const ids = Array.from(new Set(assignments.map((a) => a.workerId)));
+    const book = await readBreakBook(tx,ids,dateKey(period.startDate),dateKey(period.endDate));
     const settings = await tx
       .select()
       .from(workerScheduleSettings)
@@ -369,6 +370,14 @@ export async function publishPeriod(input: {
       const key = `${assignment.workerId}:${String(assignment.workDate instanceof Date ? assignment.workDate.toISOString().slice(0, 10) : assignment.workDate)}`;
       groups.set(key, [...(groups.get(key) ?? []), assignment]);
     }
+    const defaults = settings.map(s=>({
+      workerId:s.workerId, requiredMinutes:Math.round(Number(s.requiredHoursPerDay)*60),
+      weeklyRestDay:s.weeklyRestDay??null, breakMinutes:s.breakMinutes??null
+    }));
+    const dates=[...new Set(Array.from(groups.values(),day=>dateKey(day[0].workDate)))];
+    const effective=await getWorkerSettingsByDate(tx,defaults,dates);
+    const byDate=new Map<string,Awaited<ReturnType<typeof getPolicyForDate>>>();
+    for(const date of dates) byDate.set(date,await getPolicyForDate(date,tx));
     for (const [key, day] of Array.from(groups.entries())) {
       const config = settings.find((s) => s.workerId === day[0].workerId);
       if (!config)
@@ -377,33 +386,15 @@ export async function publishPeriod(input: {
           "أكمل إعدادات جميع العمال قبل الاعتماد",
         );
       const workDate = dateKey(day[0].workDate);
-      const policy = await getPolicyForDate(workDate, tx);
-      const expectedBreak = policy
-        ? ((
-            await getEffectiveWorkerBreakMinutesByDate(
-              day[0].workerId,
-              [workDate],
-              config.breakMinutes ?? null,
-              tx,
-            )
-          ).get(workDate) ?? policy.rules.breakMinutes)
-        : 30;
-      const required = (
-        await getEffectiveWorkerMinutesByDate(
-          day[0].workerId,
-          [workDate],
-          Math.round(Number(config.requiredHoursPerDay) * 60),
-          tx,
-        )
-      ).get(workDate)!;
-      const usualRestDay = (
-        await getEffectiveWorkerRestDaysByDate(
-          day[0].workerId,
-          [workDate],
-          config.weeklyRestDay,
-          tx,
-        )
-      ).get(workDate);
+      const policy = byDate.get(workDate);
+      const workerSettings = effective.get(day[0].workerId)!;
+      const override = policy ? workerSettings.breakOverrides.get(workDate) : null;
+      const plan = book.plan(day[0].workerId, workDate, override,
+        policy?.rules ?? {breakMinutes:30,breakGraceMinutes:5});
+      const slots = policy ? plan.slots : [30];
+      const expectedBreak = slots[0] ?? 0;
+      const required = workerSettings.required.get(workDate)!;
+      const usualRestDay = workerSettings.restDays.get(workDate);
       const calendarCode = calendar.find(
         (entry) =>
           entry.entry.workerId === day[0].workerId &&
@@ -425,12 +416,12 @@ export async function publishPeriod(input: {
           (sum, assignment) => sum + assignment.breakMinutes,
           0,
         );
-      if (!(policy && hasSecondBreakAllocation(committed, expectedBreak)) &&
-          (rest > expectedBreak || (work >= required && rest !== expectedBreak)))
-        throw new ScheduleError(
-          "CONFLICT",
-          `حدد ${expectedBreak} دقيقة راحة منفصلة عن ساعات العمل للعامل ${key}`,
-        );
+      if (!remainingBreaks(slots, committed))
+        throw new ScheduleError("CONFLICT", breakConflict(workDate, slots));
+      if (work >= required && expectedBreak > 0 && rest === 0)
+        throw new ScheduleError("CONFLICT", `حدد استراحة مدفوعة للعامل ${key} قبل الاعتماد`);
+      if (policy && book.ready && day.some(a => assignments.includes(a)))
+        await freezeBreakPlan(tx, day[0].workerId, workDate, plan, input.publishedBy);
       await syncScheduleExcess(tx, {
         workerId: day[0].workerId,
         workDate,

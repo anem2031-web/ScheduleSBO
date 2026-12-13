@@ -1,3 +1,4 @@
+import { navigationForUser } from "@shared/navigation";
 import { useEffect, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -165,6 +166,10 @@ export default function WorkerHub() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="secondary">{worker.status === "active" ? text("نشط", "Active", "فعال") : worker.status === "inactive" ? text("غير نشط", "Inactive", "غیر فعال") : worker.status === "on_leave" ? text("إجازة", "On leave", "چھٹی پر") : text("منتهي الخدمة", "Employment ended", "ملازمت ختم")}</Badge>
+              {user && navigationForUser(user).some(item=>item.key==="breaks")&&
+                <Button variant="outline" onClick={()=>navigate("/breaks?workerId="+workerId)}>
+                  {text("الاستراحات","Breaks","وقفے")}
+                </Button>}
               <WorkerArchiveAction
                 worker={worker}
                 variant="outline"

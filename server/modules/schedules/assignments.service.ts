@@ -2,7 +2,6 @@ import { createAuditLog } from "../../shared/audit";
 import {
   getEffectiveWorkerMinutesByDate,
   getEffectiveWorkerRestDaysByDate,
-  getEffectiveWorkerBreakMinutesByDate,
   getPolicyForDate,
 } from "../policies/policy-storage";
 import {
@@ -224,15 +223,8 @@ export async function createAssignment(input: {
   const endTime = tstr(template.endTime);
   const crossesMidnight = template.crossesMidnight;
   const policy = await getPolicyForDate(input.workDate);
-  const expectedBreak = policy
-    ? ((
-        await getEffectiveWorkerBreakMinutesByDate(
-          input.workerId,
-          [input.workDate],
-          settings?.breakMinutes ?? null,
-        )
-      ).get(input.workDate) ?? policy.rules.breakMinutes)
-    : 30;
+  // The daily allowance is checked under the worker lock in insertAssignment.
+  const expectedBreak = template.breakMinutes;
   const interval = {
     startTime,
     endTime,

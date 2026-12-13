@@ -126,6 +126,7 @@ export interface ShiftsBoardView {
     attendance: "ready" | "restricted" | "unavailable";
     overtime: "ready" | "restricted" | "unavailable";
     biometricMessage?: string;
+    policyUnavailable?: boolean;
   };
   updatedAtUtc: string;
 }

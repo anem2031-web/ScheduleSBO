@@ -476,9 +476,8 @@ describe("two-stage overtime approval", () => {
       id: 1,
       rules: { breakMinutes: 30 },
     } as any);
-    vi.mocked(getEffectiveWorkerBreakMinutesByDate).mockResolvedValue(
-      new Map([["2026-10-18", 45]]),
-    );
+    // A later policy change must not rewrite this previously approved break.
+    vi.mocked(getEffectiveWorkerBreakMinutesByDate).mockResolvedValue(new Map([["2026-10-18", 30]]));
     const created = mockDatabase(
       [custom],
       [
@@ -487,7 +486,6 @@ describe("two-stage overtime approval", () => {
         [center],
         [{ name: "مشرف الصباح" }],
         [{ status: "draft" }],
-        [{ breakMinutes: 45 }],
         [],
         [{ id: 1 }],
       ],
@@ -513,7 +511,6 @@ describe("two-stage overtime approval", () => {
         [sourceEvent],
         [custom],
         [{ id: 1, status: "published" }],
-        [{ breakMinutes: 45 }],
         [],
         [],
       ],
@@ -995,6 +992,23 @@ describe("actual destination and minimal permission scope", () => {
     permissions: ["overtime:read", "overtime:approve"],
     accessScope: { costCenterIds: [8] },
   };
+
+  it("reads only existing overtime for the Shifts page and intersects its scope", async () => {
+    const range = { fromDate: "2026-10-18", toDate: "2026-10-18" };
+    vi.mocked(getScopedWorkerIdsInRange).mockResolvedValue([21]);
+    const excluded = await listOvertime(scopedHR, range, { shiftWorkerIds: [22] });
+    expect(excluded.items).toEqual([]);
+    expect(getDb).not.toHaveBeenCalled();
+    reads([
+      [{ overtime: request, name: "عامل", employeeId: "W21", assignment, primaryBranch: "M" }],
+      [center], [{ id: 12, name: "مشرف" }], [sourceEvent],
+    ]);
+    const result = await listOvertime(scopedHR, range, { shiftWorkerIds: [21, 22] });
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({ workerId: 21, costCenterId: 8, totalMinutes: 60 });
+    expect(result.candidates).toEqual([]);
+    expect(evaluateWorkersForRange).not.toHaveBeenCalled();
+  });
 
   it("lists the actual destination for a shared worker instead of the primary center", async () => {
     reads([

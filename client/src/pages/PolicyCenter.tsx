@@ -1,3 +1,4 @@
+import { BreakPolicySettings } from "@/components/policies/BreakPolicySettings";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { DashboardLayout } from "@/components/DashboardLayout";
@@ -78,9 +79,9 @@ const policyDescriptions: {
   {
     title: ["الاستراحة والفوارق", "Breaks and differences", "وقفے اور فرق"],
     body: [
-      "تتبع الاستراحة المدفوعة الفترة المحددة في الجدول. تُراجع الثانية إداريًا. أخذ جزء منها يحسب استراحة كاملة، والعمل طوالها يخضع للتبرير واعتماد الإضافي.",
-      "Paid breaks belong to their scheduled shift. Administration reviews a second break. A partial break counts in full. Working through it requires overtime approval.",
-      "بااجرت وقفہ مقررہ شفٹ کے لیے ہے۔ دوسرے وقفے کا انتظامیہ جائزہ لے گی۔ جزوی وقفہ پورا شمار ہوگا اور پورے وقفے میں کام کی منظوری ضروری ہے۔",
+      "تتبع الاستراحة المدفوعة الفترة المحددة في الجدول. تحدد الشؤون الإدارية العدد والمدة لكل يوم. أخذ جزء منها يحسب استراحة كاملة، والعمل طوالها يخضع للتبرير واعتماد الإضافي.",
+      "Paid breaks belong to their scheduled shift. Administration sets the daily count and duration. A partial break counts in full. Working through it requires overtime approval.",
+      "بااجرت وقفہ مقررہ شفٹ کے لیے ہے۔ انتظامیہ روزانہ تعداد اور دورانیہ مقرر کرتی ہے۔ جزوی وقفہ پورا شمار ہوگا اور پورے وقفے میں کام کی منظوری ضروری ہے۔",
     ],
   },
   {
@@ -429,6 +430,7 @@ export default function PolicyCenter() {
           </p>
         ) : (
           <>
+            {query.data?.canManage && <BreakPolicySettings/>}
             {query.isLoading && (
               <p role="status" className="rounded-xl border p-5">
                 {text(

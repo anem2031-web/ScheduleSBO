@@ -19,14 +19,22 @@ const mocks = vi.hoisted(() => ({
   hours: vi.fn(),
   rest: vi.fn(),
   breaks: vi.fn(),
+  allowances: vi.fn(),
   queue: vi.fn(),
 }));
+vi.mock("../policies/break-plans", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../policies/break-plans")>();
+  return {...actual, readBreakBook: async () => actual.breakBook(mocks.allowances()??[], [], [], true)};
+});
 vi.mock("../../shared/db", () => ({ getDb: mocks.getDb }));
 vi.mock("../policies/policy-storage", () => ({
   getPolicyForDate: mocks.policy,
-  getEffectiveWorkerMinutesByDate: mocks.hours,
-  getEffectiveWorkerRestDaysByDate: mocks.rest,
-  getEffectiveWorkerBreakMinutesByDate: mocks.breaks,
+  getWorkerSettingsByDate: async (_db:unknown, profiles: {workerId:number;requiredMinutes:number;weeklyRestDay:number|null;breakMinutes:number|null}[], dates:string[]) =>
+    new Map(await Promise.all(profiles.map(async p=>[p.workerId,{
+      required:await mocks.hours(p.workerId, dates, p.requiredMinutes),
+      restDays:await mocks.rest(p.workerId, dates, p.weeklyRestDay),
+      breakOverrides:await mocks.breaks(p.workerId, dates, p.breakMinutes)
+    }] as const))),
   policyContentHash: (value: unknown) => JSON.stringify(value),
   queuePolicyAction: mocks.queue,
 }));
@@ -933,6 +941,20 @@ describe("effective policy enforcement in actual weekly saves", () => {
       ),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(fixture.tx.insert).not.toHaveBeenCalled();
+  });
+  it("serializes the daily break limit across two supervisors and saves after HR enables two",async()=>{
+    const target = {...cell(),intervals:[{startTime:"06:00",endTime:"10:00",breakMinutes:30}]};
+    const evening={id:99,periodId:30,workerId:7,supervisorId:93,status:"confirmed",workDate:target.workDate,
+      startTime:"17:00",endTime:"21:00",plannedMinutes:210,breakMinutes:30,crossesMidnight:false};
+    const submit=()=>saveWeeklyCells({id:12,role:"supervisor"},{weekStart:"2026-11-29",changes:[target]});
+    const blocked=prepare([target],[evening],[],undefined,settings,{breakMinutes:30});
+    await expect(submit()).rejects.toMatchObject({code:"CONFLICT",message:expect.stringContaining("استراحات")});
+    expect(blocked.tx.insert).not.toHaveBeenCalled();
+    mocks.allowances.mockReturnValueOnce([{id:1,scope:"organization",targetId:0,effectiveFrom:"2026-12-01",slots:[30,30],graceMinutes:5}]);
+    const allowed=prepare([target],[evening],[],undefined,settings,{breakMinutes:30});
+    const saved=writes(allowed.tx);
+    await expect(submit()).resolves.toMatchObject({savedCells:1});
+    expect(saved.find(s=>s.table==="shift_assignments")?.values).toMatchObject({supervisorId:12,breakMinutes:30,plannedMinutes:210});
   });
   it("permits multiple-day initial future-week preparation without administrative approval", async () => {
     const targets = [cell("2026-12-06"), cell("2026-12-07")],

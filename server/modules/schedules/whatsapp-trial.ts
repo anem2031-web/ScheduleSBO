@@ -161,7 +161,7 @@ async function renderEnglishWeeklyPreview(values: string[], workerName: string):
 export type WeeklyTemplateInput = {
   start: string;
   end: string;
-  rows: Array<{ date: string; from: string; to: string }>;
+  rows: Array<{ date: string; from: string; to: string; breakMinutes?:number }>;
   weeklyRestDay?: number | null;
   restDayByDate?: Record<string, number | null>;
   calendar?: Array<{ date: string; code: string; approved: boolean }>;
@@ -204,7 +204,9 @@ export function buildWeeklyTemplateValues(input: WeeklyTemplateInput): string[] 
     if (dayRows.length > 2) throw new Error(`قالب واتساب يدعم فترتين فقط؛ راجع جدول العامل بتاريخ ${date}`);
     const times = dayRows.map((row, index) => {
       const period = `FROM ${formatWhatsAppClock(row.from)} TO ${formatWhatsAppClock(row.to)}`;
-      return dayRows.length > 1 ? `الفترة ${index + 1}: ${period}` : period;
+      const line=dayRows.length > 1 ? `الفترة ${index + 1}: ${period}` : period;
+      if(row.breakMinutes==null)return line;
+      return line+(row.breakMinutes?` · استراحة ${row.breakMinutes} د`:" · بدون استراحة");
     });
     values.push(`${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}`, restWork ? `راحة أسبوعية — عمل إضافي: ${times[0]}` : absenceLabel ?? (times[0] || "لم يُحدد الدوام"), times[1] ?? "—");
   }
@@ -222,7 +224,15 @@ export function buildScheduleUpdates(previous: string[], current: string[]): str
     const [date, first, second] = current.slice(index, index + 3);
     if (date !== previous[index]) throw new Error("لا يمكن مقارنة أسبوعين مختلفين");
     if (first === "لم يُحدد الدوام") throw new Error("الجدول غير مكتمل؛ لا يمكن إرسال التعديل");
-    if (first === previous[index + 1] && second === previous[index + 2]) continue;
+    // A previously sent legacy shift has no break field. Don't send a change
+    // solely because the new renderer now includes a break annotation.
+    const withoutBreak=(v:string)=>v.replace(/ · (?:استراحة \d+ د|بدون استراحة)$/,"");
+    const same=(prev:string,line:string)=>prev===line||prev===withoutBreak(line);
+    if (same(previous[index+1],first) && same(previous[index+2],second)) continue;
+    if(withoutBreak(first)===withoutBreak(previous[index+1])&&withoutBreak(second)===withoutBreak(previous[index+2])){
+      updates.push([ARABIC_WEEKDAYS[day],date,"تعديل الاستراحة",first,second]);
+      continue;
+    }
     const type = Object.values(calendarLabels).includes(first) || first.startsWith("راحة أسبوعية — عمل إضافي:") ? "تغيير حالة الدوام" : "تغيير وقت الدوام";
     updates.push([ARABIC_WEEKDAYS[day], date, type, first, second]);
   }
@@ -360,7 +370,7 @@ async function prepareTrialForPublishedPeriod(periodId: number, requestedFormat:
   const start = dateKey(period.startDate), end = dateKey(period.endDate);
   // Do not send a legacy partial/multi-week period through a fixed seven-day template.
   buildWeeklyTemplateValues({ start, end, rows: [] });
-  const unique = new Map<number, { id: number; phone: string | null; name: string; nameEn: string | null; preferredLanguage: string; rows: Array<{ date: string; from: string; to: string }> }>();
+  const unique = new Map<number, { id: number; phone: string | null; name: string; nameEn: string | null; preferredLanguage: string; rows: Array<{ date: string; from: string; to: string; breakMinutes?:number }> }>();
   // Leave-only and incomplete workers have no assignment row. Start with active pilot
   // workers so they can be previewed and approved leave can still produce a full week.
   const pilotWorkers = await db.select({ id: workers.id, phone: workers.phoneNumber, name: workers.nameAr, nameEn: workers.nameEn, preferredLanguage: workers.preferredLanguage })
@@ -371,7 +381,7 @@ async function prepareTrialForPublishedPeriod(periodId: number, requestedFormat:
   }
   const ids = Array.from(unique.keys());
   const [rows, settings, calendarHistory, leaves] = ids.length ? await Promise.all([
-    db.select({ workerId: shiftAssignments.workerId, workDate: shiftAssignments.workDate, startTime: shiftAssignments.startTime, endTime: shiftAssignments.endTime })
+    db.select({ workerId: shiftAssignments.workerId, workDate: shiftAssignments.workDate, startTime: shiftAssignments.startTime, endTime: shiftAssignments.endTime, breakMinutes:shiftAssignments.breakMinutes })
       .from(shiftAssignments).where(and(eq(shiftAssignments.periodId, periodId), inArray(shiftAssignments.workerId, ids), inArray(shiftAssignments.status, [...ACTIVE_ASSIGNMENTS]))),
     db.select({ workerId: workerScheduleSettings.workerId, weeklyRestDay: workerScheduleSettings.weeklyRestDay })
       .from(workerScheduleSettings).where(inArray(workerScheduleSettings.workerId, ids)),
@@ -388,7 +398,7 @@ async function prepareTrialForPublishedPeriod(periodId: number, requestedFormat:
   const policyDays = Array.from({ length: 7 }, (_, index) => addCalendarDays(start, index));
   const allowRestWorkDates = ids.length ? (await Promise.all(policyDays.map(async (workDate) => await getPolicyForDate(workDate) ? workDate : null))).filter((workDate): workDate is string => workDate !== null) : [];
   const restDaysByWorker = new Map(await Promise.all(ids.map(async (workerId) => [workerId, await getEffectiveWorkerRestDaysByDate(workerId, policyDays, settings.find((setting) => setting.workerId === workerId)?.weeklyRestDay ?? null)] as const)));
-  for (const row of rows) unique.get(row.workerId)?.rows.push({ date: dateKey(row.workDate), from: row.startTime, to: row.endTime });
+  for (const row of rows) unique.get(row.workerId)?.rows.push({ date: dateKey(row.workDate), from: row.startTime, to: row.endTime, breakMinutes:row.breakMinutes });
   const recipients = Array.from(unique.values())
     .filter((item): item is typeof item & { phone: string } => !!item.phone && config.recipients.has(item.phone));
   const messages = recipients.map((item) => {

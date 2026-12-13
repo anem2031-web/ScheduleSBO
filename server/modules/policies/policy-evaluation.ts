@@ -1,3 +1,4 @@
+import { readBreakBook } from "./break-plans";
 import { and, eq, gte, inArray, isNotNull, lte } from "drizzle-orm";
 import {
   attendanceCorrections,
@@ -36,9 +37,8 @@ import {
 } from "./policy-engine";
 import {
   getPolicyForDate,
+  getWorkerSettingsByDate,
   getEffectiveWorkerMinutesByDate,
-  getEffectiveWorkerRestDaysByDate,
-  getEffectiveWorkerBreakMinutesByDate,
   type PolicyClient,
 } from "./policy-storage";
 
@@ -58,13 +58,28 @@ export async function evaluateWorkersForRange(
   toDate: string,
   now = Date.now(),
   previewRules?: PolicyRules,
+  // Same authorized workers and one-day margins as the Shifts board.
+  evidence?: {
+    records: Awaited<ReturnType<typeof listAttendanceForWorkers>>;
+    biometric: Awaited<ReturnType<typeof readShiftsBiometricEvidence>>;
+    attendanceAvailable: boolean;
+    planning?: {
+      people: Pick<typeof workers.$inferSelect, "id" | "employeeId">[];
+      policies: ReadonlyMap<string, PolicyDayEvaluation["policy"] | null>;
+      breakBook: Awaited<ReturnType<typeof readBreakBook>>;
+      effective: Awaited<ReturnType<typeof getWorkerSettingsByDate>>;
+      calendarHistory: { entry: typeof workerCalendar.$inferSelect; code: string }[];
+      absences: Awaited<ReturnType<typeof approvedAbsencesForWorkers>>;
+    };
+  },
 ) {
   const result = new Map<number, Map<string, PolicyDayEvaluation>>();
   if (!workerIds.length) return result;
   const days: string[] = [];
   for (let date = fromDate; date <= toDate; date = addCalendarDays(date, 1))
     days.push(date);
-  const policies = new Map(
+  const planning = previewRules ? undefined : evidence?.planning;
+  const policies = planning?.policies ?? new Map(
     await Promise.all(
       days.map(
         async (date) =>
@@ -99,8 +114,8 @@ export async function evaluateWorkersForRange(
     absences,
     approvedOvertime,
   ] = await Promise.all([
-    db.select().from(workers).where(inArray(workers.id, workerIds)),
-    db
+    planning?.people ?? db.select().from(workers).where(inArray(workers.id, workerIds)),
+    planning ? [] : db
       .select()
       .from(workerScheduleSettings)
       .where(inArray(workerScheduleSettings.workerId, workerIds)),
@@ -125,7 +140,7 @@ export async function evaluateWorkersForRange(
           ]),
         ),
       ),
-    db
+    planning?.calendarHistory ?? db
       .select({ entry: workerCalendar, code: dayTypes.code })
       .from(workerCalendar)
       .innerJoin(dayTypes, eq(dayTypes.id, workerCalendar.dayTypeId))
@@ -136,17 +151,17 @@ export async function evaluateWorkersForRange(
           lte(workerCalendar.date, new Date(`${toDate}T00:00:00Z`)),
         ),
       ),
-    listAttendanceForWorkers(
+    evidence?.records ?? listAttendanceForWorkers(
       workerIds,
       addCalendarDays(fromDate, -1),
       addCalendarDays(toDate, 1),
     ),
-    readShiftsBiometricEvidence(
+    evidence?.biometric ?? readShiftsBiometricEvidence(
       workerIds,
       addCalendarDays(fromDate, -1),
       addCalendarDays(toDate, 1),
     ),
-    approvedAbsencesForWorkers(workerIds, fromDate, toDate),
+    planning?.absences ?? approvedAbsencesForWorkers(workerIds, fromDate, toDate),
     db
       .select({
         workerId: overtimes.workerId,
@@ -181,23 +196,27 @@ export async function evaluateWorkersForRange(
     : [];
   const corrected = new Set(corrections.map((row) => row.attendanceId));
   const linked = new Set(biometric.linkedEmployeeIds);
+  const settingsById = new Map(settings.map((row) => [row.workerId, row]));
+  const effective = planning?.effective ?? await getWorkerSettingsByDate(
+    db,
+    people.map((person) => {
+      const setting = settingsById.get(person.id);
+      return {
+        workerId: person.id,
+        requiredMinutes: Math.round(Number(setting?.requiredHoursPerDay ?? 0) * 60),
+        weeklyRestDay: setting?.weeklyRestDay ?? null,
+        breakMinutes: setting?.breakMinutes ?? null,
+      };
+    }),
+    days,
+  );
+  const breakBook = previewRules ? undefined : planning?.breakBook ?? await readBreakBook(db,workerIds,fromDate,toDate);
   for (const person of people) {
-    const setting = settings.find((row) => row.workerId === person.id);
-    const required = await getEffectiveWorkerMinutesByDate(
-      person.id,
-      days,
-      Math.round(Number(setting?.requiredHoursPerDay ?? 0) * 60),
-    );
-    const restDays = await getEffectiveWorkerRestDaysByDate(
-      person.id,
-      days,
-      setting?.weeklyRestDay ?? null,
-    );
-    const breakOverrides = await getEffectiveWorkerBreakMinutesByDate(
-      person.id,
-      days,
-      setting?.breakMinutes ?? null,
-    );
+    const { required, restDays, breakOverrides } = effective.get(person.id)!;
+    const plans = new Map(days.map(day => {
+      const policy = policies.get(day);
+      return [day, policy && breakBook?.plan(person.id,day,breakOverrides.get(day),policy.rules)] as const;
+    }));
     const workerRules = new Map(
       days.flatMap((day) => {
         const policy = policies.get(day);
@@ -207,8 +226,9 @@ export async function evaluateWorkersForRange(
                 day,
                 {
                   ...policy.rules,
-                  breakMinutes:
-                    breakOverrides.get(day) ?? policy.rules.breakMinutes,
+                  breakGraceMinutes: plans.get(day)?.graceMinutes ?? policy.rules.breakGraceMinutes,
+                  breakMinutes: plans.get(day) ? plans.get(day)!.slots[0] ?? 0
+                    : breakOverrides.get(day) ?? policy.rules.breakMinutes,
                 },
               ] as const,
             ]
@@ -269,7 +289,7 @@ export async function evaluateWorkersForRange(
           biometric.state === "ready" && linked.has(person.employeeId),
         biometricAvailable:
           biometric.state === "ready" || biometric.state === "partial",
-        attendanceAvailable: true,
+        attendanceAvailable: evidence?.attendanceAvailable ?? true,
         takeoverByDate,
       },
     );
@@ -358,6 +378,7 @@ export async function evaluateWorkersForRange(
           )
           .map((row) => row.id),
         rules: workerRules.get(date)!,
+        breakSlots: plans.get(date)?.slots,
         restDay: policyCalendarRest(
           date,
           restDays.get(date),
@@ -369,7 +390,7 @@ export async function evaluateWorkersForRange(
           biometric.state === "ready" && linked.has(person.employeeId),
         biometricAvailable:
           biometric.state === "ready" || biometric.state === "partial",
-        attendanceAvailable: true,
+        attendanceAvailable: evidence?.attendanceAvailable ?? true,
       };
       const dayResult = calculatePolicyDay(input);
       if (

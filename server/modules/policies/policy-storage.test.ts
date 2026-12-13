@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { getTableName } from "drizzle-orm";
 import { DEFAULT_POLICY_RULES } from "../../../shared/work-policy";
+import { getWorkerSettingsByDate } from "./policy-storage";
 import { getEffectiveWorkerBreakMinutesByDate,getEffectiveWorkerMinutes, getEffectiveWorkerMinutesByDate, getEffectiveWorkerRestDaysByDate, getPolicyForDate, policyContentHash, recordEvaluation, recordWorkerHoursChange,workerPolicyHoursState } from "./policy-storage";
 import { explainPolicyReview, loadPolicyState, resolvePolicyReview } from "./policies.service";
 
@@ -65,6 +66,24 @@ describe("Effective policy and required-hour storage", () => {
     db.select = () => { if (reads++ === 0) throw Object.assign(new Error("missing"), { code: "ER_NO_SUCH_TABLE" }); return original(); };
     mocks.db = db;
     await expect(getEffectiveWorkerMinutes(12, day, 540)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+  it("uses one query across workers, respects same-day revisions, explicit nulls and zero breaks", async () => {
+    const db = fakeDb([[
+      { workerId: 12, effectiveFrom: "2026-12-04", requiredMinutes: 480, weeklyRestDay: 2, breakMinutes: 15 },
+      { workerId: 12, effectiveFrom: "2026-12-04", requiredMinutes: 510, weeklyRestDay: null, breakMinutes: 0 },
+      { workerId: 13, effectiveFrom: "2026-12-01", requiredMinutes: 420, weeklyRestDay: 0, breakMinutes: null },
+    ]]);
+    const defaults = [12, 13, 14].map(workerId => ({
+      workerId, requiredMinutes: 540, weeklyRestDay: 5, breakMinutes: 30,
+    }));
+    const rows = await getWorkerSettingsByDate(db, defaults, ["2026-12-04", "2026-12-03"]);
+    expect(db.select).toHaveBeenCalledTimes(1);
+    expect([...rows.get(12)!.required.values()]).toEqual([540, 510]);
+    expect([...rows.get(12)!.restDays.values()]).toEqual([5, null]);
+    expect([...rows.get(12)!.breakOverrides.values()]).toEqual([30, 0]);
+    expect([...rows.get(13)!.breakOverrides.values()]).toEqual([null, null]);
+    expect([...rows.get(13)!.restDays.values()]).toEqual([0, 0]);
+    expect([...rows.get(14)!.required.values()]).toEqual([540, 540]);
   });
   it("resolves each day from its historical hours, including a later revision for the same future date", async () => {
     mocks.db = fakeDb([[{ id: 1, effectiveFrom: "1000-01-01", requiredMinutes: 540 }, { id: 2, effectiveFrom: "2026-12-04", requiredMinutes: 480 }, { id: 3, effectiveFrom: "2026-12-04", requiredMinutes: 510 }]]);
@@ -157,6 +176,17 @@ describe("Evaluation evidence and review lifecycle", () => {
     const result = await recordEvaluation({ workerId: 12, workDate: day, policyVersionId: 1, input: { now: 99, periods: [] }, result: { issues: [issue] } });
     expect(result.evaluationId).toBe("same-snapshot");
     expect(mocks.db.writes).toEqual([]);
+  });
+  it("does not withdraw a break case during a biometric outage, but accepts a verified correction", async () => {
+    for (const available of [false,true]) {
+      const current=review({kind:"break_excess",periodId:1,status:"awaiting_settlement"});
+      mocks.db=fakeDb([[{id:12}],[],[current]]);
+      await recordEvaluation({workerId:12,workDate:day,policyVersionId:1,
+        input:{periods:[{id:1}],biometricComplete:available,biometricAvailable:available},result:{issues:[]}});
+      const changes=mocks.db.writes.filter((w:any)=>w.table==="work_policy_reviews");
+      expect(changes).toHaveLength(available?1:0);
+      if(available) expect(changes[0].values.status).toBe("withdrawn");
+    }
   });
   it("keeps fractional-minute evidence and opens a missing-punch review directly for HR", async () => {
     mocks.db = fakeDb([[{ id: 12 }], [], []]);

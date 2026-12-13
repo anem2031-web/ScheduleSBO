@@ -53,7 +53,8 @@ import {
   advanceScheduledStart,
   scheduleEditProblem,
 } from "@shared/policy-scheduling";
-import { assertPolicyOperationalInterval } from "@shared/work-policy";
+import { allowedIntervalBreak, remainingBreaks } from "@shared/paid-breaks";
+import { deriveMorningTakeover, assertPolicyOperationalInterval } from "@shared/work-policy";
 import { workspaceEntry } from "@/lib/workspace-entry";
 export type { BoardWorker, BoardAssignment } from "./weekly-board-model";
 import type { BoardWorker, BoardAssignment } from "./weekly-board-model";
@@ -225,6 +226,8 @@ export function WeeklyBoard() {
       );
       utils.schedules.getWeeklyBoard.invalidate();
       utils.schedules.getWeeklyBoardPage.invalidate();
+      void utils.policies.breakReport.invalidate();
+      void utils.shifts.board.invalidate();
       utils.schedules.getWeeklyBoardExport.invalidate();
       utils.schedules.listPeriods.invalidate();
       utils.schedules.getPublishedWhatsAppTrialPreview.invalidate();
@@ -253,6 +256,22 @@ export function WeeklyBoard() {
     editorPolicyActive || !!editingWorker?.policyControlsActive;
   const editorBreakMinutes =
     (editor && editingWorker?.policyBreakMinutesByDate?.[editor.date]) ?? 30;
+  const slotsFor = (worker:BoardWorker, day:string) => worker.policyBreakSlotsByDate?.[day] ??
+    [worker.policyBreakMinutesByDate?.[day] ?? 30].filter(Boolean);
+  const editorSlots = editor && editingWorker ? slotsFor(editingWorker,editor.date) : [editorBreakMinutes];
+  const otherPeriods = (workerId:number, date:string) => (data?.assignments??[]).filter(
+    a=>a.workerId===workerId && a.workDate===date && a.supervisorId!==ownerId);
+  const fits = (worker:BoardWorker, date:string, periods:DirectInterval[]) => {
+    const slots=slotsFor(worker,date);
+    const plans=[...otherPeriods(worker.id,date),...periods.map((p,i)=>({...p,id:-1-i}))];
+    const required=worker.requiredMinutesByDate?.[date]??worker.requiredDailyMinutes;
+    const backup=worker.policyActiveDates?.includes(date) && required && !workerRestLabel(worker,date)
+      ? deriveMorningTakeover(plans,required,slots[0]??0)?.backupEveningPeriodIds : undefined;
+    return !!remainingBreaks(slots,plans.filter(p=>!backup?.includes(p.id)));
+  };
+  const availableFor = (index:number) => [...new Set(editorSlots)].filter(minutes=>
+    editor && editingWorker && fits(editingWorker,editor.date,editor.intervals.map(
+      (p,i)=>i===index?{...p,breakMinutes:minutes}:p)));
   const today = riyadhToday();
   const model = useRosterModel(
     visibleWorkers,
@@ -276,6 +295,8 @@ export function WeeklyBoard() {
         `حُفظ ${report.savedCells} يوم عمل. أُرسل إشعار إلى ${report.notifiedSupervisors} من المشرفين المرتبطين.`,
       );
       utils.schedules.getWeeklyBoard.invalidate();
+      void utils.policies.breakReport.invalidate();
+      void utils.shifts.board.invalidate();
       utils.schedules.getWeeklyBoardPage.invalidate(undefined, {
         refetchType: "none",
       });
@@ -389,7 +410,7 @@ export function WeeklyBoard() {
     try {
       editor.intervals.forEach((interval) =>
         editorPolicyActive
-          ? assertPolicyOperationalInterval(interval, editorBreakMinutes)
+          ? assertPolicyOperationalInterval(interval, allowedIntervalBreak(editorSlots,interval.breakMinutes))
           : assertOperationalInterval(interval),
       );
     } catch (err) {
@@ -427,6 +448,10 @@ export function WeeklyBoard() {
           skipped++;
           continue;
         }
+        if(!fits(worker,date,editor.intervals)){
+          setError(text("تجاوزت الاستراحات الحد المسموح للعامل يوم ","Daily break limit exceeded on ","روزانہ وقفے کی حد سے تجاوز ") + date);
+          return;
+        }
         changes[cellKey(workerId, date)] = {
           workerId,
           workDate: date,
@@ -463,6 +488,10 @@ export function WeeklyBoard() {
               a.workDate === addCalendarDays(date, -7) &&
               a.supervisorId === ownerId,
           );
+          if (source.length && !fits(worker,date,source.map(directPeriod))) {
+            setError(text("تعذر نسخ الاستراحات. راجع المدة والفترة يوم ","Review break allocation before copying ","نقل سے پہلے وقفے کا جائزہ لیں ") + date);
+            return;
+          }
           if (source.length)
             changes[cellKey(worker.id, date)] = {
               workerId: worker.id,
@@ -1481,9 +1510,9 @@ export function WeeklyBoard() {
           </div>
           <p className="text-xs leading-6 text-muted-foreground">
             {text(
-              "الأوقات المعروضة حضور مخطط، والرصيد يحسب العمل بعد استبعاد الراحة المحددة لكل فترة. مجموع الراحة اليومية نصف ساعة. تعديل أسبوع معتمد يعيده مسودة إلى حين إعادة اعتماده. الزيادة المخططة والفعلية تحتاجان مراجعة المشرف واعتماد الشؤون الإدارية، وتبقى البصمة الفعلية محفوظة. تُستخدم جهة العامل المعتادة تلقائيًا، ويمكن تحديد موقع ومهمة مختلفين لكل فترة من إعداد مكان العمل والمهمة.",
-              "The displayed times are planned attendance. Work balances exclude each shift's break. Total daily break is half an hour. Editing an approved week returns it to draft until reapproved. Planned and actual overtime require supervisor review and administration approval; actual clock records remain saved. The worker's usual workplace is used unless a different location or task is selected.",
-              "دکھائے گئے اوقات منصوبہ بند حاضری ہیں۔ کام کے اوقات میں ہر شفٹ کا وقفہ شامل نہیں۔ روزانہ کل وقفہ آدھا گھنٹہ ہے۔ منظور شدہ ہفتے میں ترمیم سے وہ دوبارہ منظوری تک مسودہ بن جاتا ہے۔ منصوبہ بند اور حقیقی اضافی وقت کے لیے سپروائزر کا جائزہ اور انتظامیہ کی منظوری ضروری ہے؛ اصل حاضری محفوظ رہتی ہے۔ مختلف مقام یا کام منتخب نہ ہو تو کارکن کی معمول کی جگہ استعمال ہوتی ہے۔",
+              "الأوقات المعروضة حضور مخطط، والرصيد يحسب العمل بعد استبعاد الراحة المحددة لكل فترة. تتبع الاستراحة المدفوعة الفترة المحددة وتطبق حدود العامل عبر جميع المشرفين. تعديل أسبوع معتمد يعيده مسودة إلى حين إعادة اعتماده. الزيادة المخططة والفعلية تحتاجان مراجعة المشرف واعتماد الشؤون الإدارية، وتبقى البصمة الفعلية محفوظة. تُستخدم جهة العامل المعتادة تلقائيًا، ويمكن تحديد موقع ومهمة مختلفين لكل فترة من إعداد مكان العمل والمهمة.",
+              "The displayed times are planned attendance. Work balances exclude each shift's break. Paid breaks follow the assigned period and share a daily limit across supervisors. Editing an approved week returns it to draft until reapproved. Planned and actual overtime require supervisor review and administration approval; actual clock records remain saved. The worker's usual workplace is used unless a different location or task is selected.",
+              "دکھائے گئے اوقات منصوبہ بند حاضری ہیں۔ کام کے اوقات میں ہر شفٹ کا وقفہ شامل نہیں۔ تمام نگرانوں پر ایک ہی یومیہ حد لاگو ہوتی ہے۔ منظور شدہ ہفتے میں ترمیم سے وہ دوبارہ منظوری تک مسودہ بن جاتا ہے۔ منصوبہ بند اور حقیقی اضافی وقت کے لیے سپروائزر کا جائزہ اور انتظامیہ کی منظوری ضروری ہے؛ اصل حاضری محفوظ رہتی ہے۔ مختلف مقام یا کام منتخب نہ ہو تو کارکن کی معمول کی جگہ استعمال ہوتی ہے۔",
             )}
           </p>
         </>
@@ -1679,15 +1708,11 @@ export function WeeklyBoard() {
                       <option value={0}>
                         {text("بدون", "None", "کوئی نہیں")}
                       </option>
-                      <option value={editorBreakMinutes}>
-                        {text(
-                          `${editorBreakMinutes} دقيقة`,
-                          `${editorBreakMinutes} minutes`,
-                          `${editorBreakMinutes} منٹ`,
-                        )}
-                      </option>
+                      {availableFor(i).map(minutes=><option key={minutes} value={minutes}>
+                        {minutes} {text("دقيقة", "minutes","منٹ")}
+                      </option>)}
                       {!!interval.breakMinutes &&
-                        interval.breakMinutes !== editorBreakMinutes && (
+                        !availableFor(i).includes(interval.breakMinutes) && (
                           <option value={interval.breakMinutes}>
                             {text(
                               `${interval.breakMinutes} دقيقة — مسجل سابقًا`,
@@ -1697,9 +1722,11 @@ export function WeeklyBoard() {
                           </option>
                         )}
                     </select>
-                    {!!interval.breakMinutes && <p className="text-xs text-muted-foreground">
-                      {text("الاستراحة الثانية في اليوم تُراجع إداريًا", "A second break requires administrative review", "دوسرے وقفے کے لیے انتظامی جائزہ ضروری ہے")}
-                    </p>}
+                    <p className="text-xs text-muted-foreground">
+                      {text("حد اليوم لكل المشرفين","Daily allowance across supervisors","تمام نگرانوں کے لیے یومیہ وقفہ")} {editorSlots.join(" + ") || "0"} {text("دقيقة","min","منٹ")}
+                      {editor && otherPeriods(editor.workerId,editor.date).filter(a=>a.breakMinutes && !a.takeoverBackup).map(a=>
+                        <span className="block" key={a.id}>{a.supervisorName} · {a.startTime.slice(0,5)} · {a.breakMinutes} {text("دقيقة","min","منٹ")}</span>)}
+                    </p>
                   </div>
                   <Button
                     size="icon"

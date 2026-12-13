@@ -11,13 +11,13 @@ import { getOperationalShiftsPage } from "../schedules/schedules.read-model";
 import {
   listAttendanceForWorkers,
   readShiftsBiometricEvidence,
+  type ShiftsBiometricEvidence,
 } from "../attendance/attendance.read-model";
 import { readShiftsOvertime } from "../overtime/overtime.read-model";
 import { hasPermission, ATTENDANCE_READ } from "../../shared/rbac";
 import { matchShiftAttendance } from "./shift-attendance.rules";
 import { evaluateWorkersForRange } from "../policies/policy-evaluation";
 import { policyCalendarRest } from "../../../shared/policy-scheduling";
-import { getEffectiveWorkerRestDaysByDate } from "../policies/policy-storage";
 
 export type ShiftsActor = Parameters<typeof getOperationalShiftsPage>[0];
 export class ShiftsAccessError extends Error {
@@ -46,6 +46,29 @@ const dependencies = {
   overtime: readShiftsOvertime,
   now: () => Date.now(),
 };
+
+// A slow optional read must not hide the authorized schedule. The biometric
+// reader has its own 8s deadline and can keep its progressive cursor.
+async function readSource<T>(
+  name: string,
+  read: () => Promise<T>,
+  timeoutMs = 9_000,
+): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+      }),
+    ]);
+  } catch {
+    console.warn("[shifts.board] source unavailable", name);
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Integrates existing authorized read models; it never writes attendance, leave or overtime. */
 export async function getShiftsBoard(
@@ -91,71 +114,46 @@ export async function getShiftsBoard(
     now = deps.now();
   const attendanceAllowed = hasPermission(actor, ATTENDANCE_READ),
     overtimeAllowed = hasPermission(actor, "overtime:read");
-  let attendanceState: ShiftsBoardView["sources"]["attendance"] =
-    attendanceAllowed ? "ready" : "restricted";
-  let overtimeState: ShiftsBoardView["sources"]["overtime"] = overtimeAllowed
-    ? "ready"
-    : "restricted";
-  const [records, biometric, overtimes] = await Promise.all([
-    attendanceAllowed
-      ? deps
-          .attendance(
-            ids,
-            addCalendarDays(board.weekStart, -1),
-            addCalendarDays(board.weekEnd, 1),
-          )
-          .catch(() => {
-            attendanceState = "unavailable";
-            return [];
-          })
+  const from = addCalendarDays(board.weekStart, -1);
+  const to = addCalendarDays(board.weekEnd, 1);
+  const [attendanceRowsForPage, biometricResult, overtimeRows] = await Promise.all([
+    attendanceAllowed && ids.length
+      ? readSource("attendance", () => deps.attendance(ids, from, to))
       : [],
-    attendanceAllowed
-      ? deps.biometric(
-          ids,
-          addCalendarDays(board.weekStart, -1),
-          addCalendarDays(board.weekEnd, 1),
-        )
-      : Promise.resolve({
-          state: "restricted" as const,
-          items: [],
-          linkedEmployeeIds: [],
-        }),
-    overtimeAllowed
-      ? deps.overtime(actor, ids, board.weekStart, board.weekEnd).catch(() => {
-          overtimeState = "unavailable";
-          return [];
-        })
+    attendanceAllowed && ids.length
+      ? readSource("biometric", () => deps.biometric(ids, from, to))
+      : undefined,
+    overtimeAllowed && ids.length
+      ? readSource("overtime", () => deps.overtime(actor, ids, board.weekStart, board.weekEnd))
       : [],
   ]);
+  const attendanceState = !attendanceAllowed ? "restricted"
+    : attendanceRowsForPage ? "ready" : "unavailable";
+  const overtimeState = !overtimeAllowed ? "restricted"
+    : overtimeRows ? "ready" : "unavailable";
+  const records = attendanceRowsForPage ?? [];
+  const overtimes = overtimeRows ?? [];
+  const evidence: ShiftsBiometricEvidence = biometricResult ?? {
+    state: ids.length ? "unavailable" : "ready",
+    items: [],
+    linkedEmployeeIds: [],
+  };
+  const biometric = attendanceAllowed ? evidence : {
+    state: "restricted" as const, items: [], linkedEmployeeIds: [],
+  };
   const linked = new Set(biometric.linkedEmployeeIds),
     counts = new Map<string, number>();
-  const policyEvaluations = attendanceAllowed
-    ? await evaluateWorkersForRange(ids, board.weekStart, board.weekEnd, now)
+  const policyEvaluations = attendanceAllowed && ids.length
+    ? await readSource("policy", () => evaluateWorkersForRange(
+        ids, board.weekStart, board.weekEnd, now, undefined,
+        {
+          records,
+          biometric: evidence,
+          attendanceAvailable: attendanceState === "ready",
+          planning: board.evaluationInputs,
+        },
+      ), 4_000)
     : new Map();
-  const selectedDates = Array.from({ length: 7 }, (_, i) =>
-    addCalendarDays(board.weekStart, i),
-  );
-  const restVersions = new Map(
-    await Promise.all(
-      board.workers.map(async (worker) => {
-        const dates = (
-          worker as typeof worker & {
-            weeklyRestDaysByDate?: Record<string, number | null>;
-          }
-        ).weeklyRestDaysByDate;
-        return [
-          worker.id,
-          dates
-            ? new Map(Object.entries(dates))
-            : await getEffectiveWorkerRestDaysByDate(
-                worker.id,
-                selectedDates,
-                worker.weeklyRestDay,
-              ),
-        ] as const;
-      }),
-    ),
-  );
   for (const worker of board.workers)
     counts.set(worker.employeeId, (counts.get(worker.employeeId) ?? 0) + 1);
   const centerId = selectedCenter?.id;
@@ -216,7 +214,7 @@ export async function getShiftsBoard(
       const days: ShiftDayView[] = Array.from({ length: 7 }, (_, index) => {
         const date = addCalendarDays(board.weekStart, index),
           calendar = worker.calendar.find((item) => item.date === date);
-        const evaluated = policyEvaluations.get(worker.id)?.get(date);
+        const evaluated = policyEvaluations?.get(worker.id)?.get(date);
         const code = calendar?.code?.toUpperCase() ?? null;
         const allPeriods = board.assignments.filter(
           (period) => period.workerId === worker.id && period.workDate === date,
@@ -291,7 +289,9 @@ export async function getShiftsBoard(
                 ? unknown("attendance_out_of_scope")
                 : counts.get(worker.employeeId) !== 1
                   ? unknown("ambiguous_worker_identity")
-                  : (evaluated?.result.periods.find(
+                  : !policyEvaluations
+                    ? unknown("policy_unavailable")
+                    : (evaluated?.result.periods.find(
                       (row: { id: number }) => row.id === period.id,
                     ) ??
                     match.periods.get(period.id) ??
@@ -343,7 +343,9 @@ export async function getShiftsBoard(
                   : "leave"
               : policyCalendarRest(
                     date,
-                    restVersions.get(worker.id)?.get(date),
+                    worker.weeklyRestDaysByDate?.[date] === undefined
+                      ? worker.weeklyRestDay
+                      : worker.weeklyRestDaysByDate[date],
                     code,
                   )
                 ? "weekly_rest"
@@ -405,6 +407,7 @@ export async function getShiftsBoard(
       };
     }),
     sources: {
+      ...(policyEvaluations ? {} : { policyUnavailable: true }),
       biometric: biometric.state,
       attendance: attendanceState,
       overtime: overtimeState,

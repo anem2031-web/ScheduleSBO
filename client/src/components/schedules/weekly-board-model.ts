@@ -1,3 +1,4 @@
+import { allowedIntervalBreak } from "@shared/paid-breaks";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../../server/routers";
 import {
@@ -57,6 +58,7 @@ type CellSource = {
   policyActive: boolean;
   editPolicyActive: boolean;
   allowedBreakMinutes: number;
+  breakSlots: number[];
   allowRestWork: boolean;
   signature: string;
 };
@@ -128,6 +130,7 @@ function indexRosterPage({
             !!worker.policyControlsActive || policyActive;
           const allowedBreakMinutes =
             worker.policyBreakMinutesByDate?.[date] ?? 30;
+          const breakSlots = worker.policyBreakSlotsByDate?.[date] ?? [allowedBreakMinutes];
           const allowRestWork =
             policyActive &&
             policyCalendarRest(
@@ -145,6 +148,7 @@ function indexRosterPage({
             policyActive,
             editPolicyActive,
             allowedBreakMinutes,
+            breakSlots,
             worker.costCenterId,
             worker.locationId,
             worker.departmentId,
@@ -190,6 +194,7 @@ function indexRosterPage({
               policyActive,
               editPolicyActive,
               allowedBreakMinutes,
+              breakSlots,
               allowRestWork,
               signature,
             },
@@ -214,6 +219,7 @@ function calculateCell(
     policyActive,
     editPolicyActive,
     allowedBreakMinutes,
+    breakSlots,
     allowRestWork,
   } = source;
   const mine: DirectInterval[] =
@@ -261,7 +267,7 @@ function calculateCell(
             : Math.max(
                 0,
                 (policyActive
-                  ? policyIntervalWorkMinutes(interval, allowedBreakMinutes)
+                  ? policyIntervalWorkMinutes(interval, allowedIntervalBreak(breakSlots, interval.breakMinutes))
                   : intervalWorkMinutes(interval)) -
                   (policyActive
                     ? 0

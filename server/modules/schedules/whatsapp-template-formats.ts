@@ -3,6 +3,7 @@ export type ScheduleMessageLanguage = "ar" | "en";
 export type ScheduleMessageOptions = { language: ScheduleMessageLanguage; format: ScheduleMessageFormat; workerName: string };
 
 const englishLabels: Record<string, string> = {
+  "تعديل الاستراحة":"Break changed",
   "إجازة أسبوعية": "Weekly day off", "إجازة سنوية": "Annual leave", "إجازة مرضية": "Sick leave",
   "إجازة رسمية": "Public holiday", "إجازة معتمدة": "Approved leave", "إجازة طارئة": "Emergency leave",
   "لم يُحدد الدوام": "Schedule not set", "تغيير حالة الدوام": "Schedule status changed", "تغيير وقت الدوام": "Working hours changed",
@@ -13,7 +14,11 @@ export const englishWeekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thu
 
 /** Keep stored snapshots language-neutral in practice: the existing Arabic values remain canonical. */
 export function englishScheduleValue(value: string): string {
-  return englishLabels[value] ?? value.replace(/^الفترة ([12]):/, "SHIFT $1:");
+  if(englishLabels[value])return englishLabels[value];
+  const line=value.replace(/^راحة أسبوعية — عمل إضافي: /,"OT: ").replace(/الفترة ([12]):/, "SHIFT $1:");
+  if(!line.includes("استراحة"))return line;
+  return line.replace(/FROM (\d\d:\d\d [AP]M) TO (\d\d:\d\d [AP]M)/,"$1–$2")
+    .replace(" · بدون استراحة"," · No break").replace(/ · استراحة (\d+) د/," · Break $1m");
 }
 
 export function englishScheduleValues(values: string[]): string[] {

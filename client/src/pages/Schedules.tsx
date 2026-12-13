@@ -192,7 +192,12 @@ function PeriodsTab({
   const [endDate, setEndDate] = useState("");
   const [formError, setFormError] = useState("");
 
-  const invalidate = () => utils.schedules.listPeriods.invalidate();
+  const invalidate = () => {
+    void utils.policies.breakReport.invalidate();
+    void utils.shifts.board.invalidate();
+    void utils.schedules.getWeeklyBoardPage.invalidate();
+    return utils.schedules.listPeriods.invalidate();
+  };
 
   const createMutation = trpc.schedules.createPeriod.useMutation({
     onSuccess: () => {
@@ -727,7 +732,12 @@ function AssignmentsTab({ canCreate }: { canCreate: boolean }) {
   const [workDate, setWorkDate] = useState("");
   const [formError, setFormError] = useState("");
 
-  const invalidate = () => utils.schedules.listAssignments.invalidate();
+  const invalidate = () => {
+    void utils.policies.breakReport.invalidate();
+    void utils.shifts.board.invalidate();
+    void utils.schedules.getWeeklyBoardPage.invalidate();
+    return utils.schedules.listAssignments.invalidate();
+  };
 
   const createMutation = trpc.schedules.createAssignment.useMutation({
     onSuccess: () => {

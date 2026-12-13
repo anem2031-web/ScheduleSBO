@@ -1,3 +1,4 @@
+import { readBreakBook } from "../policies/break-plans";
 import { TRPCError } from "@trpc/server";
 import {
   and,
@@ -51,9 +52,7 @@ import {
 import { enrichAnnualLeaveCalendar } from "../leaves/annual-leave-display";
 import { alias } from "drizzle-orm/mysql-core";
 import {
-  getEffectiveWorkerMinutesByDate,
-  getEffectiveWorkerRestDaysByDate,
-  getEffectiveWorkerBreakMinutesByDate,
+  getWorkerSettingsByDate,
   getPolicyForDate,
 } from "../policies/policy-storage";
 import { operationalDate } from "../../../shared/operational-day";
@@ -631,60 +630,35 @@ async function loadWeeklyBoard(
     !!(datedPolicies.has(today)
       ? datedPolicies.get(today)
       : await getPolicyForDate(today));
-  const breakMinutesByWorker = new Map(
-    await Promise.all(
-      selectedWorkers.map(async ({ worker, settings }) => {
-        const overrides = await getEffectiveWorkerBreakMinutesByDate(
-          worker.id,
-          policyDates,
-          settings?.breakMinutes ?? null,
-        );
-        return [
-          worker.id,
-          Object.fromEntries(
-            policyActiveDates.map((day) => [
-              day,
-              overrides.get(day) ?? datedPolicies.get(day)!.rules.breakMinutes,
-            ]),
-          ),
-        ] as const;
-      }),
-    ),
+  const settingsByWorker = await getWorkerSettingsByDate(
+    db,
+    selectedWorkers.map(({ worker, settings }) => ({
+      workerId: worker.id,
+      requiredMinutes: Math.round(Number(settings?.requiredHoursPerDay ?? 0) * 60),
+      weeklyRestDay: settings?.weeklyRestDay ?? null,
+      breakMinutes: settings?.breakMinutes ?? null,
+    })),
+    policyDates,
   );
-  const requiredByWorker = new Map(
-    await Promise.all(
-      selectedWorkers
-        .filter(({ settings }) => !!settings)
-        .map(
-          async ({ worker, settings }) =>
-            [
-              worker.id,
-              await getEffectiveWorkerMinutesByDate(
-                worker.id,
-                policyDates,
-                Math.round(Number(settings!.requiredHoursPerDay) * 60),
-              ),
-            ] as const,
-        ),
-    ),
-  );
-  const restDaysByWorker = new Map(
-    await Promise.all(
-      selectedWorkers
-        .filter(({ settings }) => !!settings)
-        .map(
-          async ({ worker, settings }) =>
-            [
-              worker.id,
-              await getEffectiveWorkerRestDaysByDate(
-                worker.id,
-                policyDates,
-                settings!.weeklyRestDay,
-              ),
-            ] as const,
-        ),
-    ),
-  );
+  const breakBook = await readBreakBook(db, ids, weekStart, weekEnd);
+  const slotsByWorker = new Map<number, Record<string, number[]>>();
+  const requiredByWorker = new Map<number, Map<string, number>>();
+  const restDaysByWorker = new Map<number, Map<string, number | null>>();
+  const breakMinutesByWorker = new Map<number, Record<string, number>>();
+  for (const { worker, settings } of selectedWorkers) {
+    const { required, restDays, breakOverrides } = settingsByWorker.get(worker.id)!;
+    if (settings) {
+      requiredByWorker.set(worker.id, required);
+      restDaysByWorker.set(worker.id, restDays);
+    }
+    const slots = Object.fromEntries(policyActiveDates.map(day => [
+      day, breakBook.plan(worker.id,day,breakOverrides.get(day),datedPolicies.get(day)!.rules).slots,
+    ]));
+    slotsByWorker.set(worker.id, slots);
+    breakMinutesByWorker.set(worker.id, Object.fromEntries(
+      policyActiveDates.map(day => [day, slots[day][0] ?? 0]),
+    ));
+  }
   const backupPeriodIds = new Set<number>();
   for (const { worker, settings } of selectedWorkers)
     for (const day of policyDates) {
@@ -773,6 +747,18 @@ async function loadWeeklyBoard(
     orgLocations.map((location) => [location.id, location]),
   );
   return {
+    // Internal only: Shifts projects its own response and can evaluate this
+    // same authorized week without reloading the plan or its dated settings.
+    ...(operational ? {
+      evaluationInputs: {
+        people: selectedWorkers.map(({ worker }) => ({ id: worker.id, employeeId: worker.employeeId })),
+        policies: datedPolicies,
+        effective: settingsByWorker,
+        breakBook,
+        calendarHistory: calendarRows,
+        absences,
+      },
+    } : {}),
     policyControlsActive,
     weekStart,
     weekEnd,
@@ -853,6 +839,7 @@ async function loadWeeklyBoard(
         ),
         policyActiveDates,
         policyControlsActive,
+        policyBreakSlotsByDate: slotsByWorker.get(worker.id) ?? {},
         policyBreakMinutesByDate: breakMinutesByWorker.get(worker.id) ?? {},
         weeklyRestDay: restDaysByWorker.get(worker.id)?.has(weekStart)
           ? restDaysByWorker.get(worker.id)!.get(weekStart)!

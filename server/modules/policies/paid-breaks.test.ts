@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasSecondBreakAllocation } from "../../../shared/work-policy";
+import { breakEvidence } from "./break-report";
 import {
   calculatePolicyDay,
   type PolicySimulationInput,
@@ -170,16 +170,47 @@ describe("paid breaks and biometric evidence", () => {
     );
     expect(result.issues.some((i) => i.kind === "break_excess")).toBe(false);
   });
-  it("routes only the second scheduled break to administration", () => {
+  it("pays each configured break for a split day and uses the correct period supervisor",()=>{
+    const day=split();
+    day.breakSlots=[30,15];
+    day.periods[1].breakMinutes=15;
+    day.punches.push(punch("break_out","11:00"),punch("break_in","11:20"),punch("break_out","19:00"),punch("break_in","19:15"));
+    const result=calculatePolicyDay(day);
+    expect(result.periods.map(p=>[p.supervisorId,p.paidBreakMinutes])).toEqual([[12,30],[13,15]]);
+    expect(result.issues.filter(i=>i.kind.startsWith("break"))).toHaveLength(0);
+  });
+  it("counts a second outing separately even when the total is below the allowance",()=>{
+    const day=input();
+    day.punches.push(punch("break_out","10:00"),punch("break_in","10:10"),punch("break_out","11:00"),punch("break_in","11:10"));
+    const result=calculatePolicyDay(day);
+    expect(result.issues.filter(i=>i.kind.startsWith("break"))).toMatchObject([{kind:"break_unplanned",minutes:10}]);
+    expect(result.periods[0]).toMatchObject({paidBreakMinutes:30,observedBreakMinutes:20,deductedBreakMinutes:40});
+  });
+  it("separates excess and a second outing without charging either twice",()=>{
+    const day=input();
+    day.punches.push(punch("break_out","10:00"),punch("break_in","10:45"),punch("break_out","11:00"),punch("break_in","11:10"));
+    const result=calculatePolicyDay(day);
+    expect(result.periods[0]).toMatchObject({breakExcessMinutes:15,deductedBreakMinutes:55,paidBreakMinutes:30});
+    expect(result.issues.filter(i=>i.kind.startsWith("break")).map(i=>i.minutes).sort((a,b)=>a-b)).toEqual([10,15]);
+  });
+  it("reports the saved evidence only for a matching period with a complete source",()=>{
+    const day=input();
+    const shift={id:11,startTime:"08:00",endTime:"18:00",supervisorId:12,breakMinutes:30};
+    day.punches.push(punch("break_out","11:00"),punch("break_in","11:33"));
+    const result=calculatePolicyDay(day);
+    const row=breakEvidence(shift,day,result,[]);
+    expect(row).toMatchObject({status:"matched",observed:33,excess:0,paid:33});
+    expect(row.movements).toHaveLength(2);
+    expect(breakEvidence({...shift,supervisorId:99},day,result,[])).toMatchObject({status:"waiting",movements:[],observed:null});
+    day.biometricComplete=false;
+    day.punches=day.punches.filter(p=>!p.eventType.startsWith("break"));
+    const incomplete=calculatePolicyDay(day);
+    expect(incomplete.issues.filter(i=>i.kind.startsWith("break"))).toHaveLength(0);
+    expect(breakEvidence(shift,day,incomplete,[])).toMatchObject({status:"waiting",paid:null,worked:0});
+  });
+  it("routes only a legacy unauthorized second scheduled break to administration", () => {
     const day = split();
     day.periods[1].breakMinutes = 30;
-    expect(hasSecondBreakAllocation(day.periods, 30)).toBe(true);
-    expect(hasSecondBreakAllocation([day.periods[0], day.periods[0]], 30)).toBe(
-      false,
-    );
-    expect(hasSecondBreakAllocation([...day.periods, day.periods[1]], 30)).toBe(
-      false,
-    );
     day.punches.push(
       punch("break_out", "11:00"),
       punch("break_in", "11:30"),

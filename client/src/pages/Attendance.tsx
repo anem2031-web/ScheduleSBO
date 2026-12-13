@@ -1,3 +1,4 @@
+import { navigationForUser } from "@shared/navigation";
 import { useState, useEffect } from "react";
 import { useLocation, useSearch } from "wouter";
 import { biometricAttendancePath, isBiometricAttendanceSearch } from "@shared/navigation";
@@ -240,11 +241,15 @@ export default function Attendance() {
     <DashboardLayout>
       <div className="space-y-6">
         {/* رأس الصفحة */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap gap-2 items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold text-gray-900">{text("الحضور والانصراف", "Attendance", "حاضری اور روانگی")}</h1>
             <p className="text-gray-600 mt-1">{text("إدارة تسجيل حضور وانصراف العمال", "Manage worker check-in and check-out", "کارکنوں کی آمد اور روانگی کا انتظام")}</p>
           </div>
+          {user && navigationForUser(user).some(item=>item.key==="breaks")&&
+            <Button variant="outline" onClick={()=>navigate("/breaks?date="+selectedDate+(selectedWorkerId?"&workerId="+selectedWorkerId:""))}>
+              {text("الاستراحات","Breaks","وقفے")}
+            </Button>}
           <Button className="gap-2">
             <Upload className="w-4 h-4" />
             {text("استيراد من Excel", "Import from Excel", "Excel سے درآمد کریں")}

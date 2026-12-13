@@ -4,7 +4,8 @@ vi.mock("../../shared/db", () => ({ getDb: vi.fn() }));
 vi.mock("./whatsapp-trial-state", () => ({ claimScheduleDelivery: mocks.claim, saveScheduleDelivery: mocks.save, stageScheduleDelivery: mocks.stage }));
 vi.mock('./whatsapp-delivery-tracking',()=>({beginDelivery:vi.fn().mockResolvedValue(1),acceptedDelivery:vi.fn().mockResolvedValue(undefined),failedDelivery:vi.fn().mockResolvedValue(undefined)}));
 vi.mock("./whatsapp-images", () => ({ renderWeeklySchedulePng: vi.fn(() => Buffer.from("png")), renderScheduleUpdatePng: vi.fn(() => Buffer.from("png")) }));
-import { buildWeeklyTemplateValues, deliverChangedSchedule, sendTrialTemplate, sendTrialUpdate } from "./whatsapp-trial";
+import { englishScheduleValues, englishUpdateValues } from "./whatsapp-template-formats";
+import { buildScheduleUpdates, buildWeeklyTemplateValues, deliverChangedSchedule, sendTrialTemplate, sendTrialUpdate } from "./whatsapp-trial";
 import { scheduleAcknowledgmentPayload } from "./whatsapp-acknowledgment";
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
@@ -99,4 +100,23 @@ describe("English schedule templates", () => {
     expect(await deliverChangedSchedule(1, 2, target, current, { ...options, format: "text" }, true)).toBe("sent");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+});
+
+it("adds break durations within the existing 21/5 parameters without notifying every legacy day",()=>{
+  const start="2026-11-08",end="2026-11-14";
+  const rows=Array.from({length:7},(_,i)=>({date:new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10),from:"08:00",to:"12:00"}));
+  rows.push({date:start,from:"17:00",to:"22:00"});
+  const original=buildWeeklyTemplateValues({start,end,rows});
+  const planned=rows.map((r,i)=>({...r,breakMinutes:i===7?0:30}));
+  const annotated=buildWeeklyTemplateValues({start,end,rows:planned});
+  expect(buildScheduleUpdates(original,annotated)).toEqual([]);
+  const en=englishScheduleValues(annotated);
+  expect(en).toHaveLength(21);
+  expect(en[1]).toContain("Break 30m");
+  expect(en[2]).toContain("No break");
+  expect(en.every(line=>line.length<=44)).toBe(true);
+  planned[7].breakMinutes=15;
+  const updates=buildScheduleUpdates(annotated,buildWeeklyTemplateValues({start,end,rows:planned}));
+  expect(updates).toHaveLength(1);
+  expect(englishUpdateValues(updates[0])).toEqual(["Sunday","08/11/2026","Break changed",en[1],expect.stringContaining("Break 15m")]);
 });

@@ -1,20 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { getTableName, type SQL } from "drizzle-orm";
+import { DEFAULT_POLICY_RULES } from "../../../shared/work-policy";
+import { getShiftsBoard } from "../shifts/shifts.service";
 const mocks = vi.hoisted(() => ({
   getDb: vi.fn(),
   absences: vi.fn(),
   policy: vi.fn(),
-  hours: vi.fn(),
-  rest: vi.fn(),
-  breaks: vi.fn(),
 }));
 vi.mock("../../shared/db", () => ({ getDb: mocks.getDb }));
-vi.mock("../policies/policy-storage", () => ({
+vi.mock("../policies/policy-storage", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../policies/policy-storage")>(),
   getPolicyForDate: mocks.policy,
-  getEffectiveWorkerMinutesByDate: mocks.hours,
-  getEffectiveWorkerRestDaysByDate: mocks.rest,
-  getEffectiveWorkerBreakMinutesByDate: mocks.breaks,
 }));
 vi.mock("../leaves/approved-absence", () => ({
   approvedAbsencesForWorkers: mocks.absences,
@@ -204,26 +201,13 @@ describe("server-paged destination-aware weekly roster", () => {
     vi.resetAllMocks();
     mocks.absences.mockResolvedValue(new Map());
     mocks.policy.mockResolvedValue(null);
-    mocks.breaks.mockImplementation(
-      async (_id: number, dates: string[], fallback: number | null) =>
-        new Map(dates.map((day) => [day, fallback])),
-    );
-    mocks.rest.mockImplementation(
-      async (_id: number, dates: string[], fallback: number | null) =>
-        new Map(dates.map((day) => [day, fallback])),
-    );
-    mocks.hours.mockImplementation(
-      async (_id: number, dates: string[], fallback: number) =>
-        new Map(dates.map((day) => [day, fallback])),
-    );
   });
   it("returns effective daily targets and only the latest dated rest decision for the policy-era planner", async () => {
     mocks.policy.mockResolvedValue({ id: 1, rules: { breakMinutes: 30 } });
-    mocks.hours.mockImplementation(
-      async (_id: number, dates: string[]) =>
-        new Map(dates.map((day) => [day, day < "2026-10-21" ? 540 : 570])),
-    );
     fixture([row], {
+      worker_policy_hours: [
+        { workerId: 7, effectiveFrom: "2026-10-21", requiredMinutes: 570, breakMinutes: null, weeklyRestDay: 5 },
+      ],
       worker_calendar: [
         {
           entry: { id: 3, workerId: 7, date: "2026-10-23" },
@@ -273,11 +257,11 @@ describe("server-paged destination-aware weekly roster", () => {
   });
   it("returns worker-specific effective breaks per date instead of applying a future card value to the whole week", async () => {
     mocks.policy.mockResolvedValue({ id: 1, rules: { breakMinutes: 30 } });
-    mocks.breaks.mockImplementation(
-      async (_id: number, dates: string[]) =>
-        new Map(dates.map((day) => [day, day < "2026-10-21" ? null : 45])),
-    );
-    fixture([row]);
+    fixture([row], {
+      worker_policy_hours: [
+        { workerId: 7, effectiveFrom: "2026-10-21", requiredMinutes: 540, breakMinutes: 45, weeklyRestDay: 5 },
+      ],
+    });
     const board = await getWeeklyBoardPage({ id: 1, role: "admin" }, week);
     expect(board.workers[0].policyBreakMinutesByDate).toMatchObject({
       "2026-10-18": 30,
@@ -504,6 +488,57 @@ describe("server-paged destination-aware weekly roster", () => {
       ),
     ).toBe(false);
     expect(mocks.absences).not.toHaveBeenCalled();
+  });
+  it("reuses the dated plan and the attendance scan across the entire December 6 Shifts page", async () => {
+    const weekStart = "2026-12-06";
+    mocks.policy.mockResolvedValue({ id: 1, rules: DEFAULT_POLICY_RULES });
+    const people = Array.from({ length: 32 }, (_, i) => ({
+      ...row, worker: { ...row.worker, id: i + 1, employeeId: "TEST" + (i + 1) },
+    }));
+    const records = fixture(people, {
+      worker_calendar: [],
+      shift_assignments: people.map(({ worker }) => ({
+        ...assignments[0], workerId: worker.id, id: worker.id,
+        workDate: weekStart, status: "confirmed", breakMinutes: 0,
+      })),
+    });
+    const attendance = vi.fn().mockResolvedValue([]);
+    const biometric = vi.fn().mockResolvedValue({
+      state: "ready", linkedEmployeeIds: ["TEST7"],
+      items: [
+        { id: "1", employeeId: "TEST7", eventType: "check_in", eventTimeUtc: "2026-12-06T04:00:00Z" },
+        { id: "2", employeeId: "TEST7", eventType: "check_out", eventTimeUtc: "2026-12-06T11:00:00Z" },
+      ],
+    });
+    const board = await getShiftsBoard({ id: 1, role: "admin" }, { weekStart }, {
+      board: getOperationalShiftsPage,
+      attendance, biometric, overtime: async () => [],
+      now: () => Date.parse("2026-12-13T07:00:00Z"),
+    });
+    expect(board.workers).toHaveLength(32);
+    expect(board.sources.policyUnavailable).toBeUndefined();
+    expect(board).not.toHaveProperty("evaluationInputs");
+    expect(board.workers[6].days[0].periods[0].attendance.checkInUtc).toContain("04:00");
+    expect(records.filter(r => r.table === "worker_policy_hours")).toHaveLength(1);
+    expect(records.filter(r => r.table === "worker_calendar")).toHaveLength(1);
+    expect(mocks.absences).toHaveBeenCalledTimes(1);
+    expect(attendance).toHaveBeenCalledTimes(1);
+    expect(biometric).toHaveBeenCalledTimes(1);
+    expect(mocks.policy.mock.calls.filter(([day]) => day === weekStart)).toHaveLength(1);
+  });
+  it("loads settings for the full Shifts page in one query and skips history for an empty page", async () => {
+    const records = fixture(Array.from({ length: 32 }, (_, i) => ({
+      ...row,
+      worker: { ...row.worker, id: i + 1 },
+    })));
+    const board = await getOperationalShiftsPage({ id: 1, role: "admin" }, week);
+    expect(board.workers).toHaveLength(32);
+    const history = records.filter(r => r.table === "worker_policy_hours");
+    expect(history).toHaveLength(1);
+    expect(compile(history[0].condition!).params).toContain(32);
+    const empty = fixture([]);
+    await getOperationalShiftsPage({ id: 1, role: "admin" }, week);
+    expect(empty.some(r => r.table === "worker_policy_hours")).toBe(false);
   });
   it("applies operational destination filters together before both pagination and counts", async () => {
     const records = fixture();

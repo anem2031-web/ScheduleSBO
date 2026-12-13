@@ -53,6 +53,12 @@ export const primaryNavigation = [
     roles: ["admin", "hr_admin", "supervisor", "modifier"],
   },
   {
+    key: "breaks",
+    label: "الاستراحات",
+    path: "/breaks",
+    roles: ["admin", "hr_admin", "supervisor", "modifier"],
+  },
+  {
     key: "whatsappDelivery",
     label: "متابعة رسائل واتساب",
     path: "/whatsapp-delivery",
@@ -110,6 +116,7 @@ export function navigationForUser(user: { role: string; permissions?: string[]; 
       case "attendance": return any(...attendancePermissions);
       case "biometricAttendance": return false;
       case "schedule": return any("schedule:read");
+      case "breaks": return any("attendance:read","attendance:approve");
       case "shifts": return any("schedule:read");
       case "whatsappDelivery": return user.role === "hr_admin" && user.accessScope == null && any("schedule:approve");
       case "overtime": return any("overtime:read");

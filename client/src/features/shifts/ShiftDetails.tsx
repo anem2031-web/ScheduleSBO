@@ -670,6 +670,11 @@ export function ShiftDetails({
             {text("سجل الحضور", "Attendance record", "حاضری کا ریکارڈ")}
           </Link>
         )}
+        {access.attendance && (
+          <Link href={`/breaks?${context}&date=${day.date}`} className="sp-button">
+            {text("الاستراحات","Breaks","وقفے")}
+          </Link>
+        )}
         {access.policyReviews && (
           <Link href={`/policy-reviews?workerId=${worker.id}&fromDate=${day.date}&toDate=${day.date}`} className="sp-button">
             {text("التفسيرات والتقارير", "Explanations and reports", "وضاحتیں اور رپورٹیں")}

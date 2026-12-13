@@ -12,6 +12,7 @@ const AIAssistant = lazy(() => import("./pages/AIAssistant"));
 const Analytics = lazy(() => import("./pages/Analytics"));
 const Attendance = lazy(() => import("./pages/Attendance"));
 const Schedules = lazy(() => import("./pages/Schedules"));
+const Breaks = lazy(() => import("./pages/Breaks"));
 const Shifts = lazy(() => import("./pages/Shifts"));
 const PolicyCenter = lazy(() => import("./pages/PolicyCenter"));
 const PolicyReviews = lazy(() => import("./pages/PolicyReviews"));
@@ -60,6 +61,7 @@ function Router() {
 
       <Route path="/schedules" component={Schedules} />
 
+      <Route path="/breaks" component={Breaks} />
       <Route path="/shifts" component={Shifts} />
 
       <Route path="/policies" component={PolicyCenter} />

@@ -1521,6 +1521,29 @@ export const userAccessScopes = mysqlTable("user_access_scopes", {
 // ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1;
 // ALTER TABLE users ADD COLUMN last_login_at INTEGER;
 // Policy Center: immutable, effective-dated policy and work-hour history.
+// A null slot list restores inheritance. An empty list disables scheduled breaks.
+export const workBreakPolicies = mysqlTable("work_break_policies", {
+  id: int("id").autoincrement().primaryKey(),
+  scope: mysqlEnum("scope", ["organization", "center", "department", "worker"]).notNull(),
+  targetId: int("target_id").notNull(),
+  effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+  slots: json("slots").$type<number[]>(),
+  graceMinutes: int("grace_minutes").notNull(),
+  createdBy: int("created_by").notNull(),
+  reason: text("reason").notNull(),
+  createdAt: datetime("created_at", { fsp: 6 }).default(sql`CURRENT_TIMESTAMP(6)`).notNull(),
+}, table => ({ scopeDay: uniqueIndex("uq_break_scope_day").on(table.scope, table.targetId, table.effectiveFrom) }));
+
+export const workBreakDays = mysqlTable("work_break_days", {
+  workerId: int("worker_id").notNull(),
+  workDate: date("work_date", { mode: "string" }).notNull(),
+  ruleId: int("rule_id"),
+  slots: json("slots").$type<number[]>().notNull(),
+  graceMinutes: int("grace_minutes").notNull(),
+  approvedBy: int("approved_by").notNull(),
+  approvedAt: datetime("approved_at", { fsp: 6 }).default(sql`CURRENT_TIMESTAMP(6)`).notNull(),
+}, table => ({ pk: primaryKey({ columns: [table.workerId, table.workDate] }) }));
+
 export const workPolicyVersions = mysqlTable("work_policy_versions", {
   id: int("id").autoincrement().primaryKey(),
   name: varchar("name", { length: 120 }).notNull(),

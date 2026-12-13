@@ -250,6 +250,37 @@ describe("integrated Shifts read model", () => {
       issues: ["ambiguous_worker_identity"],
     });
   });
+  it("displays the planned week when an optional source never responds", async () => {
+    vi.useFakeTimers();
+    try {
+      const { deps, read } = fixture();
+      deps.biometric.mockImplementation(() => new Promise(() => {}));
+      deps.overtime.mockImplementation(() => new Promise(() => {}));
+      const page = read();
+      await vi.advanceTimersByTimeAsync(9_000);
+      const result = await page;
+      expect(result.sources).toMatchObject({
+        biometric: "unavailable", overtime: "unavailable", attendance: "ready",
+      });
+      expect(result.workers[0].days[0].periods[0]).toMatchObject({
+        plannedMinutes: 540, attendance: { status: "unavailable", actualMinutes: null },
+      });
+      expect(deps.biometric).toHaveBeenCalledTimes(1);
+      expect(deps.attendance).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("does not scan any attendance or overtime sources for an empty page", async () => {
+    const { board, deps, read } = fixture();
+    board.workers = [];
+    board.assignments = [];
+    board.totalWorkers = 0;
+    expect((await read()).workers).toEqual([]);
+    expect(deps.attendance).not.toHaveBeenCalled();
+    expect(deps.biometric).not.toHaveBeenCalled();
+    expect(deps.overtime).not.toHaveBeenCalled();
+  });
   it("keeps source failures distinct from missing punches", async () => {
     const { deps, read } = fixture();
     deps.attendance.mockRejectedValue(new Error("offline"));

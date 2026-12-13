@@ -1,3 +1,4 @@
+import { breakSlots } from "../../../shared/paid-breaks";
 import { z } from "zod";
 import {
   operationalDayBounds,
@@ -55,6 +56,7 @@ export const policySimulationSchema = z
     /** The permanent daily target before approved whole-period exemptions. */
     baseRequiredMinutes: z.number().min(0).max(1440).optional(),
     periods: z.array(periodSchema).max(6),
+    breakSlots: breakSlots.optional(),
     punches: z
       .array(
         z.object({
@@ -271,7 +273,17 @@ export function calculatePolicyDay(
       takeover?.backupEveningPeriodIds.includes(period.id) ? 0 : period.breakMinutes,
     ]),
   );
-  const primaryBreak = ordered.find(p => !excluded(p.id) && expectedBreaks.get(p.id)! > 0);
+  const reliableBreakSource = input.biometricAvailable !== false && input.biometricComplete !== false;
+  const availableBreaks = [...(input.breakSlots ?? [rules.breakMinutes])];
+  const paidIds = new Set<number>();
+  for (const period of ordered) {
+    const amount = expectedBreaks.get(period.id)!;
+    if (!amount || excluded(period.id)) continue;
+    const index = availableBreaks.indexOf(amount);
+    if (index < 0) continue;
+    availableBreaks.splice(index,1);
+    paidIds.add(period.id);
+  }
   let budget = input.requiredMinutes;
   const quotas = new Map<number, number>();
   for (const period of ordered) {
@@ -464,7 +476,7 @@ export function calculatePolicyDay(
       base.extraMinutes = null;
       base.issues = [...new Set([...base.issues, "ambiguous_assignment"])];
     }
-    if (view.checkInUtc && view.checkOutUtc) {
+    if (view.checkInUtc && view.checkOutUtc && reliableBreakSource) {
       for (const code of breaks.issues)
         addIssue({
           code,
@@ -542,6 +554,18 @@ export function calculatePolicyDay(
           : Math.min(actualEnd, period.end)) -
           Math.max(actualStart, availabilityStart),
       ) / 60_000;
+    // An allowance belongs to a single outing. A short first outing does not
+    // authorize a second outing or create a second charge for the same minutes.
+    if (reliableBreakSource && paidIds.has(period.id) && !breaks.issues.length && breaks.intervals.length > 1) {
+      const first = breaks.intervals[0];
+      const firstMinutes = minutePrecision((Date.parse(first.inUtc!) - Date.parse(first.outUtc!)) / 60_000);
+      const additional = minutePrecision(breaks.observedMinutes - firstMinutes);
+      breaks.deductedMinutes = minutePrecision(Math.max(base.expectedBreakMinutes, firstMinutes) + additional);
+      breaks.excessMinutes = minutePrecision(Math.max(0, firstMinutes - base.expectedBreakMinutes));
+      base.deductedBreakMinutes = breaks.deductedMinutes;
+      addIssue({code: "additional_break_same_period", kind: "break_unplanned", periodId: period.id,
+        minutes: additional, note: "خروج إضافي للاستراحة داخل الفترة نفسها. يحتاج توضيح المشرف وقرار الشؤون الإدارية."});
+    }
     const ordinary = Math.max(0, ordinaryElapsed - breaks.deductedMinutes);
     base.actualMinutes = minutePrecision(
       Math.max(0, (actualEnd - actualStart) / 60_000 - breaks.deductedMinutes),
@@ -555,20 +579,20 @@ export function calculatePolicyDay(
     const allowed = base.expectedBreakMinutes;
     if (allowed > 0 && !isTakeoverBackup) {
       const payable = Math.min(allowed, Math.floor(ordinaryElapsed));
-      if (period.id === primaryBreak?.id || breaks.issues.includes("missing_break_movements"))
+      if (paidIds.has(period.id))
         base.paidBreakMinutes = payable;
-      else if (!breaks.issues.length && breaks.observedMinutes > 0)
+      else if (reliableBreakSource && !breaks.issues.length && breaks.observedMinutes > 0)
         addIssue({
           code: "second_scheduled_break", kind: "break_second", periodId: period.id,
           minutes: payable, note: "استراحة ثانية مجدولة في اليوم نفسه. تحتاج اعتماد الشؤون الإدارية قبل احتسابها مدفوعة.",
         });
     }
-    if (!allowed && !breaks.issues.length && breaks.observedMinutes > 0) {
+    if (reliableBreakSource && !allowed && !breaks.issues.length && breaks.observedMinutes > 0) {
       addIssue({
         code: "unscheduled_break", kind: "break_unplanned", periodId: period.id,
         minutes: breaks.observedMinutes, note: "استراحة في فترة لم يعتمد مشرفها استراحة. يلزم التفسير قبل التسوية.",
       });
-    } else if (!breaks.issues.length) base.breakExcessMinutes = breaks.excessMinutes;
+    } else if (reliableBreakSource && !breaks.issues.length) base.breakExcessMinutes = breaks.excessMinutes;
     if (period.id === takeover?.morningPeriodId) {
       remainingBackupQuota = Math.max(0, requiredMinutes - base.regularMinutes);
       morningCheckout = actualEnd;
@@ -762,7 +786,7 @@ export function calculatePolicyDay(
       !issues.some(issue => issue.kind === "break_unplanned" ||
         (issue.kind === "break_issue" && issue.code !== "missing_break_movements"))) {
     for (const p of periods) {
-      if (p.excluded || p.isTakeoverBackup || !p.expectedBreakMinutes ||
+      if (p.excluded || p.isTakeoverBackup || !paidIds.has(p.id) || !p.expectedBreakMinutes ||
           ordered.find(row => row.id === p.id)?.approvedSchedule === false ||
           p.actualMinutes === null || !p.checkInUtc || !p.checkOutUtc ||
           p.issues.length !== 1 || p.issues[0] !== "missing_break_movements" ||

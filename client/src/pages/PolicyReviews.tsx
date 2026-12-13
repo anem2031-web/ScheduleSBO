@@ -137,6 +137,8 @@ export default function PolicyReviews() {
     setSelectedId(null);
     await Promise.all([
       utils.policies.reviews.invalidate(),
+      utils.policies.breakReport.invalidate(),
+      utils.shifts.board.invalidate(),
       utils.shifts.invalidate(),
       utils.attendance.invalidate(),
       utils.schedules.invalidate(),

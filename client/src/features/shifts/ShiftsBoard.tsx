@@ -15,6 +15,9 @@ import {
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLanguage, type Language } from "@/lib/i18n";
 import { trpc } from "@/lib/trpc";
+import { useQuery } from "@tanstack/react-query";
+import { getQueryKey } from "@trpc/react-query";
+import { requestShifts, ShiftsTimeoutError } from "./shifts-request";
 import { permits } from "@shared/access-control";
 import { operationalDate } from "@shared/operational-day";
 import {
@@ -451,6 +454,18 @@ function SourceSummary({
           </p>
         </div>
       )}
+      {data.sources.policyUnavailable && (
+        <div className="sp-notice" role="alert">
+          <AlertCircle size={17} />
+          <p>
+            {text(
+              "تعذّر احتساب الحضور. يظهر الجدول المخطط فقط إلى أن ينجح التحديث.",
+              "Attendance could not be calculated. Only the planned schedule is shown until the next successful refresh.",
+              "حاضری کا حساب نہیں ہو سکا۔ کامیاب تازہ کاری تک صرف منصوبہ بند شیڈول دکھایا جائے گا۔",
+            )}
+          </p>
+        </div>
+      )}
       {data.sources.overtime === "unavailable" && (
         <div className="sp-notice">
           <AlertCircle size={17} />
@@ -533,14 +548,23 @@ export function ShiftsBoard() {
     offset,
     limit: PAGE_SIZE,
   };
-  const query = trpc.shifts.board.useQuery(input, {
+  const { client } = trpc.useUtils();
+  const query = useQuery({
+    queryKey: [...getQueryKey(trpc.shifts.board, input, "query"), user?.id, user?.role, permissions],
+    queryFn: ({ signal }) => requestShifts(signal, (requestSignal) =>
+      client.shifts.board.query(input, { signal: requestSignal }),
+    ),
     enabled: canRead,
+    networkMode: "always",
     staleTime: 10_000,
-    refetchInterval: 30_000,
-    refetchOnWindowFocus: true,
-    retry: 1,
+    refetchInterval: (current) => current.state.status === "error" ? false : 30_000,
+    refetchOnWindowFocus: false,
+    retry: false,
   });
-  const data: ShiftsBoardView | undefined = query.data;
+  const timedOut = query.error instanceof ShiftsTimeoutError;
+  // Never keep a previous response visible after the server denies access.
+  const data: ShiftsBoardView | undefined =
+    query.isError && !timedOut ? undefined : query.data;
   const [filterCatalog, setFilterCatalog] = useState<
     ShiftsBoardView["filters"]
   >({ centers: [], locations: [], departments: [] });
@@ -645,6 +669,18 @@ export function ShiftsBoard() {
         </div>
       ) : (
         <>
+          {data && timedOut && (
+            <div className="sp-notice" role="alert">
+              <AlertCircle size={17} />
+              <p>
+                {text(
+                  "تأخر التحديث. تظهر آخر بيانات محفوظة لهذا العرض. اضغط «تحديث» للمحاولة مجددًا.",
+                  "Refresh timed out. Showing the last data for this view. Select Refresh to try again.",
+                  "تازہ کاری میں تاخیر ہوئی۔ پچھلا ڈیٹا دکھایا گیا ہے۔ دوبارہ کوشش کے لیے تازہ کریں۔",
+                )}
+              </p>
+            </div>
+          )}
           {data && <SourceSummary data={data} language={language} />}
           <section
             className="sp-panel"
@@ -881,7 +917,7 @@ export function ShiftsBoard() {
                   "شفٹیں لوڈ ہو رہی ہیں…",
                 )}
               </div>
-            ) : query.isError ? (
+            ) : query.isError && !data ? (
               <div className="sp-empty" role="alert">
                 <AlertCircle size={25} />
                 <p>
@@ -891,7 +927,13 @@ export function ShiftsBoard() {
                     "شفٹیں لوڈ نہیں ہو سکیں۔",
                   )}
                 </p>
-                <p>{query.error.message}</p>
+                <p>{timedOut
+                  ? text(
+                      "لم يصل رد خلال 20 ثانية. تحقّق من الاتصال وأعد المحاولة.",
+                      "No response in 20 seconds. Check your connection and try again.",
+                      "20 سیکنڈ میں جواب نہیں ملا۔ کنکشن چیک کریں اور دوبارہ کوشش کریں۔",
+                    )
+                  : query.error.message}</p>
                 <button
                   type="button"
                   className="sp-button"

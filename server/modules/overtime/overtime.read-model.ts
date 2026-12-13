@@ -10,7 +10,7 @@ export async function readShiftsOvertime(
 ) {
   if (!workerIds.length) return [];
   const allowed = new Set(workerIds);
-  const result = await listOvertime(actor, { fromDate, toDate });
+  const result = await listOvertime(actor, { fromDate, toDate }, { shiftWorkerIds: workerIds });
   return result.items
     .filter((item) => allowed.has(item.workerId) && item.assignmentId != null)
     .map((item) => ({
