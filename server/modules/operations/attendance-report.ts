@@ -1,3 +1,4 @@
+import {readShiftsBiometricEvidence,listAttendanceForWorkers} from "../attendance/attendance.read-model";
 import { addCalendarDays, sundayOf } from "../../../shared/weekly-schedule";
 import { scopeFor, assertDay } from "./operations.service";
 import { dayWorkers } from "./operations.repository";
@@ -92,12 +93,21 @@ export async function attendanceReport(
     scopes.set(d, ids === undefined ? undefined : new Set(ids));
   }
   const people = await dayWorkers(unrestricted ? undefined : [...union]);
+  const ids = people.map(p=>p.id);
+  const start=addCalendarDays(from,-1), end=addCalendarDays(to,1);
+  const biometric=ids.length?await readShiftsBiometricEvidence(ids,start,end,{refresh:true}):{state:"ready" as const,items:[],linkedEmployeeIds:[]};
+  if(biometric.state==="partial")return {from,to,source:biometric.state,rows:[]};
   const data = await evaluateWorkersForRange(
-    people.map((p) => p.id),
+    ids,
     from,
     to,
+    Date.now(),undefined,{
+      biometric, attendanceAvailable:true,
+      records:ids.length?await listAttendanceForWorkers(ids,start,end):[]
+    }
   );
   return {
+    source:biometric.state,
     from,
     to,
     rows: [...scopes]

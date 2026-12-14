@@ -23,7 +23,8 @@ export default function AttendanceReport({
     [limit, setLimit] = useState(50);
   const q = trpc.operations.attendanceReport.useQuery(
     { date, period },
-    { staleTime: 60000, retry: false, refetchOnWindowFocus: false },
+    { staleTime: 60000, retry: false, refetchOnWindowFocus: false,
+      refetchInterval: query=>query.state.data?.source==="partial" && query.state.dataUpdateCount<10?1500:false },
   );
   const labels: Record<string, string> = {
     all: t("الكل", "All", "سب"),
@@ -115,8 +116,10 @@ export default function AttendanceReport({
           )}
         </p>
       )}
-      {q.data && (
+      {q.data?.source==="partial" && <p role="status">{t("لم تكتمل قراءة البصمات. إذا توقف التحديث اضغط تحديث للمتابعة.","Incomplete punch scan. Refresh to continue if paused.","بائیومیٹرک ریکارڈ نامکمل ہے۔ جاری رکھنے کے لیے تازہ کریں۔")}</p>}
+      {q.data && q.data.source!=="partial" && (
         <>
+          {q.data.source!=="ready"&&<p role="alert">{t("مصدر البصمة غير متاح. النتائج من سجلات وردية فقط.","Biometric source unavailable. Wardia records only.","بائیومیٹرک ذریعہ دستیاب نہیں۔ صرف وردیہ ریکارڈ۔")}</p>}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {["present", "absent", "late", "all"].map((k) => (
               <button
