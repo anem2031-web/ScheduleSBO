@@ -24,6 +24,7 @@ const actions = [
   "cancel_evening_period",
   "refresh_worker_balances",
   "notify_supervisor",
+  "notify_shift_correction",
 ] as const;
 const selectClass =
   "h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
@@ -64,6 +65,7 @@ export function PolicyActionLog({
         "Worker calculation update",
         "کارکن کے حساب کی تازہ کاری",
       ),
+      notify_shift_correction: text("إشعار العامل بتصحيح الدوام", "Worker shift correction", "ملازم کو شفٹ تبدیلی کی اطلاع"),
       notify_supervisor: text(
         "إشعار المشرف",
         "Supervisor notification",

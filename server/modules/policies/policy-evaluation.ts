@@ -45,6 +45,7 @@ import {
 const ds = (value: Date | string) =>
   value instanceof Date ? value.toISOString().slice(0, 10) : value.slice(0, 10);
 export type PolicyDayEvaluation = {
+  sourceState?: Awaited<ReturnType<typeof readShiftsBiometricEvidence>>["state"];
   officialAbsent?: boolean;
   policy: NonNullable<Awaited<ReturnType<typeof getPolicyForDate>>>;
   input: PolicySimulationInput;
@@ -74,6 +75,7 @@ export async function evaluateWorkersForRange(
       absences: Awaited<ReturnType<typeof approvedAbsencesForWorkers>>;
     };
   },
+  options: { refresh?: boolean } = {},
 ) {
   const result = new Map<number, Map<string, PolicyDayEvaluation>>();
   if (!workerIds.length) return result;
@@ -162,6 +164,7 @@ export async function evaluateWorkersForRange(
       workerIds,
       addCalendarDays(fromDate, -1),
       addCalendarDays(toDate, 1),
+      options,
     ),
     planning?.absences ?? approvedAbsencesForWorkers(workerIds, fromDate, toDate),
     db
@@ -435,7 +438,7 @@ export async function evaluateWorkersForRange(
           `غياب معتمد من الشؤون الإدارية، سجل الحضور #${officialState.id}؛ لا توجد ساعات حضور مثبتة.`,
         );
       }
-      byDate.set(date, { officialAbsent: officialState?.status === "absent", policy, input, result: dayResult, ledger:{
+      byDate.set(date, { sourceState: biometric.state, officialAbsent: officialState?.status === "absent", policy, input, result: dayResult, ledger:{
         branch:settingsById.get(person.id)?.branch ?? null,
         centers:new Map(inDay.map(p=>[p.id,p.costCenterId])),
         calendar:dayCalendar?.code.toUpperCase(),

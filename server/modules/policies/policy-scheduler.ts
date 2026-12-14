@@ -4,9 +4,9 @@ import { operationalDate } from "../../../shared/operational-day";
 import { addCalendarDays } from "../../../shared/weekly-schedule";
 import { getDb } from "../../shared/db";
 import { evaluateWorkersForRange } from "./policy-evaluation";
-import { getPolicyForDate, isPolicySchemaMissing, recordEvaluation } from "./policy-storage";
-import { dispatchPolicyActions } from "./policy-actions";
-import { queueBreakWork } from "../overtime/overtime.service";
+import { getPolicyForDate, isPolicySchemaMissing } from "./policy-storage";
+import { dispatchPolicyActions, saveCompleteEvaluation } from "./policy-actions";
+import { scanLatePunches } from "./late-punches";
 
 let running=false;
 export async function runPolicyCycle(){
@@ -16,19 +16,13 @@ export async function runPolicyCycle(){
     const today=operationalDate(),from=addCalendarDays(today,-1);
     if(!await getPolicyForDate(today)&&!await getPolicyForDate(from))return;
     const db=await getDb();if(!db)return;
+    try { await scanLatePunches(db,today); }
+    catch(error){console.warn("[Policy Center] Late punch scan will resume next cycle",error instanceof Error?error.name:"unknown");}
     const people=await db.select({id:workers.id}).from(workers).where(eq(workers.isActive,true));
     for(let offset=0;offset<people.length;offset+=40){
       const evaluations=await evaluateWorkersForRange(people.slice(offset,offset+40).map(row=>row.id),from,today);
       for (const [workerId,days] of evaluations) for (const [workDate,evaluation] of days) {
-        const observation = {workerId, workDate, policyVersionId:evaluation.policy.id, input:{...evaluation.input}, result:{...evaluation.result}};
-        if (!evaluation.result.periods.some(p => p.breakWorkCandidateMinutes > 0)) {
-          await recordEvaluation(observation);
-          continue;
-        }
-        await db.transaction(async tx => {
-          const saved = await recordEvaluation(observation, tx);
-          if (saved.changed) await queueBreakWork(tx, workerId, evaluation);
-        });
+        await saveCompleteEvaluation(db,workerId,workDate,evaluation);
       }
     }
   }catch(error){if(!isPolicySchemaMissing(error))console.error("[Policy Center] Evaluation cycle failed",error instanceof Error?error.name:"unknown");}

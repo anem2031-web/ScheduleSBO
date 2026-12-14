@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { fixtureDb, seed } from "../../shared/isolated-qa";
 import * as s from "../../../drizzle/schema";
 import { approveCorrection } from "./weekly-board.service";
+import { claimScheduleDelivery, stageScheduleDelivery, saveScheduleDelivery, resolveScheduleDeliveryReview } from "./whatsapp-trial-state";
 import {
   listCorrections,
   rejectCorrection,
@@ -122,9 +123,13 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
         });
     });
     afterAll(async () => {
+      vi.unstubAllEnvs();
       await fx?.pool.end();
     });
     it("routes only to the authorized reviewers, keeps data unchanged on rejection and blocks duplicate decisions", async () => {
+      vi.stubEnv("WHATSAPP_TRIAL_ENABLED","true");
+      vi.stubEnv("WHATSAPP_CORRECTION_AUTO_SEND","true");
+      vi.stubEnv("WHATSAPP_TRIAL_DELIVERY_MODE","schedule");
       const original = await get();
       await expect(
         submitCorrection({ ...supervisor, id: 504 }, input),
@@ -158,6 +163,7 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
         approveCorrection(outsider, id, "اعتماد"),
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
       await rejectCorrection(hr, id, "لا يوجد مستند");
+      expect(await fx.db.select().from(s.workPolicyOutbox).where(eq(s.workPolicyOutbox.action,"notify_shift_correction"))).toHaveLength(0);
       expect(await listCorrections(supervisor, 5001)).toMatchObject([
         { id, status: "rejected", note: "لا يوجد مستند" },
       ]);
@@ -184,6 +190,8 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
       await rejectCorrection(admin, bad.id, "تعارض");
       const { id } = await submitCorrection(supervisor, input);
       await approveCorrection(hr, id, "تم التحقق");
+      expect(await fx.db.select().from(s.workPolicyOutbox).where(eq(s.workPolicyOutbox.action,"notify_shift_correction")))
+        .toMatchObject([{workerId:500,workDate:date,status:"pending",payload:{requestId:id,assignmentId:5001,start:"15:30",end:"01:30"}}]);
       expect(await get()).toMatchObject({
         id: 5001,
         startTime: "15:30:00",
@@ -241,6 +249,15 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
             .where(eq(s.attendance.workerId, 500))
         )[0].checkInTime,
       ).toEqual(new Date(date + "T15:30:00+03:00"));
+    });
+    it("can confirm a standalone correction without recording delivery of the whole week", async () => {
+      const periodId=(await get()).periodId;
+      const {claimId}=await claimScheduleDelivery(periodId,500);
+      await stageScheduleDelivery(periodId,500,claimId,["الأحد","02/03/2025","إلغاء فترة الدوام","لا توجد فترة مجدولة","—"]);
+      await saveScheduleDelivery(periodId,500,claimId,null,"needs_review");
+      await resolveScheduleDeliveryReview({periodId,workerId:500,actorId:admin.id,delivered:true,reason:"تم التحقق"});
+      const [state]=await fx.db.select().from(s.whatsappTrialScheduleState).where(eq(s.whatsappTrialScheduleState.workerId,500));
+      expect(state).toMatchObject({state:"idle",snapshot:null,pendingSnapshot:null});
     });
   },
 );

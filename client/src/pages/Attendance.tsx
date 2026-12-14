@@ -1,4 +1,5 @@
 import AttendanceReport from "./AttendanceReport";
+import TimeReport from "./TimeReport";
 import { operationalDate } from "@shared/operational-day";
 import { permits } from "@shared/access-control";
 import { navigationForUser } from "@shared/navigation";
@@ -56,8 +57,9 @@ export default function Attendance() {
   const [entry] = useState(() => workspaceEntry(window.location.search));
   const [selectedDate,setSelectedDate] = useState(() => entry.date ?? operationalDate());
   const utils = trpc.useUtils();
-  const refreshReports = () => Promise.all([utils.operations.attendanceReport.invalidate(),utils.operations.dailyOverview.invalidate()]);
+  const refreshReports = () => Promise.all([utils.operations.attendanceReport.invalidate(),utils.operations.timeReport.invalidate(),utils.operations.dailyOverview.invalidate()]);
   const canReport = !!user && ["admin","hr_admin","supervisor","guard","modifier"].includes(user.role) && permits(user.permissions??[], "attendance:read");
+  const canSeeTime = canReport && permits(user?.permissions??[], "overtime:read");
   const [currentTime, setCurrentTime] = useState(new Date());
   const [selectedWorkerId, setSelectedWorkerId] = useState<string>(() => entry.workerId ? String(entry.workerId) : "");
   const [editingRecord, setEditingRecord] = useState<any | null>(null);
@@ -270,12 +272,14 @@ export default function Attendance() {
             <TabsTrigger value="today">{text("اليوم", "Today", "آج")}</TabsTrigger>
           {canReport && <>            <TabsTrigger value="week">{text("هذا الأسبوع", "This week", "اس ہفتے")}</TabsTrigger>
             <TabsTrigger value="month">{text("هذا الشهر", "This month", "اس ماہ")}</TabsTrigger></>}
+            {canSeeTime && <TabsTrigger value="timing">{text("التأخير والإضافي","Lateness & overtime","تاخیر اور اوور ٹائم")}</TabsTrigger>}
             {user?.role === "admin" && (
               <TabsTrigger value="biometric">{text("حركات البصمة", "Biometric movements", "بایومیٹرک اندراجات")}</TabsTrigger>
             )}
           </TabsList>
 
-          {!biometricTabSelected && canReport && <AttendanceReport period={attendanceTab==="week"?"week":attendanceTab==="month"?"month":"today"} date={selectedDate} setDate={setSelectedDate}/>}
+          {canSeeTime && <TabsContent value="timing"><TimeReport date={selectedDate} setDate={setSelectedDate}/></TabsContent>}
+          {!biometricTabSelected && canReport && attendanceTab!=="timing" && <AttendanceReport period={attendanceTab==="week"?"week":attendanceTab==="month"?"month":"today"} date={selectedDate} setDate={setSelectedDate}/>}
           <TabsContent value="today" className="space-y-6">
             {/* اختيار العامل (لتسجيل حضور عامل غير المستخدم الحالي) */}
             <Card>

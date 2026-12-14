@@ -1127,6 +1127,18 @@ async function persistWeeklyCells(
         );
     }
     const savedRevision = randomUUID();
+    if (correction && period.status === "published" &&
+        process.env.WHATSAPP_TRIAL_ENABLED === "true" &&
+        process.env.WHATSAPP_CORRECTION_AUTO_SEND !== "false" &&
+        process.env.WHATSAPP_TRIAL_DELIVERY_MODE !== "connection_test") {
+      const cell = correction.changes[0];
+      await queuePolicyAction({
+        workerId:cell.workerId, workDate:cell.workDate, action:"notify_shift_correction",
+        eventKey:policyContentHash({kind:"notify_shift_correction",requestId:correction.requestId}),
+        payload:{periodId:period.id,requestId:correction.requestId,assignmentId:correction.assignmentId,
+          start:cell.intervals[0]?.startTime ?? null,end:cell.intervals[0]?.endTime ?? null},
+      },tx);
+    }
     await tx.insert(auditLogs).values({
       entityType: "weekly_schedule",
       entityId: period.id,

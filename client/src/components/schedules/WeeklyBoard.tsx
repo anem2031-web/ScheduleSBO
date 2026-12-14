@@ -1073,7 +1073,9 @@ export function WeeklyBoard() {
                   </p>
                   {item.pendingSnapshot && (
                     <div className="max-h-44 overflow-auto rounded border p-2 text-sm">
-                      {WEEK_DAY_NAMES.map((day, i) => {
+                      {item.pendingSnapshot.length === 5 ? (
+                        <div>{item.pendingSnapshot.join(" · ")}</div>
+                      ) : WEEK_DAY_NAMES.map((day, i) => {
                         const old = item.snapshot?.slice(i * 3, i * 3 + 3);
                         const next = item.pendingSnapshot?.slice(
                           i * 3,

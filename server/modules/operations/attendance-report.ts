@@ -1,7 +1,11 @@
 import {readShiftsBiometricEvidence,listAttendanceForWorkers} from "../attendance/attendance.read-model";
 import { addCalendarDays, sundayOf } from "../../../shared/weekly-schedule";
+import { operationalDate } from "../../../shared/operational-day";
 import { scopeFor, assertDay } from "./operations.service";
 import { dayWorkers } from "./operations.repository";
+import { TRPCError } from "@trpc/server";
+import { hasPermission } from "../../shared/rbac";
+import { listOvertime } from "../overtime/overtime.service";
 import {
   evaluateWorkersForRange,
   type PolicyDayEvaluation,
@@ -73,6 +77,7 @@ export function describeDay(day?: PolicyDayEvaluation) {
       r.actualMinutes + r.periods.reduce((sum, p) =>
         sum + (p.excluded || p.actualMinutes == null ? 0 : p.paidBreakMinutes ?? 0), 0),
     late: r?.lateMinutes ?? 0,
+    observedLate: r?.observedLateMinutes ?? null,
     excludedMakeup: r?.actualMinutes == null ? null :
       r.periods.reduce((sum, p) => sum + (p.excludedMakeupMinutes ?? 0), 0),
     early: r?.earlyMinutes ?? 0,
@@ -80,7 +85,45 @@ export function describeDay(day?: PolicyDayEvaluation) {
     breaks: r?.periods.reduce((s, p) => s + p.observedBreakMinutes, 0) ?? 0,
     review: !!r?.needsReview || status === "review" || status === "conflict",
     incomplete: !input?.biometricComplete,
+    pendingEvidence: !input?.biometricComplete || r?.actualMinutes == null ||
+      !!r.missingAttendance || status==="conflict" || !!r.unmatchedPunches ||
+      r.periods.some(p=>!p.excluded && !p.isTakeoverBackup && p.status!=="completed"),
   };
+}
+
+type Decision = {workerId:number;overtimeDate:string;overtimeKind:string;status:string;totalMinutes:number};
+export function approvedTimeByDay(items:Decision[]) {
+  const totals=new Map<string,number>();
+  for(const item of items){
+    if(item.overtimeKind!=="actual" || !["approved","paid"].includes(item.status))continue;
+    const key=item.workerId+"/"+item.overtimeDate;
+    totals.set(key,(totals.get(key)??0)+item.totalMinutes);
+  }
+  return totals;
+}
+
+export async function timeReport(viewer:Parameters<typeof scopeFor>[0], date:string, period:Parameters<typeof reportRange>[1]){
+  if(!hasPermission(viewer,"overtime:read") || !hasPermission(viewer,"attendance:read"))
+    throw new TRPCError({code:"FORBIDDEN",message:"يتطلب التقرير صلاحية قراءة الحضور والإضافي"});
+  const report=await attendanceReport(viewer,date,period);
+  const ids=[...new Set(report.rows.map(row=>row.id))];
+  const decisions=ids.length ? (await listOvertime(viewer,{fromDate:report.from,toDate:report.to},{shiftWorkerIds:ids})).items : [];
+  const approved=approvedTimeByDay(decisions);
+  const today=operationalDate();
+  const rows=report.rows.flatMap(row=>{
+    if(row.date>today)return [];
+    const approvedMinutes=approved.get(row.id+"/"+row.date)??0;
+    if(!approvedMinutes && !row.first && !row.last && !row.review && row.status!=="unknown")return [];
+    const complete=!row.pendingEvidence;
+    return [{
+      workerId:row.id,name:row.name,employeeId:row.employeeId,department:row.department,date:row.date,
+      first:row.first,last:row.last,
+      observedLate:complete?row.observedLate:null,late:complete?row.late:null,
+      excluded:complete?row.excludedMakeup:null,extra:complete?row.extra:null,
+      approved:approvedMinutes,pending:!complete,
+    }];
+  });
+  return {from:report.from,to:report.to,source:report.source,rows};
 }
 export async function attendanceReport(
   viewer: Parameters<typeof scopeFor>[0],

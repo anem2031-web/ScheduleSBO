@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sendApprovedCorrection } from "./whatsapp-trial";
 const mocks = vi.hoisted(() => ({ getDb: vi.fn(), claim: vi.fn(), save: vi.fn(), stage: vi.fn() }));
 const tracking = vi.hoisted(() => ({ beginDelivery: vi.fn().mockResolvedValue(123), acceptedDelivery: vi.fn().mockResolvedValue(undefined), failedDelivery: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../shared/db", () => ({ getDb: mocks.getDb }));
@@ -29,6 +30,65 @@ function configure() {
   mocks.save.mockResolvedValue(undefined);
   mocks.stage.mockResolvedValue(undefined);
 }
+
+describe("one approved shift correction",()=>{
+  const payload={periodId:22,assignmentId:27,start:"15:30",end:"01:30"};
+  function setup(cancel=false,stale=false){
+    configure();
+    vi.stubEnv("WHATSAPP_CORRECTION_AUTO_SEND","true");
+    vi.stubEnv("WHATSAPP_TRIAL_UPDATE_TEMPLATE_APPROVED","true");
+    const results:unknown[][]=[
+      [{startDate:"2026-12-06",endDate:"2026-12-12",status:"published"}],
+      [{id:9,name:"A",phone:"+966570344919"},{id:10,name:"B",phone:"+966550931212"}],
+      cancel?[]:[{workerId:9,workDate:"2026-12-06",startTime:"15:30",endTime:"01:30"}],
+      [{workerId:9,weeklyRestDay:5}],[],[],
+      [{status:cancel?"cancelled":"confirmed",startTime:stale?"16:30":"15:30",endTime:"01:30"}]
+    ];
+    mocks.getDb.mockResolvedValue({select:()=>{
+      const value=results.shift();
+      const q:any={from:()=>q,where:()=>q,limit:()=>q,innerJoin:()=>q,leftJoin:()=>q,then:(resolve:any)=>resolve(value)};
+      return q;
+    }});
+    const send=vi.fn().mockResolvedValue({ok:true,json:async()=>({messages:[{id:"wamid.test"}]})});
+    vi.stubGlobal("fetch",send);
+    return send;
+  }
+  it("uses the update template for only the affected worker and day without assuming weekly delivery",async()=>{
+    const send=setup();
+    await sendApprovedCorrection(9,"2026-12-06",payload);
+    expect(send).toHaveBeenCalledTimes(1);
+    const body=JSON.parse(send.mock.calls[0][1].body);
+    expect(body.to).toBe("966570344919");
+    expect(body.template.name).toBe("wardia_schedule_update");
+    expect(body.template.components[0].parameters.map((p:any)=>p.text)).toEqual(["الأحد","06/12/2026","تغيير وقت الدوام","FROM 03:30 PM TO 01:30 AM","—"]);
+    expect(tracking.beginDelivery).toHaveBeenCalledWith(expect.objectContaining({workerId:9,kind:"update",workDate:"2026-12-06"}));
+    expect(mocks.save).toHaveBeenCalledWith(22,9,"test-claim",null,"idle");
+  });
+  it("sends a cancellation instead of an undefined shift and preserves other dates",async()=>{
+    const send=setup(true);
+    const prior=buildWeeklyTemplateValues({start:"2026-12-06",end:"2026-12-12",rows:[{date:"2026-12-07",from:"09:00",to:"13:00"}]});
+    mocks.claim.mockResolvedValue({claimId:"c",snapshot:prior});
+    await sendApprovedCorrection(9,"2026-12-06",{...payload,start:null,end:null});
+    expect(send.mock.calls[0][1].body).toContain("إلغاء فترة الدوام");
+    expect(mocks.save.mock.calls[0][3].slice(3)).toEqual(prior.slice(3));
+  });
+  it("does not send a stale change, a disabled notification or one outside the allowed numbers",async()=>{
+    const send=setup(false,true);
+    await expect(sendApprovedCorrection(9,"2026-12-06",payload)).rejects.toThrow("تغيرت");
+    expect(send).not.toHaveBeenCalled();
+    const other=setup();
+    await expect(sendApprovedCorrection(99,"2026-12-06",payload)).rejects.toThrow("خارج");
+    vi.stubEnv("WHATSAPP_CORRECTION_AUTO_SEND","false");
+    await expect(sendApprovedCorrection(9,"2026-12-06",payload)).rejects.toThrow("غير مفعّل");
+    expect(other).not.toHaveBeenCalled();
+  });
+  it("never automatically retries ambiguous delivery",async()=>{
+    setup().mockRejectedValue(new Error("timeout"));
+    await expect(sendApprovedCorrection(9,"2026-12-06",payload)).rejects.toThrow("UNKNOWN:");
+    expect(mocks.stage).toHaveBeenCalledWith(22,9,"test-claim",["الأحد","06/12/2026","تغيير وقت الدوام","FROM 03:30 PM TO 01:30 AM","—"]);
+    expect(mocks.save).toHaveBeenCalledWith(22,9,"test-claim",null,"needs_review");
+  });
+});
 
 describe("Meta test-number delivery guard", () => {
   it("requires an explicit switch to send automatically on publication", () => {

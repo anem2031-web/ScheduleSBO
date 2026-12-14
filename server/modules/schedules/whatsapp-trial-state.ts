@@ -60,9 +60,10 @@ export async function resolveScheduleDeliveryReview(input: { periodId: number; w
     if (!row || row.state === "idle") throw new Error("لا يوجد إرسال ينتظر المراجعة");
     if (row.state === "sending" && Date.now() - new Date(row.updatedAt).getTime() < 5 * 60 * 1000)
       throw new Error("الإرسال ما زال قيد المعالجة؛ انتظر خمس دقائق قبل مراجعته");
-    if (input.delivered && (!Array.isArray(row.pendingSnapshot) || row.pendingSnapshot.length !== 21))
+    const dayOnly = Array.isArray(row.pendingSnapshot) && row.pendingSnapshot.length === 5;
+    if (input.delivered && !dayOnly && (!Array.isArray(row.pendingSnapshot) || row.pendingSnapshot.length !== 21))
       throw new Error("لا توجد رسالة محفوظة يمكن تأكيدها كمرسلة");
-    await tx.update(whatsappTrialScheduleState).set({ snapshot: input.delivered ? row.pendingSnapshot : row.snapshot,
+    await tx.update(whatsappTrialScheduleState).set({ snapshot: input.delivered && !dayOnly ? row.pendingSnapshot : row.snapshot,
       pendingSnapshot: null, claimId: null, state: "idle" }).where(key(input.periodId, input.workerId));
     await tx.insert(auditLogs).values({ entityType: "whatsapp_trial_delivery", entityId: input.workerId, action: "update",
       performedBy: input.actorId, oldValues: { periodId: input.periodId, state: row.state },

@@ -104,6 +104,7 @@ async function main() {
             ]),
         "server/modules/overtime/malqa-db.test.ts",
         "server/modules/schedules/shift-corrections.integration.test.ts",
+        "server/modules/policies/late-punches.integration.test.ts",
       ],
       { env, stdio: "inherit", windowsHide: true },
     );

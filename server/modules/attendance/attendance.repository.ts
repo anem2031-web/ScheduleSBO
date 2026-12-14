@@ -29,6 +29,7 @@ export async function listBiometricWorkerLinks(streamId: string, workerIds?: num
   const previous = alias(link, previousName);
   return db.select({
     identityId: link.identityId,
+    workerId: link.workerId,
     pin: link.pin,
     deviceName: link.deviceName,
     employeeId: workers.employeeId,

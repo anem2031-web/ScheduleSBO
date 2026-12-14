@@ -3,6 +3,8 @@ import {
   describeDay,
   reportRange,
   attendanceReport,
+  timeReport,
+  approvedTimeByDay,
 } from "./attendance-report";
 import type { PolicyDayEvaluation } from "../policies/policy-evaluation";
 import { calculatePolicyDay } from "../policies/policy-engine";
@@ -22,6 +24,7 @@ it("keeps first and last punches while reporting excluded makeup and paid breaks
   };
   const result = calculatePolicyDay(input);
   expect(describeDay({ input, result } as PolicyDayEvaluation)).toMatchObject({
+    observedLate:30,
     first: input.punches[0].eventTimeUtc,
     last: input.punches[3].eventTimeUtc,
     minutes: 540,
@@ -36,6 +39,18 @@ it("keeps first and last punches while reporting excluded makeup and paid breaks
     includingPaidBreaks: null,
     excludedMakeup: null,
   });
+});
+it("reports actual approved time independently from planned and pending time",()=>{
+  const row={workerId:3,overtimeDate:"2026-12-06",overtimeKind:"actual",status:"approved",totalMinutes:40};
+  const totals=approvedTimeByDay([row,{...row,totalMinutes:15,status:"paid"},
+    {...row,overtimeKind:"planned"},{...row,status:"pending"},{...row,status:"rejected"},
+    {...row,workerId:4}]);
+  expect(totals.get("3/2026-12-06")).toBe(55);
+  expect(totals.get("4/2026-12-06")).toBe(40);
+});
+it("requires both attendance and overtime access",async()=>{
+  for(const permission of ["attendance:read","overtime:read"])
+    await expect(timeReport({role:"guard",id:1,permissions:[permission]},"2026-12-06","week")).rejects.toMatchObject({code:"FORBIDDEN"});
 });
 it("uses Sunday through Saturday and calendar months", () => {
   expect(reportRange("2026-12-31", "week")).toEqual({

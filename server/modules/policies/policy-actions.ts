@@ -1,11 +1,13 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { auditLogs, overtimes, schedulePeriods, shiftAssignments, supervisorAssignments, users, workers, workPolicyEvaluations, workPolicyOutbox } from "../../../drizzle/schema";
 import { normalizeWorkerPhone } from "../../../shared/worker-phone";
+import { addCalendarDays } from "../../../shared/weekly-schedule";
 import { getDb } from "../../shared/db";
 import { createTransactionalNotification } from "../notifications/notifications.repository";
 import { getPolicyForDate, queuePolicyAction, recordEvaluation } from "./policy-storage";
 import { recalcTimeBalance } from "../schedules/assignments.service";
-import { evaluateWorkersForRange } from "./policy-evaluation";
+import { evaluateWorkersForRange, type PolicyDayEvaluation } from "./policy-evaluation";
+import type { PolicyDatabase } from "./policy-storage";
 
 type Action = typeof workPolicyOutbox.$inferSelect;
 type Notice = {recipientId:number;title:string;message:string;actionUrl:string;channel?:"whatsapp";appNotified?:boolean};
@@ -60,16 +62,48 @@ async function cancelEvening(action:Action) {
   });
 }
 
-async function refreshWorkerBalances(action:Action){
+export async function saveCompleteEvaluation(db: PolicyDatabase, workerId:number,workDate:string,evaluation:PolicyDayEvaluation){
+  // A partially scanned source must not withdraw existing reviews, trigger
+  // a shift cancellation or produce final overtime evidence.
+  if(evaluation.sourceState==="partial" || evaluation.sourceState==="unavailable")return false;
+  const observation = {workerId,workDate,policyVersionId:evaluation.policy.id,input:{...evaluation.input},result:{...evaluation.result}};
+  if(!evaluation.result.periods.some(p=>p.breakWorkCandidateMinutes>0))await recordEvaluation(observation);
+  else {
+    const {queueBreakWork}=await import("../overtime/overtime.service");
+    await db.transaction(async tx=>{
+      const saved=await recordEvaluation(observation,tx);
+      if(saved.changed)await queueBreakWork(tx,workerId,evaluation);
+    });
+  }
+  return true;
+}
+
+export async function refreshWorkerBalances(action:Action){
   const db=await getDb();if(!db)return;
   const dates=Array.isArray(action.payload.dates)?action.payload.dates.filter((date):date is string=>typeof date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(date)):[];
   const from=typeof action.payload.fromDate==="string"?action.payload.fromDate:dates.slice().sort()[0]??action.workDate;
   const periods=await db.select({id:schedulePeriods.id,startDate:schedulePeriods.startDate,endDate:schedulePeriods.endDate}).from(schedulePeriods).where(and(gte(schedulePeriods.endDate,new Date(`${from}T00:00:00Z`)),inArray(schedulePeriods.status,["draft","published","locked"])));
-  for(const period of periods)if(!dates.length||dates.some(date=>date>=dayKey(period.startDate)&&date<=dayKey(period.endDate)))await recalcTimeBalance(action.workerId,period.id);
-  for(const day of Array.from(new Set(dates))){
-    const evaluation=(await evaluateWorkersForRange([action.workerId],day,day)).get(action.workerId)?.get(day);
-    if(evaluation)await recordEvaluation({workerId:action.workerId,workDate:day,policyVersionId:evaluation.policy.id,input:{...evaluation.input},result:{...evaluation.result}});
+  const uniqueDates=Array.from(new Set(dates)).sort();
+  // A rest transfer can span months. Avoid loading the intervening weeks.
+  const groups:string[][]=[];
+  for(const date of uniqueDates){
+    const group=groups.at(-1);
+    if(!group || date>addCalendarDays(group[0],6))groups.push([date]);
+    else group.push(date);
   }
+  for(const days of groups){
+    const evaluations=(await evaluateWorkersForRange([action.workerId],days[0],days.at(-1)!,Date.now(),undefined,undefined,{refresh:true})).get(action.workerId);
+    for(const day of days){
+      const evaluation=evaluations?.get(day);
+      if(evaluation && !await saveCompleteEvaluation(db,action.workerId,day,evaluation)){
+        await db.update(workPolicyOutbox).set({
+          status:"pending",claimedAt:evaluation.sourceState==="unavailable"?new Date():null,lastError:"بانتظار اكتمال قراءة البصمات لإعادة الحساب"
+        }).where(eq(workPolicyOutbox.id,action.id));
+        return;
+      }
+    }
+  }
+  for(const period of periods)if(!dates.length||dates.some(date=>date>=dayKey(period.startDate)&&date<=dayKey(period.endDate)))await recalcTimeBalance(action.workerId,period.id);
   await db.update(workPolicyOutbox).set({status:"completed",completedAt:new Date(),lastError:null}).where(eq(workPolicyOutbox.id,action.id));
 }
 
@@ -92,12 +126,20 @@ async function notify(action:Action,sender=sendPolicyWhatsApp){
 export async function dispatchPolicyActions(limit=40){
   const db=await getDb();if(!db)return {processed:0};
   // A process crash after a remote request is uncertain; never blindly resend it.
+  await db.update(workPolicyOutbox).set({status:"pending",claimedAt:null}).where(and(
+    eq(workPolicyOutbox.action,"refresh_worker_balances"),eq(workPolicyOutbox.status,"processing"),
+    lte(workPolicyOutbox.claimedAt,new Date(Date.now()-120000))));
   await db.update(workPolicyOutbox).set({status:"needs_review",lastError:"UNKNOWN: توقف التنفيذ بعد حجز الإجراء؛ يحتاج تحققًا قبل إعادة المحاولة"}).where(and(eq(workPolicyOutbox.status,"processing"),lte(workPolicyOutbox.claimedAt,new Date(Date.now()-120000))));
   // Missing WhatsApp configuration must not occupy every slot ahead of an
   // operational action. Among notifications, untouched rows precede retries.
-  const candidates=await db.select().from(workPolicyOutbox).where(eq(workPolicyOutbox.status,"pending")).orderBy(sql`CASE WHEN ${workPolicyOutbox.action} = 'notify_supervisor' THEN 1 ELSE 0 END`,asc(workPolicyOutbox.attempts),asc(workPolicyOutbox.createdAt)).limit(limit);
+  const candidates=await db.select().from(workPolicyOutbox).where(and(
+    eq(workPolicyOutbox.status,"pending"),or(isNull(workPolicyOutbox.claimedAt),lte(workPolicyOutbox.claimedAt,new Date(Date.now()-120000))))).orderBy(
+    sql`CASE WHEN ${workPolicyOutbox.action} = 'notify_shift_correction' THEN 0 WHEN ${workPolicyOutbox.action} = 'notify_supervisor' AND ${workPolicyOutbox.attempts}>0 THEN 2 ELSE 1 END`,
+    asc(workPolicyOutbox.createdAt),asc(workPolicyOutbox.attempts)).limit(limit);
   let processed=0;
+  let refreshCount=0;
   for(const candidate of candidates){
+    if(candidate.action==="refresh_worker_balances" && ++refreshCount>6)continue;
     const claimed=await db.transaction(async tx=>{
       const [row]=await tx.select().from(workPolicyOutbox).where(eq(workPolicyOutbox.id,candidate.id)).for("update");
       if(row?.status!=="pending")return false;
@@ -107,9 +149,20 @@ export async function dispatchPolicyActions(limit=40){
     try{
       if(candidate.action==="cancel_evening_period")await cancelEvening(candidate);
       else if(candidate.action==="notify_supervisor")await notify(candidate);
+      else if(candidate.action==="notify_shift_correction"){
+        const {sendApprovedCorrection}=await import("../schedules/whatsapp-trial");
+        await sendApprovedCorrection(candidate.workerId,candidate.workDate,candidate.payload);
+        await db.update(workPolicyOutbox).set({status:"completed",completedAt:new Date(),lastError:null}).where(eq(workPolicyOutbox.id,candidate.id));
+      }
       else if(candidate.action==="refresh_worker_balances")await refreshWorkerBalances(candidate);
       else throw new Error("نوع إجراء السياسات غير مدعوم");
-    }catch(error){await db.update(workPolicyOutbox).set({status:"needs_review",lastError:error instanceof Error?error.message.slice(0,500):"تعذر تنفيذ إجراء السياسة"}).where(eq(workPolicyOutbox.id,candidate.id));}
+    }catch(error){
+      const lastError=error instanceof Error?error.message.slice(0,500):"تعذر تنفيذ إجراء السياسة";
+      const stale=candidate.action==="notify_shift_correction" && lastError.startsWith("STALE:");
+      await db.update(workPolicyOutbox).set(stale
+        ? {status:"completed",completedAt:new Date(),lastError}
+        : {status:"needs_review",lastError}).where(eq(workPolicyOutbox.id,candidate.id));
+    }
     processed++;
   }
   return {processed};

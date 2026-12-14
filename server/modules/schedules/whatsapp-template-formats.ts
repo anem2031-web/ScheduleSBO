@@ -3,6 +3,7 @@ export type ScheduleMessageLanguage = "ar" | "en";
 export type ScheduleMessageOptions = { language: ScheduleMessageLanguage; format: ScheduleMessageFormat; workerName: string };
 
 const englishLabels: Record<string, string> = {
+  "إلغاء فترة الدوام": "Shift cancelled", "لا توجد فترة مجدولة": "No shift scheduled",
   "تعديل الاستراحة":"Break changed",
   "إجازة أسبوعية": "Weekly day off", "إجازة سنوية": "Annual leave", "إجازة مرضية": "Sick leave",
   "إجازة رسمية": "Public holiday", "إجازة معتمدة": "Approved leave", "إجازة طارئة": "Emergency leave",

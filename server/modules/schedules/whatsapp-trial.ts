@@ -358,7 +358,7 @@ export async function sendTrialProbe(recipientIndex: number): Promise<void> {
   await sendTrialTemplate(target);
 }
 
-async function prepareTrialForPublishedPeriod(periodId: number, requestedFormat: ScheduleMessageFormat = "media") {
+async function prepareTrialForPublishedPeriod(periodId: number, requestedFormat: ScheduleMessageFormat = "media", target?: {workerId:number;date:string}) {
   const config = trialConfig();
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -379,7 +379,7 @@ async function prepareTrialForPublishedPeriod(periodId: number, requestedFormat:
     const phone = recipientNumber(worker.phone);
     if (phone && config.recipients.has(phone)) unique.set(worker.id, { id: worker.id, phone, name: worker.name, nameEn: worker.nameEn ?? null, preferredLanguage: worker.preferredLanguage ?? "ar", rows: [] });
   }
-  const ids = Array.from(unique.keys());
+  const ids = Array.from(unique.keys()).filter(id=>!target || id===target.workerId);
   const [rows, settings, calendarHistory, leaves] = ids.length ? await Promise.all([
     db.select({ workerId: shiftAssignments.workerId, workDate: shiftAssignments.workDate, startTime: shiftAssignments.startTime, endTime: shiftAssignments.endTime, breakMinutes:shiftAssignments.breakMinutes })
       .from(shiftAssignments).where(and(eq(shiftAssignments.periodId, periodId), inArray(shiftAssignments.workerId, ids), inArray(shiftAssignments.status, [...ACTIVE_ASSIGNMENTS]))),
@@ -401,7 +401,7 @@ async function prepareTrialForPublishedPeriod(periodId: number, requestedFormat:
   for (const row of rows) unique.get(row.workerId)?.rows.push({ date: dateKey(row.workDate), from: row.startTime, to: row.endTime, breakMinutes:row.breakMinutes });
   const recipients = Array.from(unique.values())
     .filter((item): item is typeof item & { phone: string } => !!item.phone && config.recipients.has(item.phone));
-  const messages = recipients.map((item) => {
+  const messages = recipients.filter(item=>!target || item.id===target.workerId).map((item) => {
     const language: "ar" | "en" | null = item.preferredLanguage === "ar" ? "ar" : item.preferredLanguage === "en" ? "en" : null;
     const deliveryFormat = language === "ar" ? "text" as const : language === "en" ? requestedFormat : null;
     const configurationError = language === "en" && !config.enTemplatesApproved ? "القوالب الإنجليزية غير مفعلة في إعدادات واتساب"
@@ -412,7 +412,7 @@ async function prepareTrialForPublishedPeriod(periodId: number, requestedFormat:
       if (recipients.some((other) => other.id !== item.id && other.phone === item.phone))
         throw new Error("رقم الهاتف مرتبط بأكثر من عامل؛ صحح الربط قبل إرسال جدول شخصي");
       const values = buildWeeklyTemplateValues({
-        start, end, rows: item.rows, weeklyRestDay: settings.find((setting) => setting.workerId === item.id)?.weeklyRestDay, restDayByDate: Object.fromEntries(restDaysByWorker.get(item.id) ?? []), allowRestWorkDates,
+        start, end, rows: target ? item.rows.filter(row=>row.date===target.date) : item.rows, weeklyRestDay: settings.find((setting) => setting.workerId === item.id)?.weeklyRestDay, restDayByDate: Object.fromEntries(restDaysByWorker.get(item.id) ?? []), allowRestWorkDates,
         calendar: calendar.filter((entry) => entry.workerId === item.id).map((entry) => ({ date: dateKey(entry.date), code: entry.code,
           approved: entry.requestId != null ? entry.requestStatus === "approved" : entry.approvedBy != null && entry.approvedAt != null })),
         leaves: leaves.filter((leave) => leave.workerId === item.id && leave.startDate && leave.endDate && (leave.kind === "annual" || leave.kind === "sick"))
@@ -420,12 +420,70 @@ async function prepareTrialForPublishedPeriod(periodId: number, requestedFormat:
       });
       const missingDays = values.filter((value, index) => index % 3 === 1 && value === "لم يُحدد الدوام").length;
       return { workerId: item.id, name: item.name, nameEn: item.nameEn, phone: item.phone, language, deliveryFormat, configurationError, values,
-        error: missingDays ? `الجدول غير مكتمل: لم يُحدد الدوام في ${missingDays} أيام؛ لا يُرسل حتى يكتمل` : null };
+        error: !target && missingDays ? `الجدول غير مكتمل: لم يُحدد الدوام في ${missingDays} أيام؛ لا يُرسل حتى يكتمل` : null };
     } catch (error) {
       return { workerId: item.id, name: item.name, nameEn: item.nameEn, phone: item.phone, language, deliveryFormat, configurationError, values: null, error: error instanceof Error ? error.message : "تعذر تجهيز جدول العامل" };
     }
   });
   return { messages, skipped: unique.size - recipients.length };
+}
+
+// Only the corrected day is disclosed. Never promote a one-day update to a weekly send.
+export async function sendApprovedCorrection(workerId:number, date:string, payload:Record<string,unknown>) {
+  const config=trialConfig();
+  if (!config.enabled || config.connectionTest || process.env.WHATSAPP_CORRECTION_AUTO_SEND==="false")
+    throw new Error("إشعار تصحيح الدوام غير مفعّل");
+  const {periodId,assignmentId,start,end}=payload;
+  if(typeof periodId!=="number" || typeof assignmentId!=="number" || !isCalendarDate(date))
+    throw new Error("طلب إشعار غير صالح");
+  const db=await getDb();
+  if(!db)throw new Error("قاعدة البيانات غير متاحة");
+  const {claimId,snapshot}=await claimScheduleDelivery(periodId,workerId);
+  let attempted=false;
+  try {
+    const {messages}=await prepareTrialForPublishedPeriod(periodId,config.englishFormat,{workerId,date});
+    const message=messages[0];
+    if(!message)throw new Error("NOT_SENT: العامل غير متاح أو رقمه خارج قائمة الإرسال");
+    if(!message.values || !message.language || !message.deliveryFormat || message.error)
+      throw new Error(message.error || "تعذر تجهيز إشعار التصحيح");
+    const [row]=await db.select().from(shiftAssignments).where(and(eq(shiftAssignments.id,assignmentId),
+      eq(shiftAssignments.periodId,periodId),eq(shiftAssignments.workerId,workerId),eq(shiftAssignments.workDate,new Date(date)))).limit(1);
+    if(!row || (start==null ? row.status!=="cancelled" :
+      !ACTIVE_ASSIGNMENTS.some(status=>status===row.status) || row.startTime.slice(0,5)!==start || row.endTime.slice(0,5)!==end))
+      throw new Error("STALE: تغيرت الفترة بعد التصحيح، لم يُرسل التعديل القديم");
+    const stamp=date.slice(8)+"/"+date.slice(5,7)+"/"+date.slice(0,4);
+    const i=message.values.findIndex((v,index)=>index%3===0 && v===stamp);
+    if(i<0)throw new Error("التصحيح خارج الأسبوع المنشور");
+    const day=message.values.slice(i,i+3);
+    if(day[1]==="لم يُحدد الدوام"){
+      if(start!=null)throw new Error("تعذر تحديد وقت الفترة المصححة");
+      day[1]="لا توجد فترة مجدولة";
+    }
+    const next=snapshot ? [...snapshot] : null;
+    if(next) {
+      if(next.length!==21 || next[i]!==stamp)throw new Error("الجدول المرسل لا يطابق الأسبوع");
+      if(day.every((v,k)=>v===next[i+k])){
+        await saveScheduleDelivery(periodId,workerId,claimId,snapshot,"idle");
+        return;
+      }
+      next.splice(i,3,...day);
+    }
+    const update=[ARABIC_WEEKDAYS[i/3],stamp,start==null?"إلغاء فترة الدوام":"تغيير وقت الدوام",day[1],day[2]];
+    // The first notification may be a single day. Never mark the entire
+    // week as sent when an admin confirms this message manually.
+    await stageScheduleDelivery(periodId,workerId,claimId,next ?? update);
+    const options={language:message.language,format:message.deliveryFormat,workerName:message.nameEn?.trim()||message.name};
+    await trackedTemplateRequest({periodId,workerId,phone:message.phone,kind:"update",workDate:date},
+      (accepted,attempt)=>sendTrialUpdate(message.phone,update,options,accepted,attempt),()=>{attempted=true});
+    await saveScheduleDelivery(periodId,workerId,claimId,next,"idle");
+  } catch(error) {
+    const rejected=error instanceof MetaTrialError && error.status>=400 && error.status<500;
+    const uncertain=attempted && !rejected;
+    await saveScheduleDelivery(periodId,workerId,claimId,snapshot,uncertain?"needs_review":"idle");
+    if(uncertain) throw new Error("UNKNOWN: تعذر تأكيد الإرسال، راجع رسالة التصحيح قبل إعادة الإرسال");
+    if(rejected) throw new Error("NOT_SENT: رفض واتساب إشعار التصحيح، راجع سجل الرسائل");
+    throw error;
+  }
 }
 
 /** Read-only preview for the allowlisted workers; no access token or complete phone is returned. */

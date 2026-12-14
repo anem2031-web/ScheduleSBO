@@ -557,7 +557,8 @@ export function ShiftsBoard() {
     enabled: canRead,
     networkMode: "always",
     staleTime: 10_000,
-    refetchInterval: (current) => current.state.status === "error" ? false : 30_000,
+    refetchInterval: (current) => current.state.status === "error" ? false :
+      current.state.data?.sources.biometric === "partial" ? 2500 : 30_000,
     refetchOnWindowFocus: false,
     retry: false,
   });

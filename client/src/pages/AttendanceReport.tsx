@@ -24,7 +24,7 @@ export default function AttendanceReport({
   const q = trpc.operations.attendanceReport.useQuery(
     { date, period },
     { staleTime: 60000, retry: false, refetchOnWindowFocus: false,
-      refetchInterval: query=>query.state.data?.source==="partial" && query.state.dataUpdateCount<10?1500:false },
+      refetchInterval: query=>query.state.status==="error"?false:query.state.data?.source==="partial"?2500:false },
   );
   const labels: Record<string, string> = {
     all: t("الكل", "All", "سب"),
@@ -69,7 +69,7 @@ export default function AttendanceReport({
   const duration = (m: number | null) =>
     m === null
       ? "—"
-      : Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0");
+      : Math.floor(Math.round(m) / 60) + ":" + String(Math.round(m) % 60).padStart(2, "0");
   return (
     <section className="my-5 min-w-0 space-y-4 rounded-3xl bg-card p-4 shadow-sm">
       <div className="flex flex-wrap items-center gap-2">
