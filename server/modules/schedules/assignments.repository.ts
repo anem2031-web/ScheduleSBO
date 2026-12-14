@@ -13,6 +13,8 @@ import {
   dayTypes,
 } from "../../../drizzle/schema";
 import { getDb } from "../../shared/db";
+import { guardStartChanges, readStartEvidence } from "./start-change";
+import { operationalDate } from "../../../shared/operational-day";
 import { latestDatedEntries } from "../../../shared/policy-scheduling";
 
 /**
@@ -126,14 +128,59 @@ async function checkBreakDay(tx: PolicyClient, workerId:number, date:Date,
   }
 }
 
+type StoredAssignment = typeof shiftAssignments.$inferSelect;
+function removalChange(row: StoredAssignment) {
+  return {workerId:row.workerId, workDate:row.workDate.toISOString().slice(0,10), before:[row], after:[]};
+}
+
+// Keep the protected write in the same transaction as the check-in check.
+// A concurrent change must invalidate the old assignment, not change its successor.
+async function removeOriginal(tx: PolicyClient, row: StoredAssignment, actorId: number,
+  reason: string, replacementId?: number) {
+  const [write] = await tx.update(shiftAssignments).set({
+    status: replacementId ? "transferred" : "cancelled",
+    transferredToId: replacementId,
+    cancelReason: reason.trim(),
+    updatedBy: actorId,
+  }).where(and(eq(shiftAssignments.id,row.id), eq(shiftAssignments.status,row.status),
+    eq(shiftAssignments.workerId,row.workerId),eq(shiftAssignments.workDate,row.workDate),
+    eq(shiftAssignments.startTime,row.startTime),eq(shiftAssignments.endTime,row.endTime),
+    eq(shiftAssignments.updatedAt,row.updatedAt)));
+  if (write.affectedRows !== 1)
+    throw new TRPCError({code:"CONFLICT",message:"تغيّرت الفترة أثناء الحفظ. حدّث الجدول ثم أعد المحاولة."});
+}
+
 export async function insertAssignment(
-  values: typeof shiftAssignments.$inferInsert
+  values: typeof shiftAssignments.$inferInsert,
+  actorRole = "", reason?: string, original?: StoredAssignment,
 ) {
   const db = await requireDb();
+  const workDate = values.workDate.toISOString().slice(0,10);
+  const change = {workerId:values.workerId, workDate, before:[], after:[values]};
+  const changes = original ? [removalChange(original), change] : [change];
+  const evidence = await readStartEvidence(changes);
   return db.transaction(async tx=>{
     await checkBreakDay(tx,values.workerId,values.workDate,{add:values.breakMinutes??0});
+    if (changes.some(c => c.workDate <= operationalDate())) {
+      const people = await tx.select({id:workers.id, employeeId:workers.employeeId})
+        .from(workers).where(eq(workers.id, values.workerId));
+      await guardStartChanges(tx, actorRole, reason, changes, people, evidence);
+    }
     const [res] = await tx.insert(shiftAssignments).values(values).$returningId();
+    if (original) await removeOriginal(tx, original, values.createdBy, reason ?? "", res.id);
     return res.id;
+  });
+}
+
+export async function cancelGuarded(row: StoredAssignment, actorRole: string, actorId: number, reason: string) {
+  const change = removalChange(row);
+  const evidence = await readStartEvidence([change]);
+  const db = await requireDb();
+  await db.transaction(async tx => {
+    const people = await tx.select({id:workers.id, employeeId:workers.employeeId})
+      .from(workers).where(eq(workers.id, row.workerId)).for("update");
+    await guardStartChanges(tx, actorRole, reason, [change], people, evidence);
+    await removeOriginal(tx, row, actorId, reason);
   });
 }
 

@@ -103,6 +103,7 @@ async function main() {
               "server/modules/schedules/whatsapp-delivery-session.integration.test.ts",
             ]),
         "server/modules/overtime/malqa-db.test.ts",
+        "server/modules/schedules/shift-corrections.integration.test.ts",
       ],
       { env, stdio: "inherit", windowsHide: true },
     );

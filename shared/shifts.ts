@@ -10,6 +10,7 @@ export interface ShiftAttendanceView {
   checkOutUtc: string | null;
   actualMinutes: number | null;
   lateMinutes: number | null;
+  excludedMakeupMinutes?: number;
   earlyMinutes: number | null;
   extraMinutes: number | null;
   /** Machine-readable issues; they never imply an approved absence or attendance decision. */

@@ -2,6 +2,7 @@ import { createAuditLog } from "../../shared/audit";
 import * as repo from "./attendance.repository";
 import { operationalClockMinutes, operationalDate } from "../../../shared/operational-day";
 import { policyAttendanceView } from "../policies/policy-attendance-view";
+import { eligibleOverrun } from "../overtime/overtime.rules";
 
 /**
  * ============================================================================
@@ -109,23 +110,16 @@ function calculateLateMinutesFromAssignment(
 }
 
 function calculateOvertimeMinutesFromAssignment(
+  checkInTime: Date,
   checkOutTime: Date,
   assignment: {
     workDate: Date;
+    startTime: string;
     endTime: string;
     crossesMidnight: boolean;
   }
 ): number {
-  const shiftEnd = riyadhShiftInstant(
-    assignment.workDate,
-    assignment.endTime,
-    assignment.crossesMidnight ? 1 : undefined
-  );
-
-  return Math.max(
-    0,
-    Math.floor((checkOutTime.getTime() - shiftEnd.getTime()) / 60_000)
-  );
+  return eligibleOverrun(checkInTime, checkOutTime, assignment.workDate.toISOString().slice(0, 10), assignment.startTime, assignment.endTime);
 }
 
 export function calculateLateMinutes(
@@ -233,8 +227,8 @@ export async function recordCheckOut(params: {
     getRiyadhDateOnly(record.attendanceDate),
     record.checkInTime ?? undefined,
   );
-  const overtimeMinutes = assignment
-    ? calculateOvertimeMinutesFromAssignment(checkOutTime, assignment)
+  const overtimeMinutes = assignment && record.checkInTime
+    ? calculateOvertimeMinutesFromAssignment(record.checkInTime, checkOutTime, assignment)
     : 0;
 
   // احسب ساعات العمل الفعلية عند تسجيل الانصراف وخزّنها في السجل.
@@ -388,7 +382,8 @@ export async function approveCorrection(params: {
     let status = originalAttendance.status;
     const assignment = await repo.findWorkerAssignmentForDate(
       originalAttendance.workerId,
-      getRiyadhDateOnly(originalAttendance.attendanceDate)
+      getRiyadhDateOnly(originalAttendance.attendanceDate),
+      effectiveCheckIn ?? undefined
     );
 
     if (effectiveCheckIn) {
@@ -398,6 +393,7 @@ export async function approveCorrection(params: {
       const overtimeMinutes =
         assignment && effectiveCheckOut
           ? calculateOvertimeMinutesFromAssignment(
+              effectiveCheckIn,
               effectiveCheckOut,
               assignment
             )

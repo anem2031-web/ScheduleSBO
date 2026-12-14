@@ -9,6 +9,7 @@ import type {
   ShiftsWorkerView,
 } from "@shared/shifts";
 import { sundayOf } from "@shared/weekly-schedule";
+import { ShiftCorrectionAction } from "./ShiftCorrectionAction";
 import {
   shiftAttendanceLabel,
   shiftDateLabel,
@@ -28,6 +29,7 @@ export type ShiftSelection = {
   periodId?: number;
 };
 type Access = {
+  correctionSupervisorId?: number;
   attendance: boolean;
   overtime: boolean;
   workers: boolean;
@@ -407,6 +409,13 @@ export function ShiftDetails({
                       <dd>
                         {period.attendance.lateMinutes}{" "}
                         {text("دقيقة", "min", "منٹ")}
+                        {!!period.attendance.excludedMakeupMinutes && (
+                          <>
+                            {" · "}{text("مستبعد من الإضافي", "Excluded from overtime", "اوور ٹائم سے خارج")}{" "}
+                            {period.attendance.excludedMakeupMinutes}{" "}
+                            {text("دقيقة", "min", "منٹ")}
+                          </>
+                        )}
                       </dd>
                     </div>
                   )}
@@ -509,6 +518,17 @@ export function ShiftDetails({
                 )}
               </div>
             )}
+            {access.attendance && access.correctionSupervisorId != null &&
+              access.correctionSupervisorId === period.supervisorId &&
+              (selectedPeriodId == null || selectedPeriodId === period.id) &&
+              period.attendance.checkInUtc && (
+                <ShiftCorrectionAction
+                  key={[period.id, period.startTime, period.endTime].join("/")}
+                  workerId={worker.id}
+                  period={period}
+                  language={language}
+                />
+              )}
           </section>
         ))}
         {!day.periods.length && (

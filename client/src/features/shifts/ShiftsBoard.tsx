@@ -1106,6 +1106,9 @@ export function ShiftsBoard() {
               overtimeUnavailable={data?.sources.overtime === "unavailable"}
               access={{
                 ...access,
+                correctionSupervisorId:
+                  user?.role === "supervisor" && permits(permissions, "schedule:update") &&
+                  attendanceVisible && selectedDay.date <= today ? user.id : undefined,
                 attendance: attendanceVisible,
                 overtime:
                   access.overtime && data?.sources.overtime !== "restricted",

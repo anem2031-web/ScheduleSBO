@@ -58,6 +58,7 @@ import { deriveMorningTakeover, assertPolicyOperationalInterval } from "@shared/
 import { workspaceEntry } from "@/lib/workspace-entry";
 export type { BoardWorker, BoardAssignment } from "./weekly-board-model";
 import type { BoardWorker, BoardAssignment } from "./weekly-board-model";
+import {ShiftCorrections} from "./ShiftCorrections";
 
 type Draft = RosterDraft;
 const cellKey = rosterCellKey;
@@ -369,18 +370,11 @@ export function WeeklyBoard() {
   const restBlocked = (worker: BoardWorker, date: string) =>
     !!restLabel(worker, date) &&
     !model.get(worker.id)?.cells.get(date)?.allowRestWork;
-  const needsCorrectionReason = Object.values(drafts).some((draft) => {
-    const worker = visibleWorkers.find(
-      (person) => person.id === draft.workerId,
-    );
-    return (
-      draft.workDate < today &&
-      !!(
-        worker?.policyControlsActive ||
-        worker?.policyActiveDates?.includes(draft.workDate)
-      )
-    );
-  });
+  const needsCorrectionReason = Object.values(drafts).some(draft =>
+    draft.workDate < today ||
+    (draft.workDate === today && (user?.role === "admin" || user?.role === "hr_admin")) ||
+    model.get(draft.workerId)?.cells.get(draft.workDate)?.hasSavedMine
+  );
   // Future preparation may continue across pages/saves; existing future cells remain read-only.
   const initialFutureWeek = weekStart > sundayOf(today);
   const oneDaySupervisorEdit =
@@ -762,6 +756,25 @@ export function WeeklyBoard() {
           {normalizeDigits(error || queryError?.message || "")}
         </div>
       ) : null}
+      {permits(user?.permissions??[],"schedule:update") &&
+        (user?.role==="supervisor" || ((user?.role==="admin"||user?.role==="hr_admin")&&canApprove)) &&
+        <ShiftCorrections key={weekStart} supervisorId={user?.role==="supervisor"?user.id:undefined}
+          assignments={data?.assignments??[]} workers={visibleWorkers} locked={!!weekLocked}
+          drafts={Object.values(drafts)} initialReason={correctionReason}
+          blocked={user?.role==="supervisor"&&error.includes("بصمة")}
+          onSent={draft=>{
+            setError("");setMessage("");
+            if(draft) {
+              const key=cellKey(draft.workerId,draft.workDate);
+              setDrafts(current=>{
+                if(current[key]!==draft)return current;
+                const remaining={...current};
+                delete remaining[key];
+                return remaining;
+              });
+              if(Object.keys(drafts).length===1)setCorrectionReason("");
+            }
+          }}/>}
       {message && (
         <div
           role="status"
@@ -1264,11 +1277,20 @@ export function WeeklyBoard() {
               <div className="w-full space-y-1">
                 <Label htmlFor="past-schedule-reason">
                   {text(
-                    "سبب تصحيح الجدول السابق",
-                    "Reason for correcting a past schedule",
-                    "گزشتہ شیڈول کی اصلاح کی وجہ",
+                    "سبب تعديل الدوام",
+                    "Reason for schedule change",
+                    "شیڈول میں تبدیلی کی وجہ",
                   )}
                 </Label>
+                <p className="text-xs text-muted-foreground">
+                  {user?.role === "admin" || user?.role === "hr_admin"
+                    ? text("حفظ تغيير البداية بعد بصمة الحضور يسجّل اعتمادك الإداري وسبب التصحيح.",
+                        "Saving a start change after check-in records your administrative approval and reason.",
+                        "حاضری کے بعد آغاز کی تبدیلی محفوظ کرنے سے آپ کی انتظامی منظوری اور وجہ درج ہو گی۔")
+                    : text("عدّل الجدول واعتمده قبل إبلاغ العامل. بعد بصمة الدخول تصحح الشؤون الإدارية وقت البداية.",
+                        "Approve the schedule before notifying the worker. After check-in, HR must correct the start.",
+                        "کارکن کو اطلاع دینے سے پہلے شیڈول منظور کریں۔ حاضری کے بعد آغاز کی تبدیلی انتظامیہ کرے گی۔")}
+                </p>
                 <Input
                   id="past-schedule-reason"
                   value={correctionReason}

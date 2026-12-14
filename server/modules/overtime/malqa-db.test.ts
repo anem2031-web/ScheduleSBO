@@ -6,6 +6,7 @@ import { addCalendarDays } from "../../../shared/weekly-schedule";
 import { weeklyEvaluations } from "./malqa-week";
 import { createActualSettlement } from "./actual-settlement";
 import { eq } from "drizzle-orm";
+import { cancelGuarded, findAssignmentById } from "../schedules/assignments.repository";
 import * as reader from "../attendance/attendance.read-model";
 const items: reader.ShiftsBiometricEvidence["items"] = [];
 let fx: Awaited<ReturnType<typeof fixtureDb>>;
@@ -154,6 +155,21 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
         limit: 480,
       });
     });
+    it("excludes 30 minutes stayed late from the weekly total while retaining the paid break", async () => {
+      const original = [items[0].eventTimeUtc, items[3].eventTimeUtc];
+      try {
+        for (const index of [0,3]) {
+          items[index].eventTimeUtc = new Date(Date.parse(items[index].eventTimeUtc) + 1800000).toISOString();
+        }
+        const r = await read();
+        expect(r.summaries.get("100:" + start)).toMatchObject({
+          attendance:3210, leave:570, total:3780, extra:0, deficit:0,
+        });
+        expect(r.evidence.get(1000)).toMatchObject({part:"weekly",limit:0});
+      } finally {
+        [items[0].eventTimeUtc, items[3].eventTimeUtc] = original;
+      }
+    });
     it("waives full leave week", async () =>
       expect((await read()).summaries.get("101:" + start)).toMatchObject({
         leave: 3420,
@@ -196,6 +212,23 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
       });
       await allocate(1001, 10);
       expect((await read()).summaries.get("100:" + start)?.remaining).toBe(0);
+    });
+    it("locks a locally punched shift against removal and records a justified HR correction", async () => {
+      const row = (await findAssignmentById(1020))!;
+      vi.useFakeTimers({toFake:["Date"]}).setSystemTime(new Date(start+"T15:00:00+03:00"));
+      try {
+        await expect(cancelGuarded(row, "supervisor",100,"تغيير الموعد")).rejects.toMatchObject({
+          code:"FORBIDDEN",message:expect.stringContaining("بصمة حضور"),
+        });
+        await expect(cancelGuarded(row,"hr_admin",100," ")).rejects.toMatchObject({code:"BAD_REQUEST"});
+        expect((await findAssignmentById(row.id))?.status).toBe("confirmed");
+        await cancelGuarded(row, "hr_admin",100,"تصحيح إداري موثق");
+        expect(await findAssignmentById(row.id)).toMatchObject({status:"cancelled",cancelReason:"تصحيح إداري موثق"});
+      } finally {
+        vi.useRealTimers();
+        await fx.db.update(s.shiftAssignments).set({status:row.status,cancelReason:row.cancelReason,
+          updatedBy:row.updatedBy,updatedAt:row.updatedAt}).where(eq(s.shiftAssignments.id,row.id));
+      }
     });
   },
 );

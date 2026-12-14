@@ -8,6 +8,7 @@ import type { ShiftAttendanceView } from "../../../shared/shifts";
 import {
   DEFAULT_POLICY_RULES,
   countedDifference,
+  excludedMakeupMinutes,
   minutePrecision,
   policyRulesSchema,
   reconcilePolicyBreaks,
@@ -161,6 +162,7 @@ export type PolicyPeriodResult = ShiftAttendanceView & {
   breakWorkEvidenceIds: string[];
   breakExcessMinutes: number;
   countedLateMinutes: number;
+  excludedMakeupMinutes: number;
   countedEarlyMinutes: number;
   countedBreakExcessMinutes: number;
   isTakeoverBackup: boolean;
@@ -446,6 +448,7 @@ export function calculatePolicyDay(
       breakWorkEvidenceIds: [],
       breakExcessMinutes: 0,
       countedLateMinutes: 0,
+      excludedMakeupMinutes: 0,
       countedEarlyMinutes: 0,
       countedBreakExcessMinutes: 0,
       isTakeoverBackup,
@@ -631,9 +634,6 @@ export function calculatePolicyDay(
         note: "لا تحسم حصة المساء قبل ثبوت خروج الصباح؛ يلزم التحقق من البصمات.",
       });
     }
-    trace.push(
-      `الوردية ${period.id}: ${base.actualMinutes} دقيقة عمل صافية؛ ${base.regularMinutes} عادية و${base.overtimeMinutes} مرشحة للإضافي وتحتاج التبرير والاعتماد.`,
-    );
     return base;
   });
   const observedLateMinutes = minutePrecision(
@@ -659,6 +659,21 @@ export function calculatePolicyDay(
   );
   for (const period of periods) {
     period.countedLateMinutes = lateMinutes ? (period.lateMinutes ?? 0) : 0;
+    // Apply the daily grace once, then remove only the matching post-shift
+    // minutes from this period's net and OT. The punch pair remains untouched.
+    if (period.actualMinutes !== null && !period.excluded && !period.isTakeoverBackup) {
+      if (!input.restDay && !input.fullDayLeave && period.checkOutUtc && period.countedLateMinutes) {
+        const afterEnd = (Date.parse(period.checkOutUtc) - shiftBounds(input.workDate, period).end) / 60_000;
+        const excluded = excludedMakeupMinutes(period.countedLateMinutes, Math.min(afterEnd, period.overtimeMinutes));
+        period.excludedMakeupMinutes = excluded;
+        period.actualMinutes = minutePrecision(period.actualMinutes - excluded);
+        period.overtimeMinutes = minutePrecision(period.overtimeMinutes - excluded);
+        if (excluded > 0)
+          trace.push(`الوردية ${period.id}: استُبعدت ${excluded} دقيقة بعد نهاية الفترة مقابل التأخير. يبقى التأخير مسجلًا.`);
+      }
+      period.extraMinutes = period.overtimeMinutes;
+      trace.push(`الوردية ${period.id}: ${period.actualMinutes} دقيقة عمل صافية، ${period.regularMinutes} عادية و${period.overtimeMinutes} مرشحة للإضافي وتحتاج التبرير والاعتماد.`);
+    }
     period.countedEarlyMinutes = earlyMinutes ? (period.earlyMinutes ?? 0) : 0;
     period.countedBreakExcessMinutes = breakExcessMinutes
       ? period.breakExcessMinutes

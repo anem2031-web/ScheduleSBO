@@ -102,6 +102,44 @@ const morningFull = (): PolicySimulationInput => ({
 });
 
 describe("versioned policy day calculation", () => {
+  it.each([
+    ["01:00", 0, 0],
+    ["01:10", 10, 0],
+    ["01:30", 30, 0],
+    ["02:00", 30, 30],
+  ] as const)("excludes only same-shift makeup on a 15:30 arrival leaving at %s", (out, excluded, extra) => {
+    const input = base();
+    input.punches[0] = punch("in", "check_in", "15:30");
+    input.punches[3] = punch("out", "check_out", out, "2026-12-04");
+    const day = calculatePolicyDay(input);
+    expect(day).toMatchObject({lateMinutes: 30, earlyMinutes: 0, regularMinutes: 540,
+      actualMinutes: 540 + extra, overtimeMinutes: extra});
+    expect(day.periods[0]).toMatchObject({countedLateMinutes: 30, excludedMakeupMinutes: excluded,
+      paidBreakMinutes: 30, extraMinutes: extra, checkOutUtc: input.punches[3].eventTimeUtc});
+  });
+  it("uses the new schedule when the shift was moved before check-in", () => {
+    const input = base();
+    Object.assign(input.periods[0], {startTime:"15:30",endTime:"01:30"});
+    input.punches[0] = punch("in", "check_in", "15:30");
+    input.punches[3] = punch("out", "check_out", "01:30", "2026-12-04");
+    expect(calculatePolicyDay(input)).toMatchObject({lateMinutes:0,actualMinutes:570,overtimeMinutes:0});
+  });
+  it("never uses an evening overrun to cover morning lateness", () => {
+    const input = split();
+    input.punches[0] = punch("i1", "check_in", "08:30");
+    input.punches[5] = punch("o2", "check_out", "23:00");
+    const result = calculatePolicyDay(input);
+    expect(result.lateMinutes).toBe(30);
+    expect(result.periods[1]).toMatchObject({excludedMakeupMinutes:0,overtimeMinutes:30});
+  });
+  it("keeps paid rest-day work separate and honors normal daily grace", () => {
+    const input = base();
+    input.punches[0] = punch("in", "check_in", "15:05");
+    input.punches[3] = punch("out", "check_out", "01:05", "2026-12-04");
+    expect(calculatePolicyDay(input).periods[0]).toMatchObject({countedLateMinutes:0,excludedMakeupMinutes:0});
+    input.punches[0] = punch("in", "check_in", "15:30");
+    expect(calculatePolicyDay({...input,restDay:true}).periods[0]).toMatchObject({excludedMakeupMinutes:0, actualMinutes:545});
+  });
   it("uses net daily hours, keeps overnight movements on the operational work date, and does not mutate inputs", () => {
     const input = base(),
       original = structuredClone(input);

@@ -214,6 +214,8 @@ export async function createAssignment(input: {
   jobTitleId?: number | null;
   workDate: string;
   createdBy: number;
+  actorRole?: string;
+  transferFrom?: Awaited<ReturnType<typeof requireAssignment>>;
   reason?: string;
 }) {
   const { worker, template, settings, existing } =
@@ -305,7 +307,7 @@ export async function createAssignment(input: {
     breakMinutes: template.breakMinutes,
     status: "planned",
     createdBy: input.createdBy,
-  });
+  }, input.actorRole, input.reason, input.transferFrom);
 
   await createAuditLog(
     "shift_assignment",
@@ -317,6 +319,8 @@ export async function createAssignment(input: {
       periodId: input.periodId,
       workerId: input.workerId,
       shiftCode: template.code,
+      startTime,
+      endTime,
       workDate: input.workDate,
       plannedMinutes,
     },
@@ -332,6 +336,7 @@ export async function cancelAssignment(input: {
   assignmentId: number;
   reason: string;
   cancelledBy: number;
+  actorRole?: string;
 }) {
   if (!input.reason.trim()) {
     throw new ScheduleError("BAD_REQUEST", "سبب الإلغاء مطلوب");
@@ -343,17 +348,13 @@ export async function cancelAssignment(input: {
       `لا يمكن إلغاء تكليف حالته "${assignment.status}"`,
     );
   }
-  await repo.updateAssignment(assignment.id, {
-    status: "cancelled",
-    cancelReason: input.reason.trim(),
-    updatedBy: input.cancelledBy,
-  });
+  await repo.cancelGuarded(assignment, input.actorRole ?? "", input.cancelledBy, input.reason);
   await createAuditLog(
     "shift_assignment",
     assignment.id,
     "delete",
     input.cancelledBy,
-    { status: assignment.status },
+    { status: assignment.status, startTime:assignment.startTime, endTime:assignment.endTime },
     { status: "cancelled" },
     input.reason,
   );
@@ -399,6 +400,7 @@ export async function transferAssignment(input: {
   newSupervisorId?: number;
   reason: string;
   transferredBy: number;
+  actorRole?: string;
 }) {
   if (!input.reason.trim()) {
     throw new ScheduleError("BAD_REQUEST", "سبب النقل مطلوب");
@@ -412,6 +414,7 @@ export async function transferAssignment(input: {
   }
 
   const newAssignment = await createAssignment({
+    transferFrom: original,
     periodId: original.periodId,
     workerId: original.workerId,
     shiftTemplateId: input.newShiftTemplateId ?? original.shiftTemplateId,
@@ -422,20 +425,16 @@ export async function transferAssignment(input: {
     jobTitleId: original.jobTitleId,
     workDate: input.newWorkDate ?? dstr(original.workDate),
     createdBy: input.transferredBy,
+    actorRole: input.actorRole,
+    reason: input.reason,
   });
 
-  await repo.updateAssignment(original.id, {
-    status: "transferred",
-    transferredToId: newAssignment!.id,
-    cancelReason: input.reason.trim(),
-    updatedBy: input.transferredBy,
-  });
   await createAuditLog(
     "shift_assignment",
     original.id,
     "update",
     input.transferredBy,
-    { status: original.status },
+    { status: original.status, startTime:original.startTime, endTime:original.endTime },
     { status: "transferred", transferredToId: newAssignment!.id },
     input.reason,
   );

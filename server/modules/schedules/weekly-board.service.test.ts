@@ -14,6 +14,7 @@ vi.mock("../overtime/schedule-excess", () => ({
   syncScheduleExcess: vi.fn(async () => {}),
 }));
 const mocks = vi.hoisted(() => ({
+  evidence: vi.fn(),
   getDb: vi.fn(),
   policy: vi.fn(),
   hours: vi.fn(),
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   allowances: vi.fn(),
   queue: vi.fn(),
 }));
+vi.mock("../attendance/attendance.read-model", () => ({readShiftsBiometricEvidence:mocks.evidence}));
 vi.mock("../policies/break-plans", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../policies/break-plans")>();
   return {...actual, readBreakBook: async () => actual.breakBook(mocks.allowances()??[], [], [], true)};
@@ -88,7 +90,7 @@ function transactionFixture(results: unknown[][]) {
       [{ locationId: 11, departmentId: 1 }],
     );
   const tx = {
-    select: vi.fn(() => query(results.shift() ?? [])),
+    select: vi.fn((fields?: {time?:unknown}) => query(fields?.time ? [] : results.shift() ?? [])),
     insert: vi.fn(),
     update: vi.fn(),
   };
@@ -108,6 +110,7 @@ function transactionFixture(results: unknown[][]) {
 }
 const worker = {
   id: 7,
+  employeeId: "QA7",
   isActive: true,
   status: "active",
   departmentId: 1,
@@ -131,8 +134,10 @@ const settings = {
 };
 
 describe("scoped direct weekly scheduling", () => {
+  afterEach(() => vi.useRealTimers());
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.useFakeTimers().setSystemTime(new Date("2026-10-17T10:00:00Z"));
     mocks.policy.mockResolvedValue(null);
     mocks.breaks.mockImplementation(
       async (_id: number, dates: string[], fallback: number | null) =>
@@ -505,6 +510,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
     vi.resetAllMocks();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-03T12:00:00Z"));
+    mocks.evidence.mockResolvedValue({state:"ready",linkedEmployeeIds:["QA7"],items:[]});
     mocks.policy.mockResolvedValue({ id: 1, rules: DEFAULT_POLICY_RULES });
     mocks.breaks.mockImplementation(
       async (_id: number, dates: string[], fallback: number | null) =>
@@ -592,6 +598,19 @@ describe("effective policy enforcement in actual weekly saves", () => {
     );
     return saved;
   };
+  it("stops a supervisor replacing a punched start before any write", async () => {
+    const target = cell();
+    target.intervals = [{startTime:"06:30",endTime:"10:30"}];
+    const fixture = prepare([target],[{id:9,workerId:7,workDate:target.workDate,supervisorId:12,
+      periodId:30,status:"confirmed",startTime:"06:00",endTime:"10:00",breakMinutes:0}]);
+    mocks.evidence.mockResolvedValueOnce({state:"ready", linkedEmployeeIds:["QA7"],items:[
+      {employeeId:"QA7",eventType:"check_in",eventTimeUtc:"2026-12-03T03:30:00Z"}]});
+    await expect(saveWeeklyCells({id:12,role:"supervisor"},{
+      weekStart:"2026-11-29", changes:[target], reason:"تغيير وقت الدوام"
+    })).rejects.toMatchObject({code:"FORBIDDEN",message:expect.stringContaining("بصمة حضور")});
+    expect(fixture.tx.insert).not.toHaveBeenCalled();
+    expect(fixture.tx.update).not.toHaveBeenCalled();
+  });
   const persistFullMorning = async (
     breakMinutes = 30,
     requiredMinutes = 540,
@@ -674,6 +693,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
       { id: 12, role: "supervisor" },
       {
         weekStart: "2026-11-29",
+        reason: "تمديد الفترة الصباحية",
         changes: [
           {
             workerId: 7,

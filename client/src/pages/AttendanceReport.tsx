@@ -151,6 +151,15 @@ export default function AttendanceReport({
               "ہر اندراج ایک کارکن کا ایک دن ہے۔ شرح صرف حاضری اور تصدیق شدہ غیر حاضری سے ہے۔ دورانیہ گھنٹے اور منٹ۔",
             )}
           </p>
+          {rows.some(x => (x.excludedMakeup ?? 0) > 0) && (
+            <p className="text-xs text-amber-800">
+              {t(
+                "البقاء بعد الدوام بقدر التأخير مستبعد من العمل والإضافي. مدة التأخير مسجلة ولا تُخصم ثانية من الساعات المعروضة.",
+                "Time stayed late to cover a late arrival is excluded from work and overtime. Do not deduct it again.",
+                "تاخیر پوری کرنے کے لیے اضافی قیام کام اور اوور ٹائم میں شامل نہیں۔ اسے دوبارہ منہا نہ کریں۔",
+              )}
+            </p>
+          )}
           {rows.some((x) => x.incomplete) && (
             <p className="text-sm text-amber-800">
               {t(
@@ -200,8 +209,10 @@ export default function AttendanceReport({
                     t("الحالة", "Status", "حالت"),
                     t("أول دخول", "First in", "آمد"),
                     t("آخر خروج", "Last out", "روانگی"),
-                    t("العمل", "Worked", "کام"),
+                    t("صافي العمل", "Net work", "خالص کام"),
+                    t("مع الاستراحة المدفوعة", "With paid breaks", "تنخواہ سمیت وقفے کے ساتھ"),
                     labels.late,
+                    t("بقاء مستبعد بعد الدوام", "Excluded after shift", "شفٹ کے بعد غیر شمار شدہ وقت"),
                     t("خروج مبكر", "Early exit", "جلد روانگی"),
                     t("الاستراحة المرصودة", "Observed break", "وقفہ"),
                     t("إضافي محسوب", "Calculated OT", "اضافی"),
@@ -234,7 +245,7 @@ export default function AttendanceReport({
                       {x.first ? riyadhTime(x.first) : "—"}
                     </td>
                     <td className="p-3">{x.last ? riyadhTime(x.last) : "—"}</td>
-                    {[x.minutes, x.late, x.early, x.breaks, x.extra].map(
+                    {[x.minutes, x.includingPaidBreaks, x.late, x.excludedMakeup, x.early, x.breaks, x.extra].map(
                       (m, i) => (
                         <td className="p-3 text-start" key={i}>
                           <bdi>{duration(m)}</bdi>

@@ -1,6 +1,7 @@
 import type { ShiftAttendanceView } from "../../../shared/shifts";
 import {
   minutePrecision,
+  excludedMakeupMinutes,
   reconcilePolicyBreaks,
   type PolicyBreakPunch,
   type PolicyRules,
@@ -391,6 +392,12 @@ export function matchShiftAttendance(
         0,
         minutes((Date.parse(end!) - period.end) / 60_000),
       );
+      if (!options.policyRules) {
+        const excluded = excludedMakeupMinutes(view.lateMinutes, view.extraMinutes);
+        if (excluded) view.excludedMakeupMinutes = excluded;
+        view.extraMinutes -= excluded;
+        view.actualMinutes = Math.max(0, view.actualMinutes - excluded);
+      }
     } else if (issues.length) {
       // Preserve the unavailable/needs-review status set above.
     } else if (start || end)

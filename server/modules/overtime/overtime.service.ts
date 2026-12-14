@@ -38,7 +38,7 @@ import { validateApprovedPermissionOverlap } from "../leaves/approved-absence";
 import {
   actualRegularMinutes,
   overtimeExtensionMinutes,
-  overrunMinutes,
+  eligibleOverrun,
   shiftEndInstant,
   shiftInstant,
 } from "./overtime.rules";
@@ -613,9 +613,11 @@ export async function listOvertime(
     const assignment = entry.assignment,
       origin = source(assignment, entry.primaryBranch);
     if (!allowed(origin)) return [];
-    const minutes = overrunMinutes(
+    const minutes = eligibleOverrun(
+      punch.checkInTime,
       punch.checkOutTime,
       workDate,
+      assignment.startTime,
       assignment.endTime,
     );
     if (minutes <= 0 || recorded.has(`${punch.id}:${assignment.id}`)) return [];
@@ -797,9 +799,11 @@ export async function createOvertime(
           code: "CONFLICT",
           message: "سجل البصمة لا يطابق فترة المشرف المحددة",
         });
-      minutes = overrunMinutes(
+      minutes = eligibleOverrun(
+        punch.checkInTime,
         punch.checkOutTime,
         key(assignment.workDate),
+        assignment.startTime,
         assignment.endTime,
       );
       if (minutes <= 0)
@@ -1098,7 +1102,7 @@ export async function decideOvertime(
         punch.checkInTime.getTime() < periodStart - 30 * 60_000 ||
         punch.checkInTime.getTime() >= periodEnd ||
         punch.checkOutTime.getTime() < extraEnd ||
-        Math.floor((extraEnd - periodEnd) / 60_000) !== expectedMinutes
+        eligibleOverrun(punch.checkInTime, new Date(extraEnd), workDate, assignment.startTime, assignment.endTime) !== expectedMinutes
       )
         throw new TRPCError({
           code: "CONFLICT",

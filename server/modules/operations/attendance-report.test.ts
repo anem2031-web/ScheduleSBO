@@ -5,6 +5,38 @@ import {
   attendanceReport,
 } from "./attendance-report";
 import type { PolicyDayEvaluation } from "../policies/policy-evaluation";
+import { calculatePolicyDay } from "../policies/policy-engine";
+it("keeps first and last punches while reporting excluded makeup and paid breaks separately", () => {
+  const input: PolicyDayEvaluation["input"] = {
+    workDate: "2026-12-14",
+    requiredMinutes: 570,
+    periods: [
+      { id: 1, startTime: "15:00", endTime: "01:00", breakMinutes: 30 },
+    ],
+    punches: [
+      { id: "a", eventType: "check_in", eventTimeUtc: "2026-12-14T12:30:00Z" },
+      { id: "b", eventType: "break_out", eventTimeUtc: "2026-12-14T16:00:00Z" },
+      { id: "c", eventType: "break_in", eventTimeUtc: "2026-12-14T16:30:00Z" },
+      { id: "d", eventType: "check_out", eventTimeUtc: "2026-12-14T22:30:00Z" },
+    ],
+  };
+  const result = calculatePolicyDay(input);
+  expect(describeDay({ input, result } as PolicyDayEvaluation)).toMatchObject({
+    first: input.punches[0].eventTimeUtc,
+    last: input.punches[3].eventTimeUtc,
+    minutes: 540,
+    includingPaidBreaks: 570,
+    late: 30,
+    breaks: 30,
+    excludedMakeup: 30,
+    extra: 0,
+  });
+  expect(describeDay()).toMatchObject({
+    minutes: null,
+    includingPaidBreaks: null,
+    excludedMakeup: null,
+  });
+});
 it("uses Sunday through Saturday and calendar months", () => {
   expect(reportRange("2026-12-31", "week")).toEqual({
     from: "2026-12-27",

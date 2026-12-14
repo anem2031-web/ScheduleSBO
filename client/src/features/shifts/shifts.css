@@ -810,6 +810,53 @@
   border-color: #729f8d;
   box-shadow: 0 0 0 1px #729f8d;
 }
+.shifts-page .sp-correction {
+  margin-top: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.shifts-page .sp-correction-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-block: 7px;
+  color: var(--sp-green);
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+}
+.shifts-page .sp-correction-link:hover {
+  text-decoration: underline;
+}
+.shifts-page .sp-correction form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sp-line);
+}
+.shifts-page .sp-correction-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+  gap: 10px;
+}
+.shifts-page .sp-correction-times input,
+.shifts-page .sp-correction textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 7px;
+  border: 1px solid var(--sp-line);
+  border-radius: 7px;
+  background: var(--sp-surface);
+  color: inherit;
+  font-size: 16px;
+}
+.shifts-page .sp-correction-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .shifts-page .sp-detail-period h3 {
   font-size: 14px;
   font-weight: 600;

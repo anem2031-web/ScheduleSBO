@@ -198,6 +198,11 @@ export const POLICY_CATALOG = [
 
 export const minutePrecision = (value: number) =>
   Math.round(value * 1_000_000) / 1_000_000;
+
+/** Staying late cannot replace a missed start. Never offset another shift. */
+export function excludedMakeupMinutes(late: number, afterEnd: number) {
+  return minutePrecision(Math.max(0, Math.min(late, afterEnd)));
+}
 /** The entire difference is counted after exceeding the grace; the grace is never subtracted. */
 export function countedDifference(minutes: number, graceMinutes: number) {
   return minutes > graceMinutes ? minutePrecision(minutes) : 0;

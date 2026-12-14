@@ -1,4 +1,6 @@
 import { readBreakBook } from "../policies/break-plans";
+import { guardStartChanges, readStartEvidence } from "./start-change";
+import { finishCorrection, prepareApproval, type CorrectionApproval } from "./shift-corrections";
 import { allowedIntervalBreak, remainingBreaks, breakConflict } from "../../../shared/paid-breaks";
 import { TRPCError } from "@trpc/server";
 import { randomUUID } from "node:crypto";
@@ -144,7 +146,16 @@ export type WeeklyCellChange = {
 };
 
 /** Atomic save: validate the complete proposed roster before changing a single slot. */
-export async function saveWeeklyCells(
+export async function approveCorrection(actor:Actor,id:number,note:string) {
+  const plan=await prepareApproval(actor,id);
+  return persistWeeklyCells(actor,{...plan,reason:note},plan);
+}
+
+export function saveWeeklyCells(actor:Actor,input:Parameters<typeof persistWeeklyCells>[1]) {
+  return persistWeeklyCells(actor,input);
+}
+
+async function persistWeeklyCells(
   actor: Actor,
   input: {
     weekStart: string;
@@ -152,6 +163,7 @@ export async function saveWeeklyCells(
     changes: WeeklyCellChange[];
     reason?: string;
   },
+  correction?:CorrectionApproval,
 ) {
   assertActor(actor, true);
   assertWeek(input.weekStart);
@@ -196,6 +208,7 @@ export async function saveWeeklyCells(
   }
   const db = await getDb();
   if (!db) throw new Error("Database not available");
+  const evidence = await readStartEvidence(input.changes);
   return db.transaction(async (tx) => {
     const ids = Array.from(new Set(input.changes.map((c) => c.workerId))).sort(
       (a, b) => a - b,
@@ -317,10 +330,14 @@ export async function saveWeeklyCells(
       .for("update");
     const old = all.filter(
       (a) =>
+        (!correction || a.id === correction.assignmentId) &&
         a.supervisorId === ownerId &&
         seen.has(`${a.workerId}:${ds(a.workDate)}`) &&
         activeStatuses.includes(a.status as any),
     );
+    if(correction) {
+      await finishCorrection(tx,actor,correction.requestId,input.reason!,{plan:correction,original:old[0]});
+    }
     const policyByDate = new Map<
       string,
       Awaited<ReturnType<typeof getPolicyForDate>>
@@ -500,19 +517,30 @@ export async function saveWeeklyCells(
       )
         fail("ليس لديك صلاحية إضافة فترات جديدة", "FORBIDDEN");
     }
+    const startApprovals = await guardStartChanges(tx, actor.role, input.reason,
+      input.changes.map(cell => ({
+        workerId: cell.workerId, workDate: cell.workDate, after: cell.intervals,
+        before: old.filter(a => a.workerId === cell.workerId && ds(a.workDate) === cell.workDate),
+      })), lockedWorkers, evidence);
     if (
       old.some(
         (a) =>
           a.status === "completed" &&
           !(
-            (policyByDate.get(ds(a.workDate)) || controlPolicy) &&
+            (correction || policyByDate.get(ds(a.workDate)) || controlPolicy) &&
             ["admin", "hr_admin"].includes(actor.role) &&
-            ds(a.workDate) < today &&
+            ds(a.workDate) <= today &&
             (input.reason?.trim().length ?? 0) >= 3
           ),
       )
     )
       fail("لا يمكن تغيير فترة منفذة من شاشة الجدولة", "PRECONDITION_FAILED");
+    if (input.changes.some(cell => {
+      const prior = old.filter(a => a.workerId === cell.workerId && ds(a.workDate) === cell.workDate);
+      return prior.some(a => !cell.intervals.some(i =>
+        i.startTime.slice(0,5) === a.startTime.slice(0,5) && i.endTime.slice(0,5) === a.endTime.slice(0,5)));
+    }) && (input.reason?.trim().length ?? 0) < 3)
+      fail("اكتب سبب تعديل مواعيد الدوام أو حذف الفترة");
     const oldIds = new Set(old.map((a) => a.id));
     const proposed: Array<{
       id: number;
@@ -697,7 +725,8 @@ export async function saveWeeklyCells(
       );
     if (period && !["draft", "published"].includes(period.status))
       fail("هذا الأسبوع مقفل أو مؤرشف ولا يقبل التعديل", "PRECONDITION_FAILED");
-    if (period?.status === "published") {
+    if (correction && !period) fail("لم يعد الجدول متاحًا لاعتماد الطلب","CONFLICT");
+    if (!correction && period?.status === "published") {
       await tx
         .update(schedulePeriods)
         .set({ status: "draft", publishedBy: null, publishedAt: null })
@@ -721,12 +750,12 @@ export async function saveWeeklyCells(
         .where(eq(schedulePeriods.id, inserted.id));
     }
     // Keep history and reuse an owned unique slot when its start time stays unchanged.
-    if (old.length)
+    if (old.length && (!correction || !input.changes[0].intervals.length))
       await tx
         .update(shiftAssignments)
         .set({
           status: "cancelled",
-          cancelReason: "تعديل الجدول الأسبوعي",
+          cancelReason: correction ? input.reason : "تعديل الجدول الأسبوعي",
           updatedBy: actor.id,
         })
         .where(
@@ -777,12 +806,15 @@ export async function saveWeeklyCells(
             .where(eq(shiftTemplates.code, code));
           templates.push(template);
         }
-        const slot = all.find(
+        const matchingSlot = all.find(
           (a) =>
             a.workerId === cell.workerId &&
             ds(a.workDate) === cell.workDate &&
             a.startTime.slice(0, 5) === interval.startTime,
         );
+        if(correction && matchingSlot && matchingSlot.id!==correction.assignmentId)
+          fail("يوجد سجل آخر بنفس بداية الفترة. راجع الموعد قبل الاعتماد","CONFLICT");
+        const slot = correction ? old[0] : matchingSlot;
         const values = {
           periodId: period.id,
           workerId: cell.workerId,
@@ -800,7 +832,7 @@ export async function saveWeeklyCells(
               )
             : intervalWorkMinutes(interval),
           breakMinutes: interval.breakMinutes ?? 0,
-          status: "planned" as const,
+          status: correction ? old[0].status : "planned" as const,
           cancelReason: null,
           updatedBy: actor.id,
         };
@@ -809,9 +841,9 @@ export async function saveWeeklyCells(
             slot.supervisorId !== ownerId ||
             (slot.status === "completed" &&
               !(
-                (policyByDate.get(cell.workDate) || controlPolicy) &&
+                (correction || policyByDate.get(cell.workDate) || controlPolicy) &&
                 ["admin", "hr_admin"].includes(actor.role) &&
-                cell.workDate < today &&
+                cell.workDate <= today &&
                 (input.reason?.trim().length ?? 0) >= 3
               )) ||
             slot.status === "transferred"
@@ -1103,6 +1135,8 @@ export async function saveWeeklyCells(
       oldValues: old,
       newValues: {
         supervisorId: ownerId,
+        startApprovals,
+        correctionRequestId:correction?.requestId,
         revision: savedRevision,
         changes: input.changes,
       },

@@ -27,6 +27,7 @@ import * as scheduleService from "./schedules.service";
 import * as assignmentsService from "./assignments.service";
 import * as workerCardService from "./worker-card.service";
 import * as weeklyBoardService from "./weekly-board.service";
+import {correctionInput, decisionInput, listCorrections, submitCorrection, rejectCorrection} from "./shift-corrections";
 import { previewTrialForPublishedPeriod, sendTrialForPublishedPeriod, sendTrialProbe, trialConfig } from "./whatsapp-trial";
 import { listScheduleDeliveryReviews, resolveScheduleDeliveryReview } from "./whatsapp-trial-state";
 import { deliveryReportStatuses, getWhatsAppDeliveryReport } from './whatsapp-delivery-report';
@@ -128,6 +129,17 @@ const dateStr = z
 const timeStr = z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, "صيغة الوقت HH:MM");
 
 export const schedulesRouter = router({
+  shiftCorrections: protectedProcedure
+    .input(z.object({ assignmentId: z.number().int().positive() }).optional())
+    .query(({ ctx, input }) => listCorrections(ctx.user, input?.assignmentId)),
+  submitShiftCorrection: protectedProcedure.input(correctionInput)
+    .mutation(({ctx,input})=>submitCorrection(ctx.user,input)),
+  decideShiftCorrection: protectedProcedure.input(decisionInput)
+    .mutation(async ({ctx,input})=>{
+      if(input.approve) await weeklyBoardService.approveCorrection(ctx.user,input.id,input.note);
+      else await rejectCorrection(ctx.user,input.id,input.note);
+      return {approved:input.approve};
+    }),
   getWhatsAppDeliveryReport: protectedProcedure.input(z.object({
     weekStart:dateStr.optional(), dateFrom:dateStr.optional(),dateTo:dateStr.optional(),search:z.string().max(100).optional(),
     status:z.enum(deliveryReportStatuses).optional(),kind:z.enum(['weekly','update']).optional(),
@@ -815,6 +827,7 @@ export const schedulesRouter = router({
           });
         return await assignmentsService.createAssignment({
           ...input,
+          actorRole: ctx.user.role,
           supervisorId: input.supervisorId ?? ctx.user.id,
           createdBy: ctx.user.id,
         });
@@ -859,6 +872,7 @@ export const schedulesRouter = router({
         await assertAssignmentWrite(ctx.user, input.assignmentId);
         return await assignmentsService.cancelAssignment({
           ...input,
+          actorRole: ctx.user.role,
           cancelledBy: ctx.user.id,
         });
       } catch (e) {
@@ -886,6 +900,7 @@ export const schedulesRouter = router({
         await assertAssignmentWrite(ctx.user, input.assignmentId);
         return await assignmentsService.transferAssignment({
           ...input,
+          actorRole: ctx.user.role,
           transferredBy: ctx.user.id,
         });
       } catch (e) {
