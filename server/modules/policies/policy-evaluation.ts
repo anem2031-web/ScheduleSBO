@@ -45,6 +45,7 @@ import {
 const ds = (value: Date | string) =>
   value instanceof Date ? value.toISOString().slice(0, 10) : value.slice(0, 10);
 export type PolicyDayEvaluation = {
+  officialAbsent?: boolean;
   policy: NonNullable<Awaited<ReturnType<typeof getPolicyForDate>>>;
   input: PolicySimulationInput;
   result: PolicyDayResult;
@@ -434,7 +435,7 @@ export async function evaluateWorkersForRange(
           `غياب معتمد من الشؤون الإدارية، سجل الحضور #${officialState.id}؛ لا توجد ساعات حضور مثبتة.`,
         );
       }
-      byDate.set(date, { policy, input, result: dayResult, ledger:{
+      byDate.set(date, { officialAbsent: officialState?.status === "absent", policy, input, result: dayResult, ledger:{
         branch:settingsById.get(person.id)?.branch ?? null,
         centers:new Map(inDay.map(p=>[p.id,p.costCenterId])),
         calendar:dayCalendar?.code.toUpperCase(),

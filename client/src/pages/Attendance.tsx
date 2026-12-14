@@ -1,3 +1,6 @@
+import AttendanceReport from "./AttendanceReport";
+import { operationalDate } from "@shared/operational-day";
+import { permits } from "@shared/access-control";
 import { navigationForUser } from "@shared/navigation";
 import { useState, useEffect } from "react";
 import { useLocation, useSearch } from "wouter";
@@ -51,7 +54,10 @@ export default function Attendance() {
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   const [entry] = useState(() => workspaceEntry(window.location.search));
-  const [selectedDate] = useState(() => entry.date ?? new Date().toISOString().split("T")[0]);
+  const [selectedDate,setSelectedDate] = useState(() => entry.date ?? operationalDate());
+  const utils = trpc.useUtils();
+  const refreshReports = () => Promise.all([utils.operations.attendanceReport.invalidate(),utils.operations.dailyOverview.invalidate()]);
+  const canReport = !!user && ["admin","hr_admin","supervisor","guard","modifier"].includes(user.role) && permits(user.permissions??[], "attendance:read");
   const [currentTime, setCurrentTime] = useState(new Date());
   const [selectedWorkerId, setSelectedWorkerId] = useState<string>(() => entry.workerId ? String(entry.workerId) : "");
   const [editingRecord, setEditingRecord] = useState<any | null>(null);
@@ -70,7 +76,7 @@ export default function Attendance() {
 
   // العامل المستهدف بالتسجيل: العامل المختار من القائمة إن وُجدت صلاحية اختيار،
   // وإلا المستخدم الحالي نفسه (مسار العامل الذي يسجّل حضوره الشخصي)
-  const targetWorkerId = selectedWorkerId ? Number(selectedWorkerId) : user?.id;
+  const targetWorkerId = selectedWorkerId ? Number(selectedWorkerId) : user?.workerId;
 
   const checkInMutation = trpc.attendance.recordCheckIn.useMutation();
   const checkOutMutation = trpc.attendance.recordCheckOut.useMutation();
@@ -93,7 +99,7 @@ export default function Attendance() {
 
   const { data: todayAttendance, refetch: refetchToday } = trpc.attendance.getByDate.useQuery(
     { workerId: targetWorkerId || 0, date: selectedDateObject },
-    { enabled: !!targetWorkerId }
+    { enabled: !!targetWorkerId && !biometricTabSelected && attendanceTab==="today" }
   );
 
   const handleCheckIn = async () => {
@@ -106,6 +112,7 @@ export default function Attendance() {
           : text("تم تسجيل الحضور بنجاح", "Checked in successfully", "حاضری کامیابی سے درج ہو گئی")
       );
       refetchToday();
+      void refreshReports();
     } catch (error: any) {
       console.error("Check-in failed:", error);
       toast.error(error?.message || text("تعذّر تسجيل الحضور", "Could not record check-in", "حاضری درج نہیں ہو سکی"));
@@ -122,6 +129,7 @@ export default function Attendance() {
           : text("تم تسجيل الانصراف بنجاح", "Checked out successfully", "روانگی کامیابی سے درج ہو گئی")
       );
       refetchToday();
+      void refreshReports();
     } catch (error: any) {
       console.error("Check-out failed:", error);
       toast.error(error?.message || text("تعذّر تسجيل الانصراف", "Could not record check-out", "روانگی درج نہیں ہو سکی"));
@@ -186,7 +194,7 @@ export default function Attendance() {
       });
 
       toast.success(approved ? text("تم اعتماد التصحيح وتطبيقه", "Correction approved and applied", "درستگی منظور اور لاگو ہو گئی") : text("تم رفض طلب التصحيح", "Correction rejected", "درستگی مسترد ہو گئی"));
-      await Promise.all([refetchPendingCorrections(), refetchToday()]);
+      await Promise.all([refreshReports(), refetchPendingCorrections(), refetchToday()]);
     } catch (error: any) {
       console.error("Attendance correction review failed:", error);
       toast.error(error?.message || text("تعذّر معالجة طلب التصحيح", "Could not process correction", "درستگی پر کارروائی نہیں ہو سکی"));
@@ -260,13 +268,14 @@ export default function Attendance() {
         <Tabs value={biometricTabSelected ? "biometric" : attendanceTab} onValueChange={changeAttendanceTab} className="w-full">
           <TabsList className="max-w-full overflow-x-auto">
             <TabsTrigger value="today">{text("اليوم", "Today", "آج")}</TabsTrigger>
-            <TabsTrigger value="week">{text("هذا الأسبوع", "This week", "اس ہفتے")}</TabsTrigger>
-            <TabsTrigger value="month">{text("هذا الشهر", "This month", "اس ماہ")}</TabsTrigger>
+          {canReport && <>            <TabsTrigger value="week">{text("هذا الأسبوع", "This week", "اس ہفتے")}</TabsTrigger>
+            <TabsTrigger value="month">{text("هذا الشهر", "This month", "اس ماہ")}</TabsTrigger></>}
             {user?.role === "admin" && (
               <TabsTrigger value="biometric">{text("حركات البصمة", "Biometric movements", "بایومیٹرک اندراجات")}</TabsTrigger>
             )}
           </TabsList>
 
+          {!biometricTabSelected && canReport && <AttendanceReport period={attendanceTab==="week"?"week":attendanceTab==="month"?"month":"today"} date={selectedDate} setDate={setSelectedDate}/>}
           <TabsContent value="today" className="space-y-6">
             {/* اختيار العامل (لتسجيل حضور عامل غير المستخدم الحالي) */}
             <Card>
@@ -301,7 +310,7 @@ export default function Attendance() {
               </Card>
               <Button
                 onClick={handleCheckIn}
-                disabled={!!todayAttendance?.checkInTime || checkInMutation.isPending || !targetWorkerId}
+                disabled={selectedDate!==operationalDate(currentTime)||!!todayAttendance?.checkInTime || checkInMutation.isPending || !targetWorkerId}
                 className="h-auto py-6 text-lg"
                 variant={todayAttendance?.checkInTime ? "outline" : "default"}
               >
@@ -318,7 +327,7 @@ export default function Attendance() {
               </Button>
               <Button
                 onClick={handleCheckOut}
-                disabled={!todayAttendance?.checkInTime || !!todayAttendance?.checkOutTime || checkOutMutation.isPending || !targetWorkerId}
+                disabled={selectedDate!==operationalDate(currentTime)||!todayAttendance?.checkInTime || !!todayAttendance?.checkOutTime || checkOutMutation.isPending || !targetWorkerId}
                 className="h-auto py-6 text-lg"
                 variant={todayAttendance?.checkOutTime ? "outline" : "default"}
               >
@@ -335,41 +344,6 @@ export default function Attendance() {
               </Button>
             </div>
 
-            {/* Statistics */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              <Card>
-                <CardContent className="pt-6">
-                  <div className="text-center">
-                    <p className="text-sm text-gray-600">{text("الحاضرون", "Present", "حاضر")}</p>
-                    <p className="text-3xl font-bold mt-2">-</p>
-                  </div>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardContent className="pt-6">
-                  <div className="text-center">
-                    <p className="text-sm text-gray-600">{text("الغائبون", "Absent", "غیر حاضر")}</p>
-                    <p className="text-3xl font-bold mt-2">-</p>
-                  </div>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardContent className="pt-6">
-                  <div className="text-center">
-                    <p className="text-sm text-gray-600">{text("المتأخرون", "Late", "دیر سے")}</p>
-                    <p className="text-3xl font-bold mt-2">-</p>
-                  </div>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardContent className="pt-6">
-                  <div className="text-center">
-                    <p className="text-sm text-gray-600">{text("معدل الحضور", "Attendance rate", "حاضری کی شرح")}</p>
-                    <p className="text-3xl font-bold mt-2">-</p>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
 
             {/* جدول الحضور */}
             <Card>
