@@ -45,6 +45,8 @@ import { trpc } from "@/lib/trpc";
 import { permits } from "@shared/access-control";
 import { normalizeDigits, formatDateTime } from "@shared/display-format";
 import { toast } from "sonner";
+import { ShiftCorrectionAction } from "@/features/shifts/ShiftCorrectionAction";
+import { shiftTimeLabel } from "@/features/shifts/shifts-format";
 
 type ReviewItem =
   inferRouterOutputs<AppRouter>["policies"]["reviews"]["items"][number];
@@ -224,6 +226,11 @@ export default function PolicyReviews() {
     currentPage * PAGE_SIZE,
   );
   const selected = query.data?.items.find((row) => row.id === selectedId);
+  const caseTitle = (row: ReviewItem) => row.makeup
+    ? text("محاولة تعويض تأخير", "Late arrival makeup attempt", "تاخیر پوری کرنے کی کوشش")
+    : reviewKindLabel(row.kind, language);
+  const makeupActions = Boolean(selected?.makeup && selected.status === "awaiting_explanation" &&
+    query.data?.canExplain && permits(permissions, "schedule:update"));
   useEffect(() => {
     if (!selected || initializedCase.current === selected.id) return;
     initializedCase.current = selected.id;
@@ -242,7 +249,7 @@ export default function PolicyReviews() {
   }, [selected]);
   const actionable = selected?.status === "awaiting_hr" || selected?.status === "awaiting_settlement";
   const canExplain = Boolean(
-    query.data?.canExplain && selected?.status === "awaiting_explanation",
+    !makeupActions && query.data?.canExplain && selected?.status === "awaiting_explanation",
   );
   const canResolve = Boolean(query.data?.canResolve && actionable);
   const decisionLabel = (value: string) =>
@@ -576,7 +583,7 @@ export default function PolicyReviews() {
                     </div>
                     <div className="flex items-center justify-between gap-3">
                       <p className="font-medium">
-                        {reviewKindLabel(row.kind, language)}
+                        {caseTitle(row)}
                       </p>
                       {row.minutes > 0 && (
                         <p className="shrink-0 text-sm">
@@ -586,7 +593,9 @@ export default function PolicyReviews() {
                       )}
                     </div>
                     <p className="text-sm leading-6 text-muted-foreground">
-                      {normalizeDigits(row.note ?? "")}
+                      {row.makeup
+                        ? <>{text("مستبعد من الإضافي", "Excluded from overtime", "اوور ٹائم سے خارج")} · {Number(row.makeup.excludedMinutes.toFixed(2))} {text("دقيقة", "min", "منٹ")}</>
+                        : normalizeDigits(row.note ?? "")}
                     </p>
                     {row.explanation && (
                       <div className="rounded-lg bg-muted/50 p-3 text-sm">
@@ -629,7 +638,7 @@ export default function PolicyReviews() {
                           ? text("مراجعة الحالة", "Review case", "کیس کا جائزہ")
                           : query.data?.canExplain &&
                               row.status === "awaiting_explanation"
-                            ? text(
+                            ? row.makeup ? text("مراجعة التأخير", "Review lateness", "تاخیر کا جائزہ") : text(
                                 "كتابة التفسير",
                                 "Add explanation",
                                 "وضاحت درج کریں",
@@ -867,7 +876,7 @@ export default function PolicyReviews() {
                 <DialogHeader>
                   <DialogTitle>
                     {selected
-                      ? reviewKindLabel(selected.kind, language)
+                      ? caseTitle(selected)
                       : text("تفاصيل الحالة", "Case details", "کیس کی تفصیلات")}
                   </DialogTitle>
                   <DialogDescription>
@@ -890,6 +899,22 @@ export default function PolicyReviews() {
                     <p className="text-sm leading-6">
                       {normalizeDigits(selected.note ?? "")}
                     </p>
+                    {selected.makeup && (
+                      <div className="space-y-2 rounded-lg border bg-muted/40 p-3 text-sm">
+                        <p>{text("الجدول المعتمد", "Scheduled", "مقررہ وقت")} · <bdi dir="ltr">{selected.makeup.startTime} – {selected.makeup.endTime}</bdi></p>
+                        <p>{text("الحضور والانصراف", "Recorded", "درج وقت")} · <bdi dir="ltr">{shiftTimeLabel(selected.makeup.checkInUtc, language)} – {shiftTimeLabel(selected.makeup.checkOutUtc, language)}</bdi></p>
+                        <p>{text("التأخير", "Late", "تاخیر")} {Number(selected.minutes.toFixed(2))} {text("دقيقة", "min", "منٹ")} · {text("مستبعد من الإضافي", "Excluded from overtime", "اوور ٹائم سے خارج")} {Number(selected.makeup.excludedMinutes.toFixed(2))} {text("دقيقة", "min", "منٹ")}</p>
+                        {makeupActions && (
+                          <ShiftCorrectionAction
+                            key={selected.issueHash}
+                            workerId={selected.workerId}
+                            period={selected.makeup}
+                            language={language}
+                            makeup={{ id: selected.id, issueHash: selected.issueHash }}
+                          />
+                        )}
+                      </div>
+                    )}
                     {selected.explanation && (
                       <div className="rounded-lg bg-muted/50 p-3 text-sm">
                         <p className="mb-1 font-medium">

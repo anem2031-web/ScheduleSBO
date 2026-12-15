@@ -3,9 +3,13 @@ import { eq } from "drizzle-orm";
 import { fixtureDb, seed } from "../../shared/isolated-qa";
 import * as s from "../../../drizzle/schema";
 import { approveCorrection } from "./weekly-board.service";
+import { calculatePolicyDay } from "../policies/policy-engine";
+import { recordEvaluation } from "../policies/policy-storage";
+import { listPolicyReviews } from "../policies/policies.service";
 import { claimScheduleDelivery, stageScheduleDelivery, saveScheduleDelivery, resolveScheduleDeliveryReview } from "./whatsapp-trial-state";
 import {
   listCorrections,
+  confirmLateArrival,
   rejectCorrection,
   submitCorrection,
 } from "./shift-corrections";
@@ -126,6 +130,41 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
       vi.unstubAllEnvs();
       await fx?.pool.end();
     });
+    const lateObservation = {
+        workDate: date, requiredMinutes: 570,
+        periods: [{ id: 5001, startTime: "15:00", endTime: "01:00", supervisorId: 500, breakMinutes: 30 }],
+        punches: (["check_in", "break_out", "break_in", "check_out"] as const).map((eventType, i) => ({
+          id: String(i), eventType,
+          eventTimeUtc: new Date((i === 3 ? "2025-03-03" : date) + "T" + ["15:30","20:00","20:30","01:30"][i] + ":00+03:00").toISOString(),
+        })),
+      };
+    const save = (observation = lateObservation) => recordEvaluation({ workerId: 500, workDate: date, policyVersionId: 1,
+        input: observation, result: { ...calculatePolicyDay(observation) } });
+    const cases = async () => (await listPolicyReviews(supervisor, {
+        fromDate: date, toDate: date, kind: "late", workerId: 500,
+      })).items;
+    it("keeps overnight makeup on a single late case and serializes confirmation with schedule changes", async () => {
+      const original = await get();
+      await save();
+      await save();
+      const rows = await cases();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ status: "awaiting_explanation", minutes: 30,
+        makeup: { id: 5001, excludedMinutes: 30, startTime: "15:00", endTime: "01:00" } });
+      const makeup = { id: rows[0].id, issueHash: rows[0].issueHash };
+      const confirm = { ...input, makeup };
+      await expect(confirmLateArrival({ ...supervisor, id: 504 }, confirm)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(confirmLateArrival(supervisor, { ...confirm, makeup: { ...makeup, issueHash: "0".repeat(64) } })).rejects.toMatchObject({ code: "CONFLICT" });
+      const correction = await submitCorrection(supervisor, confirm);
+      await expect(confirmLateArrival(supervisor, confirm)).rejects.toMatchObject({ code: "CONFLICT" });
+      await rejectCorrection(hr, correction.id, "الموعد الأصلي صحيح");
+      await confirmLateArrival(supervisor, confirm);
+      await save();
+      expect(await cases()).toMatchObject([{ status: "awaiting_hr", explainedBy: 500, minutes: 30 }]);
+      await expect(confirmLateArrival(supervisor, confirm)).rejects.toMatchObject({ code: "CONFLICT" });
+      await expect(submitCorrection(supervisor, confirm)).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await get()).toEqual(original);
+    });
     it("routes only to the authorized reviewers, keeps data unchanged on rejection and blocks duplicate decisions", async () => {
       vi.stubEnv("WHATSAPP_TRIAL_ENABLED","true");
       vi.stubEnv("WHATSAPP_CORRECTION_AUTO_SEND","true");
@@ -188,8 +227,21 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
         (await listCorrections(hr)).find((r) => r.id === bad.id)?.status,
       ).toBe("pending");
       await rejectCorrection(admin, bad.id, "تعارض");
-      const { id } = await submitCorrection(supervisor, input);
+      // A later punch changes the evidence and reopens the same case.
+      const changed = structuredClone(lateObservation);
+      changed.punches[3].eventTimeUtc = new Date("2025-03-03T01:29:00+03:00").toISOString();
+      await save(changed);
+      const [reopened] = await cases();
+      expect(reopened).toMatchObject({ status: "awaiting_explanation", makeup: { excludedMinutes: 29 } });
+      const { id } = await submitCorrection(supervisor, {
+        ...input, makeup: { id: reopened.id, issueHash: reopened.issueHash },
+      });
       await approveCorrection(hr, id, "تم التحقق");
+      const corrected = await get();
+      changed.periods[0].startTime = corrected.startTime.slice(0,5);
+      changed.periods[0].endTime = corrected.endTime.slice(0,5);
+      await save(changed);
+      expect(await cases()).toMatchObject([{ id: reopened.id, status: "withdrawn", makeup: null }]);
       expect(await fx.db.select().from(s.workPolicyOutbox).where(eq(s.workPolicyOutbox.action,"notify_shift_correction")))
         .toMatchObject([{workerId:500,workDate:date,status:"pending",payload:{requestId:id,assignmentId:5001,start:"15:30",end:"01:30"}}]);
       expect(await get()).toMatchObject({

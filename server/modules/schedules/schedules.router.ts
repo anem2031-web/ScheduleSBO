@@ -27,7 +27,7 @@ import * as scheduleService from "./schedules.service";
 import * as assignmentsService from "./assignments.service";
 import * as workerCardService from "./worker-card.service";
 import * as weeklyBoardService from "./weekly-board.service";
-import {correctionInput, decisionInput, listCorrections, submitCorrection, rejectCorrection} from "./shift-corrections";
+import {confirmLateArrival, confirmLateInput, correctionInput, decisionInput, listCorrections, submitCorrection, rejectCorrection} from "./shift-corrections";
 import { previewTrialForPublishedPeriod, sendTrialForPublishedPeriod, sendTrialProbe, trialConfig } from "./whatsapp-trial";
 import { listScheduleDeliveryReviews, resolveScheduleDeliveryReview } from "./whatsapp-trial-state";
 import { deliveryReportStatuses, getWhatsAppDeliveryReport } from './whatsapp-delivery-report';
@@ -134,6 +134,8 @@ export const schedulesRouter = router({
     .query(({ ctx, input }) => listCorrections(ctx.user, input?.assignmentId)),
   submitShiftCorrection: protectedProcedure.input(correctionInput)
     .mutation(({ctx,input})=>submitCorrection(ctx.user,input)),
+  confirmLateArrival: protectedProcedure.input(confirmLateInput)
+    .mutation(({ctx,input})=>confirmLateArrival(ctx.user,input)),
   decideShiftCorrection: protectedProcedure.input(decisionInput)
     .mutation(async ({ctx,input})=>{
       if(input.approve) await weeklyBoardService.approveCorrection(ctx.user,input.id,input.note);

@@ -10,7 +10,31 @@ const { query } = vi.hoisted(() => ({
 vi.mock("@/lib/trpc", () => ({
   trpc: {
     useUtils: () => ({}),
+    policies: {
+      reviews: {
+        useQuery: () => ({
+          data: {
+            items: [
+              {
+                periodId: 11,
+                id: "case",
+                issueHash: "hash",
+                status: "awaiting_explanation",
+                makeup: {
+                  startTime: "15:00",
+                  endTime: "01:00",
+                  checkInUtc: "2026-12-06T12:30:00Z",
+                  checkOutUtc: "2026-12-06T22:30:00Z",
+                  excludedMinutes: 30,
+                },
+              },
+            ],
+          },
+        }),
+      },
+    },
     schedules: {
+      confirmLateArrival: { useMutation: () => ({}) },
       shiftCorrections: { useQuery: query },
       submitShiftCorrection: { useMutation: () => ({}) },
     },
@@ -22,7 +46,12 @@ afterEach(() => {
   query.mockClear();
 });
 
-function render(supervisorId?: number, checkedIn = true, attendance = true) {
+function render(
+  supervisorId?: number,
+  checkedIn = true,
+  attendance = true,
+  excluded = 0,
+) {
   vi.stubGlobal("React", React);
   const period: ShiftPeriodView = {
     id: 11,
@@ -44,10 +73,11 @@ function render(supervisorId?: number, checkedIn = true, attendance = true) {
     jobTitleName: null,
     attendance: {
       source: "biometric",
-      status: checkedIn ? "active" : "scheduled",
+      status: excluded ? "completed" : checkedIn ? "active" : "scheduled",
       checkInUtc: checkedIn ? "2026-12-06T12:30:00Z" : null,
-      checkOutUtc: null,
-      actualMinutes: null,
+      checkOutUtc: excluded ? "2026-12-06T22:30:00Z" : null,
+      excludedMakeupMinutes: excluded,
+      actualMinutes: excluded ? 540 : null,
       lateMinutes: checkedIn ? 30 : null,
       earlyMinutes: null,
       extraMinutes: null,
@@ -93,6 +123,20 @@ function render(supervisorId?: number, checkedIn = true, attendance = true) {
   );
 }
 
+it("offers both makeup actions only to the responsible supervisor and hides them during correction", () => {
+  const html = render(20, true, true, 30);
+  expect(html).toContain("محاولة تعويض تأخير");
+  expect(html).toContain("تثبيت التأخير");
+  expect(html).toContain("طلب تصحيح الدوام");
+  expect(html).not.toContain("<form");
+  expect(render(21, true, true, 30)).not.toContain("تثبيت التأخير");
+  expect(render(20, true, true, 15)).not.toContain("تثبيت التأخير");
+  query.mockReturnValueOnce({ data: [{ id: 42, status: "pending" }] });
+  const pending = render(20, true, true, 30);
+  expect(pending).toContain("بانتظار الاعتماد");
+  expect(pending).not.toContain("تثبيت التأخير");
+  expect(pending).not.toContain("طلب تصحيح الدوام");
+});
 it("shows a single collapsed action for the selected shift without form fields", () => {
   const html = render(20);
   expect(html.match(/طلب تعديل بعد البصمة/g)).toHaveLength(1);

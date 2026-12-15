@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { makeupByReview, type makeupEvidence } from "./late-makeup";
+import { ATTENDANCE_READ, hasPermission } from "../../shared/rbac";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { attendance, attendanceCorrections, auditLogs, dayTypes, shiftAssignments, workers, workerCalendar, workerPolicyHours, workPolicyVersions, workPolicyEvaluations, workPolicyReviews, workPolicyReviewEvents, workPolicyOutbox, workPolicyRestMoves } from "../../../drizzle/schema";
@@ -69,10 +71,13 @@ export async function listPolicyReviews(actor: PolicyActor, input: { fromDate: s
   try {
     const ownPeriod = actor.role === "supervisor" ? sql`(${workPolicyReviews.periodId} IS NULL OR EXISTS (SELECT 1 FROM shift_assignments policy_owned_assignment WHERE policy_owned_assignment.id = ${workPolicyReviews.periodId} AND policy_owned_assignment.supervisorId = ${actor.id}))` : undefined;
     const rows = await db.select({ review: workPolicyReviews, name: workers.nameAr, employeeId: workers.employeeId }).from(workPolicyReviews).innerJoin(workers, eq(workers.id, workPolicyReviews.workerId)).where(and(gte(workPolicyReviews.workDate, input.fromDate), lte(workPolicyReviews.workDate, input.toDate), input.kind ? eq(workPolicyReviews.kind, input.kind) : undefined, input.status ? eq(workPolicyReviews.status, input.status) : undefined, input.workerId !== undefined ? eq(workPolicyReviews.workerId,input.workerId) : undefined, ids ? inArray(workPolicyReviews.workerId, ids) : undefined, ownPeriod)).orderBy(desc(workPolicyReviews.workDate), desc(workPolicyReviews.createdAt)).limit(501);
-    return { ...base, ready: true, items: rows.slice(0, 500).map(({ review, ...worker }) => ({ ...review, ...worker })), truncated: rows.length > 500 };
+    const page = rows.slice(0, 500);
+    const attempts = hasPermission(actor, ATTENDANCE_READ)
+      ? await makeupByReview(db, page.map(r => r.review)) : null;
+    return { ...base, ready: true, items: page.map(({ review, ...worker }) => ({ ...review, ...worker, makeup: attempts?.get(review.id) ?? null })), truncated: rows.length > 500 };
   } catch (error) { if (isPolicySchemaMissing(error)) return base; throw error; }
 }
-export type PolicyReviewItem = typeof workPolicyReviews.$inferSelect & { name: string; employeeId: string };
+export type PolicyReviewItem = typeof workPolicyReviews.$inferSelect & { name: string; employeeId: string; makeup: ReturnType<typeof makeupEvidence> };
 
 export async function explainPolicyReview(actor: PolicyActor, input: { id: string; reason: string; attendanceClaim?: "present" | "absent"; departureAuthorization?: "authorized" | "unauthorized" }) {
   requirePolicyExplanation(actor);

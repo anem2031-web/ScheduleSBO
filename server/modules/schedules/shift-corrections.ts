@@ -1,4 +1,7 @@
 import { TRPCError } from "@trpc/server";
+import { randomUUID } from "node:crypto";
+import { lockMakeupReview, makeupReference } from "../policies/late-makeup";
+import { requirePolicyExplanation } from "../policies/policy-access";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -14,6 +17,8 @@ import {
   users,
   workers,
   workerScheduleSettings,
+  workPolicyReviews,
+  workPolicyReviewEvents,
   branches,
   type ShiftAssignment,
   type Request,
@@ -40,11 +45,17 @@ type Actor = Pick<
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const positive = z.number().int().positive();
 const reason = z.string().trim().min(3).max(1000);
-export const correctionInput = z.object({
+const shiftIdentity = z.object({
   assignmentId: positive,
   workerId: positive,
   originalStart: clock,
   originalEnd: clock,
+});
+export const confirmLateInput = shiftIdentity.extend({
+  makeup: makeupReference,
+});
+export const correctionInput = shiftIdentity.extend({
+  makeup: makeupReference.optional(),
   proposed: z.object({ startTime: clock, endTime: clock }).nullable(),
   reason,
 });
@@ -99,11 +110,29 @@ async function currentCenter(tx: PolicyClient, row: ShiftAssignment) {
   );
 }
 
-export async function submitCorrection(
+export function submitCorrection(
   actor: Actor,
   input: z.infer<typeof correctionInput>,
 ) {
+  return handleShiftDecision(actor, { ...input, action: "correct" });
+}
+
+export function confirmLateArrival(
+  actor: Actor,
+  input: z.infer<typeof confirmLateInput>,
+) {
+  requirePolicyExplanation(actor);
+  return handleShiftDecision(actor, { ...input, action: "confirm" });
+}
+
+async function handleShiftDecision(
+  actor: Actor,
+  input:
+    | (z.infer<typeof correctionInput> & { action: "correct" })
+    | (z.infer<typeof confirmLateInput> & { action: "confirm" }),
+) {
   requireAccess(actor, false);
+  if (input.makeup) rbac.requirePermission(actor, rbac.ATTENDANCE_READ);
   const db = await database();
   return db.transaction(async (tx) => {
     const [worker] = await tx
@@ -164,7 +193,7 @@ export async function submitCorrection(
       row.endTime.slice(0, 5) !== input.originalEnd
     )
       conflict("تغيّر الوقت الأصلي. حدّث الجدول قبل تقديم الطلب");
-    if (input.proposed) {
+    if (input.action === "correct" && input.proposed) {
       if (
         input.proposed.startTime === input.originalStart &&
         input.proposed.endTime === input.originalEnd
@@ -195,6 +224,39 @@ export async function submitCorrection(
       .for("update");
     if (pending.some((r) => snapshot.safeParse(r.attachments).success))
       conflict("يوجد طلب تصحيح لهذه الفترة بانتظار القرار");
+    if (input.action === "confirm") {
+      const review = await lockMakeupReview(tx, row, input.makeup);
+      // This is the supervisor's explanation only. The roster, punches and
+      // HR decision remain unchanged. Repeated submissions share the case lock.
+      const now = new Date();
+      const explanation =
+        "تثبيت التأخير حسب الجدول المعتمد. لم أطلب تغيير موعد الفترة.";
+      const next = {
+        status: "awaiting_hr",
+        explanation,
+        explainedBy: actor.id,
+        explainedAt: now,
+        updatedAt: now,
+      };
+      await tx
+        .update(workPolicyReviews)
+        .set(next)
+        .where(eq(workPolicyReviews.id, review.id));
+      await tx.insert(workPolicyReviewEvents).values({
+        id: randomUUID(),
+        reviewId: review.id,
+        actorId: actor.id,
+        action: "explained",
+        beforeSnapshot: { ...review },
+        afterSnapshot: next,
+        reason: explanation,
+      });
+      return { id: row.id };
+    }
+    if (input.makeup) {
+      await lockMakeupReview(tx, row, input.makeup);
+      if (!input.proposed) conflict("تصحيح الدوام يتطلب تحديد الوقت الجديد");
+    }
     const data = snapshot.parse({
       kind: "schedule_start_v1",
       originalStart: input.originalStart,
@@ -216,17 +278,15 @@ export async function submitCorrection(
         endTime: input.proposed?.endTime ?? null,
       })
       .$returningId();
-    await tx
-      .insert(auditLogs)
-      .values({
-        entityType: "shift_correction",
-        entityId: created.id,
-        action: "create",
-        performedBy: actor.id,
-        reason: input.reason,
-        oldValues: data,
-        newValues: { assignmentId: row.id, proposed: input.proposed },
-      });
+    await tx.insert(auditLogs).values({
+      entityType: "shift_correction",
+      entityId: created.id,
+      action: "create",
+      performedBy: actor.id,
+      reason: input.reason,
+      oldValues: data,
+      newValues: { assignmentId: row.id, proposed: input.proposed },
+    });
     const reviewers = await tx
       .select({
         id: users.id,
@@ -307,7 +367,9 @@ export async function listCorrections(actor: Actor, assignmentId?: number) {
     .where(
       and(
         correctionRows,
-        assignmentId == null ? undefined : eq(requests.assignmentId, assignmentId),
+        assignmentId == null
+          ? undefined
+          : eq(requests.assignmentId, assignmentId),
         review ? undefined : eq(requests.submittedBy, actor.id),
       ),
     )
@@ -444,26 +506,22 @@ export async function finishCorrection(
       approvedAt: new Date(),
     })
     .where(eq(requests.id, id));
-  await tx
-    .insert(auditLogs)
-    .values({
-      entityType: "shift_correction",
-      entityId: id,
-      action: approval ? "approve" : "reject",
-      performedBy: actor.id,
-      reason: note,
-      oldValues: { status: row.status },
-      newValues: { status, assignmentId: row.assignmentId },
-    });
-  await tx
-    .insert(notifications)
-    .values({
-      userId: row.submittedBy,
-      title: approval ? "اعتماد تصحيح الدوام" : "رفض تصحيح الدوام",
-      message: `طلب رقم ${id} ليوم ${day(row.requestDate)}. ${note}`,
-      actionUrl: url(day(row.requestDate)),
-      type: approval ? "success" : "warning",
-    });
+  await tx.insert(auditLogs).values({
+    entityType: "shift_correction",
+    entityId: id,
+    action: approval ? "approve" : "reject",
+    performedBy: actor.id,
+    reason: note,
+    oldValues: { status: row.status },
+    newValues: { status, assignmentId: row.assignmentId },
+  });
+  await tx.insert(notifications).values({
+    userId: row.submittedBy,
+    title: approval ? "اعتماد تصحيح الدوام" : "رفض تصحيح الدوام",
+    message: `طلب رقم ${id} ليوم ${day(row.requestDate)}. ${note}`,
+    actionUrl: url(day(row.requestDate)),
+    type: approval ? "success" : "warning",
+  });
 }
 export async function rejectCorrection(actor: Actor, id: number, note: string) {
   requireAccess(actor, true);

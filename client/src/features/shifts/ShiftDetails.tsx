@@ -9,7 +9,7 @@ import type {
   ShiftsWorkerView,
 } from "@shared/shifts";
 import { sundayOf } from "@shared/weekly-schedule";
-import { ShiftCorrectionAction } from "./ShiftCorrectionAction";
+import { ShiftReviewAction } from "./ShiftCorrectionAction";
 import {
   shiftAttendanceLabel,
   shiftDateLabel,
@@ -522,7 +522,8 @@ export function ShiftDetails({
               access.correctionSupervisorId === period.supervisorId &&
               (selectedPeriodId == null || selectedPeriodId === period.id) &&
               period.attendance.checkInUtc && (
-                <ShiftCorrectionAction
+                <ShiftReviewAction
+                  date={day.date}
                   key={[period.id, period.startTime, period.endTime].join("/")}
                   workerId={worker.id}
                   period={period}
