@@ -46,6 +46,7 @@ function fixture() {
           return chain;
         },
         where: () => chain,
+        orderBy: () => chain,
         for: () => chain,
         then: (yes: any, no: any) =>
           Promise.resolve(tables[table] ?? []).then(yes, no),
@@ -117,6 +118,17 @@ describe("schedule excess", () => {
     await expect(
       validateScheduleExcess(f.tx, f.tables.overtimes[0], event),
     ).rejects.toThrow("تغير الجدول");
+  });
+  it("respects a daily card at Malqa and prevents approval once switched to weekly",async()=>{
+    const f=fixture();
+    f.tables.branches[0].nameAr="الملقا";
+    await syncScheduleExcess(f.tx,{...input,overtimeMode:"daily"});
+    expect(f.tables.overtimes).toHaveLength(1);
+    f.tables.worker_overtime_policies=[{workerId:7,mode:"weekly",weeklyMinutes:3420,effectiveFrom:input.workDate}];
+    await expect(validateScheduleExcess(f.tx,f.tables.overtimes[0],JSON.parse(f.tables.audit_logs[0].newValues))).rejects.toThrow("أسبوعيًا");
+    await syncScheduleExcess(f.tx,{...input,overtimeMode:"weekly"});
+    expect(f.tables.overtimes[0].status).toBe("rejected");
+    expect(f.tables.overtimes).toHaveLength(1);
   });
   it("supersedes pending requests after an edit and protects approved decisions", async () => {
     const f = fixture();

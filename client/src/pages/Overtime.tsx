@@ -405,9 +405,9 @@ export default function Overtime() {
                 <details open className="rounded-xl border bg-card p-4">
                   <summary className="cursor-pointer font-bold">
                     {text(
-                      "تسوية الملقا الأسبوعية · 63 ساعة",
-                      "Malqa weekly settlement · 63h",
-                      "الملقا ہفتہ وار حساب · 63 گھنٹے",
+                      "تسوية الإضافي الأسبوعي",
+                      "Weekly overtime settlement",
+                      "ہفتہ وار اوور ٹائم",
                     )}
                   </summary>
                   <p className="py-2 text-sm">
@@ -424,6 +424,7 @@ export default function Overtime() {
                           {[
                             text("العامل", "Worker", "ملازم"),
                             text("الأحد", "Sunday", "اتوار"),
+                            text("المطلوب", "Target", "مطلوبہ"),
                             text("الحضور", "Attendance", "حاضری"),
                             text("الإجازة", "Leave", "چھٹی"),
                             text("تعويض", "Comp.", "معاوضہ"),
@@ -461,6 +462,7 @@ export default function Overtime() {
                               <td className="p-2">{w.name}</td>
                               <td>{w.start}</td>
                               {[
+                                w.target,
                                 w.attendance,
                                 w.leave,
                                 w.compensation,

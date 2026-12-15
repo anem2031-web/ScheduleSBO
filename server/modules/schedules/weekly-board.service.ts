@@ -1,3 +1,4 @@
+import { weeklyPlan } from "../../../shared/weekly-planning";
 import { readBreakBook } from "../policies/break-plans";
 import { guardStartChanges, readStartEvidence } from "./start-change";
 import { finishCorrection, prepareApproval, type CorrectionApproval } from "./shift-corrections";
@@ -863,6 +864,7 @@ async function persistWeeklyCells(
       }
     for (const cell of input.changes) {
       await syncScheduleExcess(tx, {
+        overtimeMode:effective.get(cell.workerId)?.overtime?.get(cell.workDate)?.mode,
         workerId: cell.workerId,
         workDate: cell.workDate,
         actorId: actor.id,
@@ -951,14 +953,16 @@ async function persistWeeklyCells(
         for (const id of takeover?.backupEveningPeriodIds ?? [])
           backupPeriodIds.add(id);
       }
+      const weekly = weeklyPlan(balanceDates,balanceSettings.get(workerId)!,day=>
+        periodCalendar.find(entry=>ds(entry.entry.date)===day)?.code);
       const scheduledMinutes = current.reduce(
           (sum, a) =>
             sum +
-            (backupPeriodIds.has(a.id)
+            (backupPeriodIds.has(a.id) || weekly?.independent.includes(ds(a.workDate))
               ? 0
               : Math.max(
                   0,
-                  a.plannedMinutes -
+                  a.plannedMinutes + (weekly ? a.breakMinutes : 0) -
                     (policyByDate.get(ds(a.workDate))
                       ? 0
                       : permissionOverlapMinutes(
@@ -971,7 +975,7 @@ async function persistWeeklyCells(
                 )),
           0,
         ),
-        requiredMinutes = balanceDates.reduce((sum, cursor) => {
+        requiredMinutes = weekly?.required ?? balanceDates.reduce((sum, cursor) => {
           if (!workingDate(cursor)) return sum;
           const daily = effectiveRequiredByDate.get(cursor)!;
           // In policy-era data, only a whole-period exemption enters this map;

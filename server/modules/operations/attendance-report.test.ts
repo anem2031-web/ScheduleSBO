@@ -34,6 +34,8 @@ it("keeps first and last punches while reporting excluded makeup and paid breaks
     excludedMakeup: 30,
     extra: 0,
   });
+  expect(describeDay({input,result,ledger:{overtime:{mode:"weekly",weeklyMinutes:3780}}} as PolicyDayEvaluation))
+    .toMatchObject({weekly:true,extra:null,late:30});
   expect(describeDay()).toMatchObject({
     minutes: null,
     includingPaidBreaks: null,

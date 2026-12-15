@@ -122,6 +122,16 @@ describe("supervisor worker access", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(repository.saveDutySettings).not.toHaveBeenCalled();
   });
+  it("restricts changes to a future Sunday and administrative users",async()=>{
+    const input={workerId:11,requiredDailyHours:9,weeklyRestDay:5,branch:null,effectiveFrom:"2099-01-04",
+      overtimePolicy:{mode:"weekly" as const,weeklyMinutes:3450}};
+    const api=workersRouter.createCaller({user:{id:7,role:"supervisor",permissions:["workers:update"]}} as any);
+    await expect(api.updateDutySettings(input)).rejects.toMatchObject({code:"FORBIDDEN"});
+    await expect(caller("admin").updateDutySettings({...input,effectiveFrom:"2099-01-05"})).rejects.toMatchObject({code:"BAD_REQUEST"});
+    await expect(caller("admin").updateDutySettings({...input,overtimePolicy:{mode:"weekly",weeklyMinutes:0}})).rejects.toMatchObject({code:"BAD_REQUEST"});
+    await caller("admin").updateDutySettings(input);
+    expect(repository.saveDutySettings).toHaveBeenCalledWith(11,expect.objectContaining(input),expect.any(Number));
+  });
   it("calculates the daily ceiling from net work hours while keeping entered gross metadata for the save path",async()=>{
     repository.getDutySettings.mockResolvedValue({requiredHoursPerDay:"9.00",maxDailyHours:"9.00",branch:null,weeklyRestDay:5});
     await caller("admin").updateDutySettings({workerId:11,requiredDailyHours:10,hoursIncludeBreak:true,breakMinutes:30,weeklyRestDay:5,branch:null});

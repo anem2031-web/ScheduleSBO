@@ -1,3 +1,5 @@
+import { compensationDates, overtimeHistory, policyForWeek } from "./worker-overtime";
+import type { WorkerOvertimePolicy } from "../../../shared/worker-duty";
 import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, lte, sql } from "drizzle-orm";
@@ -98,6 +100,8 @@ export async function getWorkerSettingsByDate(
   dates: string[],
 ) {
   const result = new Map<number, {
+    overtime: Map<string, WorkerOvertimePolicy>;
+    compensated: Set<string>;
     required: Map<string, number>;
     restDays: Map<string, number | null>;
     breakOverrides: Map<string, number | null>;
@@ -130,7 +134,11 @@ export async function getWorkerSettingsByDate(
       message: "سجل ساعات العامل المؤرخ غير مهيأ رغم وجود سياسة نافذة",
     });
   }
+  const policies = await overtimeHistory(db,defaults.map(row=>row.workerId),lastDay);
+  const weeklyIds = [...policies].filter(([,rows])=>rows.some(r=>r.mode==="weekly")).map(([id])=>id);
+  const compensation = await compensationDates(db,weeklyIds,days[0],lastDay);
   for (const fallback of defaults) {
+    const overtime = new Map<string,WorkerOvertimePolicy>();
     const required = new Map<string, number>();
     const restDays = new Map<string, number | null>();
     const breakOverrides = new Map<string, number | null>();
@@ -140,11 +148,13 @@ export async function getWorkerSettingsByDate(
     for (const day of days) {
       while (next < history.length && history[next].effectiveFrom <= day)
         current = history[next++];
+      const policy = policyForWeek(policies.get(fallback.workerId),day);
+      if (policy) overtime.set(day,policy);
       required.set(day, current.requiredMinutes);
       restDays.set(day, current.weeklyRestDay);
       breakOverrides.set(day, current.breakMinutes);
     }
-    result.set(fallback.workerId, { required, restDays, breakOverrides });
+    result.set(fallback.workerId, { overtime, compensated:compensation.get(fallback.workerId)??new Set<string>(), required, restDays, breakOverrides });
   }
   return result;
 }

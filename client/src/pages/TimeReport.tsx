@@ -254,7 +254,7 @@ export default function TimeReport({
                     <td className="p-3">{r.last ? riyadhTime(r.last) : "—"}</td>
                     {keys.map((key) => (
                       <td key={key} className="p-3">
-                        {time(r[key])}
+                        {key==="extra" && r.weekly ? t("أسبوعي","Weekly","ہفتہ وار") : time(r[key])}
                       </td>
                     ))}
                   </tr>

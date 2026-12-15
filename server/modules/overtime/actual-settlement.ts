@@ -122,7 +122,7 @@ export async function currentSettlement(
     throw new TRPCError({
       code: "CONFLICT",
       message:
-        "راجع توزيع رصيد الملقا الأسبوعي قبل اعتماد هذه الزيادة اليومية حتى لا تتكرر الساعات",
+        "راجع توزيع رصيد العامل الأسبوعي قبل اعتماد هذه الزيادة اليومية حتى لا تتكرر الساعات",
     });
   return settlementEvidence(
     evaluations?.get(workerId)?.get(workDate),
@@ -257,7 +257,7 @@ export async function createActualSettlement(
           : "ACTUAL_SETTLEMENT";
   const reasonAr =
     input.part === "weekly"
-      ? "إضافي الملقا الأسبوعي"
+      ? "الإضافي الأسبوعي"
       : input.part === "independent"
         ? "عمل أثناء الراحة أو الإجازة"
         : isBreak

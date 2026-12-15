@@ -8,14 +8,16 @@ import {
   jobTitles,
   workers,
   workerSalaries,
+  workerOvertimePolicies,
   workerScheduleSettings,
   supervisorAssignments,
   type InsertWorker,
 } from "../../../drizzle/schema";
 import { getDb } from "../../shared/db";
-import { riyadhToday } from "../../../shared/weekly-schedule";
-import { recordWorkerHoursChange } from "../policies/policy-storage";
-import { normalizeWorkerDuty } from "../../../shared/worker-duty";
+import { operationalDate } from "../../../shared/operational-day";
+import { sundayOf, riyadhToday } from "../../../shared/weekly-schedule";
+import { queuePolicyAction, policyContentHash, recordWorkerHoursChange } from "../policies/policy-storage";
+import { normalizeWorkerDuty, type WorkerOvertimePolicy } from "../../../shared/worker-duty";
 import { TRPCError } from "@trpc/server";
 
 export type WorkerStatus = "active" | "inactive" | "on_leave" | "terminated";
@@ -330,6 +332,7 @@ export async function locationCenters(locationId: number, departmentId: number) 
 export async function saveDutySettings(
   workerId: number,
   input: {
+    overtimePolicy?: WorkerOvertimePolicy;
     requiredDailyHours: number;
     hoursIncludeBreak?:boolean;
     breakMinutes?:number;
@@ -354,6 +357,19 @@ export async function saveDutySettings(
     maxDailyHours: String(maxDailyHours),
   };
   await db.transaction(async (tx) => {
+  if (input.overtimePolicy) {
+    const effectiveFrom = input.effectiveFrom ?? sundayOf(operationalDate());
+    if (input.changedBy === undefined || sundayOf(effectiveFrom)!==effectiveFrom ||
+        (existing && effectiveFrom <= operationalDate()))
+      throw new TRPCError({code:"BAD_REQUEST",message:"يبدأ تغيير سياسة الإضافي من أحد قادم"});
+    await tx.select({id:workers.id}).from(workers).where(eq(workers.id,workerId)).for("update");
+    const [revision] = await tx.insert(workerOvertimePolicies).values({
+      workerId, effectiveFrom, ...input.overtimePolicy, createdBy:input.changedBy,
+      reason:input.changeReason ?? "تحديد سياسة الإضافي في بطاقة العامل",
+    }).$returningId();
+    if(existing) await queuePolicyAction({workerId,workDate:effectiveFrom,action:"refresh_worker_balances",
+      eventKey:policyContentHash({workerId,overtimeRevisionId:revision.id}),payload:{workerId,fromDate:effectiveFrom,overtimeRevisionId:revision.id}},tx);
+  }
   // The first edit captures the old baseline before installing a dated future value.
   if (input.effectiveFrom && input.changedBy !== undefined &&
       (!existing || Math.round(Number(existing.requiredHoursPerDay)*60) !== duty.requiredMinutes || existing.weeklyRestDay !== input.weeklyRestDay || (existing.hoursIncludeBreak??false)!==duty.hoursIncludeBreak || (existing.breakMinutes??null)!==duty.breakMinutes))
@@ -369,6 +385,10 @@ export async function saveDutySettings(
       ...values,
       standardMonthlyHours: "0",
     });
+  if(existing && input.overtimePolicy && input.effectiveFrom && input.changedBy!==undefined){
+    const {reconcileScheduledOvertime}=await import("../overtime/schedule-excess");
+    await reconcileScheduledOvertime(tx,{...values,workerId,standardMonthlyHours:existing.standardMonthlyHours},input.effectiveFrom,input.changedBy);
+  }
   });
   return getDutySettings(workerId);
 }

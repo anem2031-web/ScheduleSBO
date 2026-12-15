@@ -68,6 +68,7 @@ export function describeDay(day?: PolicyDayEvaluation) {
                 : r?.missingAttendance
                   ? "review"
                   : "waiting";
+  const weekly=day?.ledger?.overtime?.mode==="weekly" && !input?.restDay && !input?.fullDayLeave;
   return {
     status,
     first,
@@ -81,7 +82,8 @@ export function describeDay(day?: PolicyDayEvaluation) {
     excludedMakeup: r?.actualMinutes == null ? null :
       r.periods.reduce((sum, p) => sum + (p.excludedMakeupMinutes ?? 0), 0),
     early: r?.earlyMinutes ?? 0,
-    extra: r?.overtimeMinutes ?? 0,
+    weekly,
+    extra: weekly ? null : r?.overtimeMinutes ?? 0,
     breaks: r?.periods.reduce((s, p) => s + p.observedBreakMinutes, 0) ?? 0,
     review: !!r?.needsReview || status === "review" || status === "conflict",
     incomplete: !input?.biometricComplete,
@@ -120,7 +122,7 @@ export async function timeReport(viewer:Parameters<typeof scopeFor>[0], date:str
       first:row.first,last:row.last,
       observedLate:complete?row.observedLate:null,late:complete?row.late:null,
       excluded:complete?row.excludedMakeup:null,extra:complete?row.extra:null,
-      approved:approvedMinutes,pending:!complete,
+      approved:approvedMinutes,pending:!complete,weekly:row.weekly,
     }];
   });
   return {from:report.from,to:report.to,source:report.source,rows};

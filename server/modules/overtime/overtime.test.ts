@@ -655,6 +655,7 @@ describe("two-stage overtime approval", () => {
         [request],
         [generated],
         [assignment],
+        [], // No dated overtime policy for this legacy request.
         [{ requiredHoursPerDay: "3" }],
         [assignment],
       ],

@@ -248,7 +248,7 @@ export default function AttendanceReport({
                     {[x.minutes, x.includingPaidBreaks, x.late, x.excludedMakeup, x.early, x.breaks, x.extra].map(
                       (m, i) => (
                         <td className="p-3 text-start" key={i}>
-                          <bdi>{duration(m)}</bdi>
+                          <bdi>{i===6 && x.weekly ? t("أسبوعي","Weekly","ہفتہ وار") : duration(m)}</bdi>
                         </td>
                       ),
                     )}

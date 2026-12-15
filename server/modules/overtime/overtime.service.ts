@@ -62,7 +62,7 @@ import {
 import { assertPolicyOperationalInterval } from "../../../shared/work-policy";
 import { evaluateWorkersForRange, type PolicyDayEvaluation } from "../policies/policy-evaluation";
 import { scheduleExcessEvent, validateScheduleExcess } from "./schedule-excess";
-import {weeklyEvaluations,isMalqa,type WeekSummary} from "./malqa-week";
+import {weeklyEvaluations,type WeekSummary} from "./malqa-week";
 import {sundayOf as settlementSunday} from "../../../shared/weekly-schedule";
 import { settlementEvidence, actualSettlementEvent, assertSettlementCurrent, createActualSettlement, requireWorkedBreakConfirmation, SETTLEMENT_PARTS, WORKED_BREAK, type SettlementPart } from "./actual-settlement";
 type Actor = Pick<User, "id" | "role"> & {
@@ -554,7 +554,7 @@ export async function listOvertime(
       (row) => `${row.overtime.attendanceId}:${row.overtime.assignmentId}`,
     ),
   );
-  const localCenters=centers.filter(c=>isCostCenterAllowed(actor,c.id)&&(isMalqa(c.nameAr)||isMalqa(c.nameEn)||isMalqa(c.code)));
+  const localCenters=centers.filter(c=>isCostCenterAllowed(actor,c.id));
   const branchKeys=localCenters.flatMap(c=>[String(c.id),c.code,c.nameAr,c.nameEn].filter((s):s is string=>!!s));
   const members=branchKeys.length?await db.select({id:workers.id,name:workers.nameAr,branch:workerScheduleSettings.branch}).from(workerScheduleSettings)
     .innerJoin(workers,eq(workers.id,workerScheduleSettings.workerId))
@@ -953,6 +953,8 @@ export async function reviewOvertime(
       key(row.overtimeDate),
       sourceSnapshot,
     );
+    const plannedExcess = scheduleExcessEvent(events);
+    if(input.approved && plannedExcess) await validateScheduleExcess(tx,row,plannedExcess);
     const actualSettlement = actualSettlementEvent(events);
     if (["weekly","independent"].includes(actualSettlement?.settlementPart)&&actor.id!==assignment.supervisorId)throw new TRPCError({code:"FORBIDDEN",message:"التبرير لمشرف الفترة فقط"});
     if (actualSettlement?.settlementPart === "break_work" &&
@@ -1052,7 +1054,7 @@ export async function decideOvertime(
     const performedByName = await actorName(tx, actor);
     let periodId: number | undefined;
     const actualSettlement = actualSettlementEvent(events);
-    if(input.approved&&["weekly","independent"].includes(actualSettlement?.settlementPart)&&(!sourceAssignment||sourceAssignment.supervisorId!==row.reviewedBy||!["confirmed","completed"].includes(sourceAssignment.status)))throw new TRPCError({code:"CONFLICT",message:"يجب مراجعة طلب الملقا من مشرف الفترة الحالي"});
+    if(input.approved&&["weekly","independent"].includes(actualSettlement?.settlementPart)&&(!sourceAssignment||sourceAssignment.supervisorId!==row.reviewedBy||!["confirmed","completed"].includes(sourceAssignment.status)))throw new TRPCError({code:"CONFLICT",message:"يجب مراجعة الطلب من مشرف الفترة الحالي"});
     if (input.approved && actualSettlement?.settlementPart === "break_work" &&
         (!sourceAssignment || sourceAssignment.supervisorId !== row.reviewedBy ||
          !["confirmed", "completed"].includes(sourceAssignment.status) ||

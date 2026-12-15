@@ -1,3 +1,6 @@
+export const DEFAULT_WEEKLY_MINUTES = 63 * 60;
+export type WorkerOvertimePolicy = {mode:"daily" | "weekly"; weeklyMinutes:number};
+
 export type WorkerDutyInput = {
   requiredDailyHours: number;
   hoursIncludeBreak?: boolean;

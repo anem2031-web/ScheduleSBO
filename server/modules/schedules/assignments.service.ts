@@ -1,3 +1,7 @@
+import { getDb } from "../../shared/db";
+import { weeklyPlan } from "../../../shared/weekly-planning";
+import { getWorkerSettingsByDate } from "../policies/policy-storage";
+import { overtimeHistory, policyForWeek } from "../policies/worker-overtime";
 import { createAuditLog } from "../../shared/audit";
 import {
   getEffectiveWorkerMinutesByDate,
@@ -282,7 +286,9 @@ export async function createAssignment(input: {
       existing
         .filter((e) => e.workDate === input.workDate)
         .reduce((sum, e) => sum + e.plannedMinutes, 0);
-    if (sameDayTotal > maxMinutes) {
+    const db = sameDayTotal > maxMinutes ? await getDb() : undefined;
+    const policy = db && policyForWeek((await overtimeHistory(db,[input.workerId],input.workDate)).get(input.workerId),input.workDate);
+    if (sameDayTotal > maxMinutes && policy?.mode!=="weekly") {
       throw new ScheduleError(
         "CONFLICT",
         `تجاوز الحد اليومي للعامل ${worker.employeeId}: ${sameDayTotal} دقيقة > ${maxMinutes} دقيقة`,
@@ -514,7 +520,7 @@ export async function recalcTimeBalance(workerId: number, periodId: number) {
     dstr(period.startDate),
     dstr(period.endDate),
   );
-  const scheduledMinutes = current
+  let scheduledMinutes = current
     .filter((a) => ["planned", "confirmed", "completed"].includes(a.status))
     .reduce(
       (sum, a) =>
@@ -564,16 +570,11 @@ export async function recalcTimeBalance(workerId: number, periodId: number) {
     const dates: string[] = [];
     for (let date = startStr; date <= endStr; date = addCalendarDays(date, 1))
       dates.push(date);
-    const datedMinutes = await getEffectiveWorkerMinutesByDate(
-      workerId,
-      dates,
-      dailyMinutes,
-    );
-    const datedRestDays = await getEffectiveWorkerRestDaysByDate(
-      workerId,
-      dates,
-      restDay,
-    );
+    const db=await getDb();
+    const effective=db && (await getWorkerSettingsByDate(db,[{workerId,requiredMinutes:dailyMinutes,weeklyRestDay:restDay,breakMinutes:settings.breakMinutes}],dates)).get(workerId);
+    const datedMinutes=effective?.required ?? await getEffectiveWorkerMinutesByDate(workerId,dates,dailyMinutes);
+    const datedRestDays=effective?.restDays ?? await getEffectiveWorkerRestDaysByDate(workerId,dates,restDay);
+    const plan=effective && weeklyPlan(dates,effective,date=>calendar.find(row=>dstr(row.date)===date)?.dayTypeCode);
     const cursor = new Date(startStr + "T00:00:00Z");
     const end = new Date(endStr + "T00:00:00Z");
     while (cursor <= end) {
@@ -596,7 +597,9 @@ export async function recalcTimeBalance(workerId: number, periodId: number) {
         );
       cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
-    requiredMinutes = workingMinutes;
+    requiredMinutes = plan?.required ?? workingMinutes;
+    if(plan)scheduledMinutes=current.reduce((sum,p)=>
+      sum+(!plan.independent.includes(dstr(p.workDate)) && ["planned","confirmed","completed"].includes(p.status)?p.plannedMinutes+p.breakMinutes:0),0);
   }
 
   const existing = await repo.findTimeBalance(workerId, periodId);

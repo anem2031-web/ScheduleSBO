@@ -1,3 +1,4 @@
+import { weeklyPlan } from "../../../shared/weekly-planning";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as math from "../../../shared/weekly-schedule";
 import { reconcileRosterModel, rosterCellKey, workerRestLabel, type BoardAssignment, type BoardWorker, type RosterInput, type RosterSnapshot } from "../../../client/src/components/schedules/weekly-board-model";
@@ -41,6 +42,26 @@ function expectUntouched(previous: RosterSnapshot, next: RosterSnapshot, changed
 describe("incremental weekly roster reconciliation", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("combines both supervisors, credits paid breaks and keeps rest work outside the target",()=>{
+    const input=fixture();
+    const weekly={...input,workers:[person(7,{weeklyPlan:{target:3780,required:3780,independent:[sunday]}})]};
+    const result=reconcileRosterModel(undefined,weekly);
+    expect(result.model.get(7)).toMatchObject({planned:570,required:3780});
+    const changed=reconcileRosterModel(result,{...weekly,workers:[person(7,{weeklyPlan:{target:3450,required:3450,independent:[sunday]}})]});
+    expect(changed.model.get(7)).toMatchObject({planned:570,required:3450});
+    expect(reconcileRosterModel(changed,input).model.get(7)).toMatchObject({planned:1080,required:3240});
+  });
+  it("credits card minutes for illness and compensation without crediting the regular rest day",()=>{
+    const week=Array.from({length:7},(_,i)=>math.addCalendarDays(sunday,i));
+    const settings={
+      required:new Map(week.map(day=>[day,540])),breakOverrides:new Map(week.map(day=>[day,30])),
+      restDays:new Map(week.map(day=>[day,6])),compensated:new Set([week[3]]),
+      overtime:new Map([[sunday,{mode:"weekly" as const,weeklyMinutes:3780}]])
+    };
+    expect(weeklyPlan(week,settings,d=>d===week[1]?"SICK_LEAVE":undefined))
+      .toEqual({target:3780,required:2640,independent:[week[1],week[3],week[6]]});
+    expect(weeklyPlan(week,{...settings,compensated:new Set()},()=>"ANNUAL_LEAVE")?.required).toBe(0);
+  });
   it("a single draft replaces only the target cell and row, preserving all other row/day references", () => {
     const input = fixture(), previous = reconcileRosterModel(undefined, input);
     const work = vi.spyOn(math, "intervalWorkMinutes");

@@ -51,6 +51,14 @@ describe("Malqa weekly ledger in minutes", () => {
     (worked, daily, extra) =>
       expect(settleWeek([day(worked)], daily * 60).extra).toBe(extra * 60),
   );
+  it("uses the worker target down to the minute",()=>{
+    expect(settleWeek([day(58)],0,3450)).toMatchObject({target:3450,extra:30,deficit:0});
+    expect(settleWeek([day(58)],0,3501)).toMatchObject({target:3501,extra:0,deficit:21});
+  });
+  it("keeps Khokan's seven rest hours outside both regular shifts",()=>{
+    const entries=[day(13.5),{...day(7),rest:true},day(13.5),day(13.5),day(14),day(14),day(13.5)];
+    expect(settleWeek(entries,0,3780)).toMatchObject({attendance:4920,extra:1140});
+  });
   it("matches only the selected center", () => {
     expect(isMalqa("مركز الملقا")).toBe(true);
     expect(isMalqa("تولان")).toBe(false);

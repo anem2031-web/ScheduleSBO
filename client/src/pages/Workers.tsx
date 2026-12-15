@@ -2,6 +2,7 @@ import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "reac
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { WorkerBatchTools } from "@/components/workers/WorkerBatchTools";
+import { WorkerOvertimeFields, overtimeDraft, overtimeInput } from "@/components/workers/WorkerOvertimeFields";
 import { WorkerDutyHoursFields } from "@/components/workers/WorkerDutyHoursFields";
 import { workerDutyDraftInput } from "@/components/workers/worker-duty-form";
 import { WorkerArchiveAction } from "@/components/workers/WorkerArchiveAction";
@@ -83,6 +84,7 @@ type WorkerForm = {
   jobTitleId: string;
   primarySupervisorId: string;
   hireDate: string;
+  overtime: ReturnType<typeof overtimeDraft>;
   requiredDailyHours: string;
   hoursIncludeBreak: boolean;
   breakMinutes: string;
@@ -104,6 +106,7 @@ const createEmptyForm = (): WorkerForm => ({
   jobTitleId: "",
   primarySupervisorId: "",
   hireDate: "",
+  overtime: overtimeDraft(),
   requiredDailyHours: "9",
   hoursIncludeBreak: false,
   breakMinutes: "30",
@@ -404,6 +407,7 @@ export default function Workers() {
         ? String(currentAssignment.supervisorId)
         : "",
       hireDate: worker.hireDate ? new Date(worker.hireDate).toISOString().slice(0, 10) : "",
+      overtime: overtimeDraft(),
       requiredDailyHours: "9",
       hoursIncludeBreak: false,
       breakMinutes: "30",
@@ -464,7 +468,9 @@ export default function Workers() {
 
     const selectedSupervisorId = Number(form.primarySupervisorId);
     let dutyInput: ReturnType<typeof workerDutyDraftInput>["input"] | undefined;
+    const overtimePolicy=overtimeInput(form.overtime);
     if (!editingId && canSetRequiredHours) {
+      if (!overtimePolicy) {toast.error(text("راجع الساعات والدقائق الأسبوعية","Check weekly hours and minutes","ہفتہ وار گھنٹے اور منٹ چیک کریں"));return;}
       try {
         dutyInput = workerDutyDraftInput({hours: form.requiredDailyHours, hoursIncludeBreak: form.hoursIncludeBreak, breakMinutes: form.breakMinutes}).input;
       } catch {
@@ -513,7 +519,7 @@ export default function Workers() {
         const created = await createMutation.mutateAsync({
           employeeId: form.employeeId.trim().toUpperCase(),
           ...payload,
-          ...(dutyInput ?? {}),
+          ...(dutyInput && overtimePolicy ? {...dutyInput,overtimePolicy} : {}),
         });
 
         workerId = created.id;
@@ -1242,6 +1248,7 @@ export default function Workers() {
             </Field>
 
             {!editingId && canSetRequiredHours && <div className="space-y-2">
+              <WorkerOvertimeFields id="worker-create-overtime" value={form.overtime} onChange={overtime=>setForm(current=>({...current,overtime}))}/>
               <WorkerDutyHoursFields id="worker-create-duty" value={{hours:form.requiredDailyHours,hoursIncludeBreak:form.hoursIncludeBreak,breakMinutes:form.breakMinutes}} onChange={value=>setForm(current=>({...current,requiredDailyHours:value.hours,hoursIncludeBreak:value.hoursIncludeBreak,breakMinutes:value.breakMinutes}))} inputClassName={fieldClassName} />
               <p className="text-xs leading-6 text-muted-foreground">{text("تعدّل الشؤون الإدارية هذا الإعداد لاحقًا من بطاقة الدوام، بتاريخ سريان للمستقبل.", "Administration can later change this setting in the duty card, with a future effective date.", "انتظامیہ بعد میں ڈیوٹی کارڈ میں اس ترتیب کو آئندہ نفاذ کی تاریخ کے ساتھ تبدیل کر سکتی ہے۔")}</p>
             </div>}

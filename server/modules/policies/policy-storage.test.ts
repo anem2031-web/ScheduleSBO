@@ -67,17 +67,23 @@ describe("Effective policy and required-hour storage", () => {
     mocks.db = db;
     await expect(getEffectiveWorkerMinutes(12, day, 540)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   });
-  it("uses one query across workers, respects same-day revisions, explicit nulls and zero breaks", async () => {
+  it("uses one batched query per settings table across workers, respects same-day revisions, explicit nulls and zero breaks", async () => {
     const db = fakeDb([[
       { workerId: 12, effectiveFrom: "2026-12-04", requiredMinutes: 480, weeklyRestDay: 2, breakMinutes: 15 },
       { workerId: 12, effectiveFrom: "2026-12-04", requiredMinutes: 510, weeklyRestDay: null, breakMinutes: 0 },
       { workerId: 13, effectiveFrom: "2026-12-01", requiredMinutes: 420, weeklyRestDay: 0, breakMinutes: null },
+    ], [
+      {workerId:12, effectiveFrom:"2026-11-29", mode:"weekly",weeklyMinutes:3420},
+      {workerId:12, effectiveFrom:"2026-11-29", mode:"daily",weeklyMinutes:3420},
+      {workerId:13, effectiveFrom:"2026-11-29", mode:"daily",weeklyMinutes:3780},
     ]]);
     const defaults = [12, 13, 14].map(workerId => ({
       workerId, requiredMinutes: 540, weeklyRestDay: 5, breakMinutes: 30,
     }));
     const rows = await getWorkerSettingsByDate(db, defaults, ["2026-12-04", "2026-12-03"]);
-    expect(db.select).toHaveBeenCalledTimes(1);
+    expect(db.select).toHaveBeenCalledTimes(2);
+    expect(rows.get(12)!.overtime.get("2026-12-04")).toEqual({mode:"daily",weeklyMinutes:3420});
+    expect(rows.get(14)!.overtime.size).toBe(0);
     expect([...rows.get(12)!.required.values()]).toEqual([540, 510]);
     expect([...rows.get(12)!.restDays.values()]).toEqual([5, null]);
     expect([...rows.get(12)!.breakOverrides.values()]).toEqual([30, 0]);

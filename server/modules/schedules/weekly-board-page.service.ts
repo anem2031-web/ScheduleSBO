@@ -1,3 +1,4 @@
+import { weeklyPlan } from "../../../shared/weekly-planning";
 import { readBreakBook } from "../policies/break-plans";
 import { TRPCError } from "@trpc/server";
 import {
@@ -830,6 +831,8 @@ async function loadWeeklyBoard(
             : inferredLocations.length
               ? "مواقع متعددة — يلزم تحديد الموقع"
               : "موقع غير محدد"),
+        weeklyPlan:weeklyPlan(policyDates,settingsByWorker.get(worker.id)!,day=>
+          calendarByWorker.get(worker.id)?.find(e=>dateString(e.date)===day)?.code),
         requiredDailyMinutes: settings
           ? (requiredByWorker.get(worker.id)?.get(weekStart) ??
             Math.round(Number(settings.requiredHoursPerDay) * 60))

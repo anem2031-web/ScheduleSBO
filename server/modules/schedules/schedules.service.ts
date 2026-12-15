@@ -423,6 +423,7 @@ export async function publishPeriod(input: {
       if (policy && book.ready && day.some(a => assignments.includes(a)))
         await freezeBreakPlan(tx, day[0].workerId, workDate, plan, input.publishedBy);
       await syncScheduleExcess(tx, {
+        overtimeMode:workerSettings.overtime?.get(workDate)?.mode,
         workerId: day[0].workerId,
         workDate,
         actorId: input.publishedBy,

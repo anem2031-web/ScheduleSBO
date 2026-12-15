@@ -1,3 +1,6 @@
+import { getDb } from "../../shared/db";
+import { overtimeHistory, policyForWeek } from "../policies/worker-overtime";
+import { operationalDate } from "../../../shared/operational-day";
 import { createAuditLog } from "../../shared/audit";
 import * as repo from "./assignments.repository";
 import * as schedRepo from "./schedules.repository";
@@ -168,7 +171,10 @@ export async function getWorkerCard(workerId: number) {
   if(!settings)return null;
   const duty=reconstructWorkerDuty({requiredMinutes:Math.round(Number(settings.requiredHoursPerDay)*60),hoursIncludeBreak:settings.hoursIncludeBreak??false,breakMinutes:settings.breakMinutes??null});
   const hoursState=await workerPolicyHoursState(workerId,duty.requiredMinutes,settings.weeklyRestDay??null,{hoursIncludeBreak:duty.hoursIncludeBreak,breakMinutes:duty.breakMinutes});
-  return {...settings,hoursIncludeBreak:duty.hoursIncludeBreak,breakMinutes:duty.breakMinutes,enteredMinutes:duty.enteredMinutes,enteredHours:duty.enteredHours,hoursState};
+  const db = await getDb();
+  const revisions = db ? (await overtimeHistory(db,[workerId])).get(workerId) ?? [] : [];
+  const today = operationalDate();
+  return {...settings,overtimePolicy:policyForWeek(revisions,today),scheduledOvertime:revisions.filter(r=>r.effectiveFrom>today),hoursIncludeBreak:duty.hoursIncludeBreak,breakMinutes:duty.breakMinutes,enteredMinutes:duty.enteredMinutes,enteredHours:duty.enteredHours,hoursState};
 }
 
 // ---------------------------------------------------------------------------
@@ -423,9 +429,16 @@ export async function getWorkerTimeline(workerId: number, refDate: string) {
       const base=build(weekDates);
       const weekly=weekSummaries?.get(workerId+":"+weekDates[0]);
       if(!weekly)return base;
-      const requiredMinutes=weekly.exempt?0:Math.max(0,3780-weekly.leave-weekly.compensation);
-      return {...base,requiredMinutes,actualMinutes:weekly.attendance,doneMinutes:weekly.attendance,
-        remainingMinutes:Math.max(0,requiredMinutes-base.scheduledMinutes),weekly};
+      const requiredMinutes=weekly.exempt?0:Math.max(0,weekly.target-weekly.leave-weekly.compensation);
+      const scheduledMinutes=weekDates.reduce((total,day)=>{
+        const evaluation=evaluations?.get(day);
+        if(!isWorkingDay(day) || evaluation?.input.restDay || evaluation?.input.fullDayLeave)return total;
+        if (!evaluation) return total+(byDate.get(day)??0)+(breaksByDate.get(day)??0);
+        return total+evaluation.result.periods.reduce((sum,p)=>
+          sum+(p.isTakeoverBackup||p.excluded?0:p.plannedMinutes+p.expectedBreakMinutes),0);
+      },0);
+      return {...base,requiredMinutes,scheduledMinutes,actualMinutes:weekly.attendance,doneMinutes:weekly.attendance,
+        remainingMinutes:Math.max(0,requiredMinutes-scheduledMinutes),weekly};
     })(),
     month: build(monthDates),
     isRestDayToday: policyCalendarRest(refDate,restDaysByDate.get(refDate),calendar.find(row=>(typeof row.date === "string"?String(row.date).slice(0,10):row.date.toISOString().slice(0,10))===refDate)?.dayTypeCode),

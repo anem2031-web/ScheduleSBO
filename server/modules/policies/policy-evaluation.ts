@@ -50,7 +50,7 @@ export type PolicyDayEvaluation = {
   policy: NonNullable<Awaited<ReturnType<typeof getPolicyForDate>>>;
   input: PolicySimulationInput;
   result: PolicyDayResult;
-  ledger?: { branch:string|null; centers:Map<number,number|null>; calendar?:string; partialSick:boolean; usualRest:boolean };
+  ledger?: { overtime?: import("../../../shared/worker-duty").WorkerOvertimePolicy; cardMinutes?: number; branch:string|null; centers:Map<number,number|null>; calendar?:string; partialSick:boolean; usualRest:boolean };
 };
 
 /** One authorized worker set, one evidence scan, and one cross-day assignment pass.
@@ -439,6 +439,8 @@ export async function evaluateWorkersForRange(
         );
       }
       byDate.set(date, { sourceState: biometric.state, officialAbsent: officialState?.status === "absent", policy, input, result: dayResult, ledger:{
+        overtime:effective.get(person.id)?.overtime?.get(date),
+        cardMinutes:(required.get(date) ?? 0)+(breakOverrides.get(date) ?? 0),
         branch:settingsById.get(person.id)?.branch ?? null,
         centers:new Map(inDay.map(p=>[p.id,p.costCenterId])),
         calendar:dayCalendar?.code.toUpperCase(),

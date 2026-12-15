@@ -1,3 +1,4 @@
+import { DEFAULT_WEEKLY_MINUTES } from "../../../shared/worker-duty";
 import { addCalendarDays, sundayOf } from "../../../shared/weekly-schedule";
 import { operationalDate } from "../../../shared/operational-day";
 import { and, eq, inArray, gte, lte } from "drizzle-orm";
@@ -29,7 +30,11 @@ type Day = {
   comp?: boolean;
   rest?: boolean;
 };
-export function settleWeek(days: Day[], daily: number) {
+export function settleWeek(
+  days: Day[],
+  daily: number,
+  target = DEFAULT_WEEKLY_MINUTES,
+) {
   let attendance = 0,
     leave = 0,
     compensation = 0;
@@ -49,14 +54,15 @@ export function settleWeek(days: Day[], daily: number) {
   const total = attendance + leave + compensation - daily;
   const exempt = days.filter((d) => d.leave && !d.rest && !d.comp).length === 6;
   return {
+    target,
     attendance,
     leave,
     compensation,
     daily,
     total,
     exempt,
-    extra: exempt ? 0 : Math.max(0, total - 3780),
-    deficit: exempt ? 0 : Math.max(0, 3780 - total),
+    extra: exempt ? 0 : Math.max(0, total - target),
+    deficit: exempt ? 0 : Math.max(0, target - total),
   };
 }
 export type WeekSummary = ReturnType<typeof settleWeek> & {
@@ -147,13 +153,17 @@ export async function weeklyEvaluations(
       const week = dates
         .map((d) => days.get(d))
         .filter((v): v is PolicyDayEvaluation => !!v);
+      const policy = week[0]?.ledger?.overtime;
+      const dailyOnly = policy?.mode === "daily";
       const local = (d: PolicyDayEvaluation, id: number) => {
+        if (policy) return !dailyOnly;
         const center = d.ledger?.centers.get(id);
         return center == null
           ? matches(d.ledger?.branch ?? null)
           : centers.some((c) => c.id === center);
       };
       if (
+        !policy &&
         !week.some(
           (d) =>
             d.result.periods.length ||
@@ -172,6 +182,7 @@ export async function weeklyEvaluations(
         );
       }
       if (
+        !policy &&
         !week.some(
           (d) =>
             matches(d.ledger?.branch ?? null) ||
@@ -206,7 +217,10 @@ export async function weeklyEvaluations(
         const partial = !!d.ledger?.partialSick;
         const leave =
           !partial && (sick || d.ledger?.calendar === "ANNUAL_LEAVE");
-        const card = d.input.baseRequiredMinutes ?? 0;
+        const card =
+          (policy ? d.ledger?.cardMinutes : undefined) ??
+          d.input.baseRequiredMinutes ??
+          0;
         const conflict = d.result.issues.some(
           (i) => i.code === "official_absence_conflict",
         );
@@ -280,7 +294,7 @@ export async function weeklyEvaluations(
           else if (["approved", "paid"].includes(row.status)) daily += minutes;
         } else if (p.part === "weekly") reserved += minutes;
       }
-      const totals = settleWeek(entries, daily);
+      const totals = settleWeek(entries, daily, policy?.weeklyMinutes);
       if (reserved > totals.extra || daily > totals.attendance) blocked = true;
       const summary = {
         ...totals,
@@ -290,11 +304,12 @@ export async function weeklyEvaluations(
         blocked,
         remaining: Math.max(0, totals.extra - reserved),
       };
-      summaries.set(worker + ":" + start, summary);
+      if (!dailyOnly) summaries.set(worker + ":" + start, summary);
       const fingerprint = policyContentHash({
         worker,
         start,
         entries,
+        ...(policy && { policy }),
         daily,
         periods: [...periods].sort(([a], [b]) => a - b),
       });

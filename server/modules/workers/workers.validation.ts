@@ -53,7 +53,12 @@ const workerFieldsSchema = z.object({
   status: workerStatusSchema.default("active"),
 });
 
-export const createWorkerSchema = workerFieldsSchema.extend({ requiredDailyHours:z.number().min(0.5).max(24).optional(),hoursIncludeBreak:z.boolean().optional(),breakMinutes:z.number().int().min(0).max(120).optional() }).superRefine((value, ctx) => {
+const overtimePolicy = z.object({
+  mode:z.enum(["daily","weekly"]),
+  weeklyMinutes:z.number().int().min(30).max(7*24*60),
+}).optional();
+
+export const createWorkerSchema = workerFieldsSchema.extend({ overtimePolicy, requiredDailyHours:z.number().min(0.5).max(24).optional(),hoursIncludeBreak:z.boolean().optional(),breakMinutes:z.number().int().min(0).max(120).optional() }).superRefine((value, ctx) => {
   try{normalizeWorkerDuty({requiredDailyHours:value.requiredDailyHours??9,hoursIncludeBreak:value.hoursIncludeBreak,breakMinutes:value.breakMinutes});}catch(error){ctx.addIssue({code:"custom",path:["requiredDailyHours"],message:error instanceof Error?error.message:"ساعات العمل غير صالحة"});}
   if (!value.nameAr && !value.nameEn && !value.nameUr) {
     ctx.addIssue({ code: "custom", path: ["nameAr"], message: "أدخل اسم العامل بلغة واحدة على الأقل" });
@@ -70,6 +75,7 @@ export const updateWorkerSchema = workerFieldsSchema
   .extend({ id: z.number().int().positive() });
 
 export const workerDutySettingsSchema = z.object({
+  overtimePolicy,
   workerId: z.number().int().positive(),
   requiredDailyHours: z
     .number()

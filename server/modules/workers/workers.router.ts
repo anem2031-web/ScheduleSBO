@@ -8,9 +8,9 @@ import * as db from "./workers.repository";
 import { workerBiometricRouter } from "./worker-biometric.router";
 import { revisedDailyLimit } from "./work-budget";
 import { administrativeRole } from "../../../shared/policy-scheduling";
-import { addCalendarDays } from "../../../shared/weekly-schedule";
+import { addCalendarDays, sundayOf } from "../../../shared/weekly-schedule";
 import { operationalDate } from "../../../shared/operational-day";
-import { normalizeWorkerDuty } from "../../../shared/worker-duty";
+import { normalizeWorkerDuty, DEFAULT_WEEKLY_MINUTES } from "../../../shared/worker-duty";
 import { getNameTranslationAttempt, getNameTranslationConfiguration, scheduleWorkerNameTranslation } from "../translations/worker-name-translation";
 import { assertWorkerInScope, assertCostCenterScope, getScopedWorkerIds } from "../../shared/worker-scope";
 import {
@@ -151,6 +151,8 @@ export const workersRouter = router({
       if (!administrativeRole(ctx.user.role)) throw new TRPCError({code:"FORBIDDEN",message:"الساعات الأساسية في بطاقة العامل من صلاحية الشؤون الإدارية فقط؛ عدّل وقت اليوم من الجدول الأسبوعي"});
       const effectiveFrom = input.effectiveFrom ?? addCalendarDays(operationalDate(), 1);
       if (effectiveFrom <= operationalDate()) throw new TRPCError({code:"BAD_REQUEST",message:"اختر تاريخ سريان مستقبلي؛ ساعات الأيام السابقة محفوظة"});
+      if (input.overtimePolicy && sundayOf(effectiveFrom)!==effectiveFrom)
+        throw new TRPCError({code:"BAD_REQUEST",message:"اختر يوم الأحد لبداية سريان طريقة الإضافي والساعات الأسبوعية"});
       await assertWorkerInScope(ctx.user, input.workerId);
       await assertCostCenterScope(ctx.user, input.branch);
       const worker = await db.getWorkerById(input.workerId);
@@ -187,7 +189,7 @@ export const workersRouter = router({
         previous ? "update" : "create",
         ctx.user.id,
         previous as any,
-        saved as any,
+        {...saved, overtimePolicy:input.overtimePolicy, effectiveFrom},
       );
       return saved;
     }),
@@ -351,8 +353,8 @@ export const workersRouter = router({
       }
 
       try {
-        const { sourceLanguage, requiredDailyHours, hoursIncludeBreak,breakMinutes,...workerInput } = input;
-        if((requiredDailyHours!==undefined||hoursIncludeBreak!==undefined||breakMinutes!==undefined)&&!administrativeRole(ctx.user.role))throw new TRPCError({code:"FORBIDDEN",message:"تحديد الساعات الأساسية من صلاحية الشؤون الإدارية فقط"});
+        const { sourceLanguage, requiredDailyHours, hoursIncludeBreak,breakMinutes,overtimePolicy,...workerInput } = input;
+        if((overtimePolicy!==undefined||requiredDailyHours!==undefined||hoursIncludeBreak!==undefined||breakMinutes!==undefined)&&!administrativeRole(ctx.user.role))throw new TRPCError({code:"FORBIDDEN",message:"تحديد الساعات الأساسية من صلاحية الشؤون الإدارية فقط"});
         const duty=normalizeWorkerDuty({requiredDailyHours:requiredDailyHours??9,hoursIncludeBreak,breakMinutes});
         const worker = await db.insertWorker({
           ...workerInput,
@@ -368,7 +370,7 @@ export const workersRouter = router({
             message: "تعذر إنشاء العامل",
           });
         }
-        await db.saveDutySettings(worker.id, {requiredDailyHours:requiredDailyHours??9,hoursIncludeBreak,breakMinutes,weeklyRestDay:5,branch:selectedCenter?.code??null}, duty.requiredHoursPerDay);
+        await db.saveDutySettings(worker.id, {overtimePolicy:overtimePolicy??{mode:"weekly",weeklyMinutes:DEFAULT_WEEKLY_MINUTES},changedBy:ctx.user.id,requiredDailyHours:requiredDailyHours??9,hoursIncludeBreak,breakMinutes,weeklyRestDay:5,branch:selectedCenter?.code??null}, duty.requiredHoursPerDay);
 
         await createAuditLog(
           "worker",

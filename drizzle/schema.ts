@@ -1555,6 +1555,17 @@ export const workPolicyVersions = mysqlTable("work_policy_versions", {
   reason: text("reason").notNull(),
 }, (table) => ({ effectiveUnique: uniqueIndex("uq_work_policy_effective").on(table.effectiveFrom) }));
 
+export const workerOvertimePolicies = mysqlTable("worker_overtime_policies", {
+  id: int("id").autoincrement().primaryKey(),
+  workerId: int("worker_id").notNull(),
+  effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+  mode: mysqlEnum("overtime_mode", ["daily", "weekly"]).notNull(),
+  weeklyMinutes: int("weekly_minutes").default(3780).notNull(),
+  createdBy: int("created_by").notNull(),
+  reason: text("reason").notNull(),
+  createdAt: datetime("created_at", { fsp: 6 }).default(sql`CURRENT_TIMESTAMP(6)`).notNull(),
+}, table => ({ effectiveIndex: index("idx_worker_overtime_effective").on(table.workerId, table.effectiveFrom, table.id) }));
+
 export const workerPolicyHours = mysqlTable("worker_policy_hours", {
   id: int("id").autoincrement().primaryKey(),
   workerId: int("worker_id").notNull(),

@@ -151,10 +151,10 @@ const WeeklyRosterCell = memo(function WeeklyRosterCell({
         })}
         {(total > 0 || (!rest && cell.required !== null)) && (
           <p
-            className={`py-1 text-center text-xs ${cell.required !== null && total > cell.required ? "font-semibold text-amber-800" : "text-muted-foreground"}`}
+            className={`py-1 text-center text-xs ${!worker.weeklyPlan && cell.required !== null && total > cell.required ? "font-semibold text-amber-800" : "text-muted-foreground"}`}
           >
             {hours(total, language)}
-            {cell.required !== null && !rest
+            {!worker.weeklyPlan && cell.required !== null && !rest
               ? ` · ${total <= cell.required ? `${text("متبقي", "Remaining", "باقی")} ${hours(cell.required - total, language)}` : `${text("زيادة مخططة", "Planned overtime", "منصوبہ بند اضافی وقت")} ${hours(total - cell.required, language)}`}`
               : ""}
           </p>
@@ -295,7 +295,7 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
       ))}
       <td className="border-r p-3 text-xs">
         <p>
-          {text("مخطط", "Planned", "منصوبہ بند")}:{" "}
+          {worker.weeklyPlan ? text("مخطط مع الاستراحة","Planned incl. breaks","وقفے سمیت") : text("مخطط", "Planned", "منصوبہ بند")}:{" "}
           <b>{hours(planned, language)}</b>
         </p>
         <p className="mt-2">

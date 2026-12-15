@@ -4,6 +4,7 @@ import { useLocation, useRoute } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { WorkerSupervisorLinks } from "@/components/workers/WorkerSupervisorLinks";
+import { WorkerOvertimeFields, overtimeDraft, overtimeInput } from "@/components/workers/WorkerOvertimeFields";
 import { WorkerDutyHoursFields } from "@/components/workers/WorkerDutyHoursFields";
 import { WorkerDutySummary } from "@/components/workers/WorkerDutySummary";
 import { workerDutyDraftFromStored, workerDutyDraftInput, type WorkerDutyDraft } from "@/components/workers/worker-duty-form";
@@ -44,7 +45,7 @@ import {
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { riyadhDateKey } from "@/lib/operational-date";
-import { addCalendarDays } from "@shared/weekly-schedule";
+import { sundayOf, addCalendarDays } from "@shared/weekly-schedule";
 import { operationalDate } from "@shared/operational-day";
 import { formatDateTime, normalizeDigits } from "@shared/display-format";
 import { workerLanguageLabel } from "@shared/worker-languages";
@@ -441,7 +442,7 @@ function WorkerTimelineCard({
             <div className="grid gap-4 md:grid-cols-3">
               {[
                 { label: text("اليوم", "Today", "آج"), value: data.day },
-                { label: text("الأسبوع", "Week", "ہفتہ"), value: data.week },
+                { label: "weekly" in data.week ? text("الأسبوع مع الاستراحات المدفوعة","Week incl. paid breaks","ہفتہ بشمول ادا شدہ وقفے") : text("الأسبوع", "Week", "ہفتہ"), value: data.week },
                 { label: text("الشهر", "Month", "مہینہ"), value: data.month },
               ].map(({ label, value }) => (
                 <div className="rounded-lg border p-4" key={label}>
@@ -744,9 +745,16 @@ function WorkerScheduleCardForm({
   const [rest, setRest] = useState("none");
   const [error, setError] = useState("");
   const [effectiveFrom, setEffectiveFrom] = useState(() => addCalendarDays(operationalDate(), 1));
+  const [overtime,setOvertime]=useState(()=>overtimeDraft());
+  const currentPolicy=query.data?.overtimePolicy;
+  const appliedAtDate=query.data?.scheduledOvertime?.filter(r=>r.effectiveFrom<=effectiveFrom).at(-1) ?? currentPolicy;
+  const changesOvertime = !appliedAtDate || appliedAtDate.mode!==overtime.mode ||
+    appliedAtDate.weeklyMinutes!==overtimeInput(overtime)?.weeklyMinutes;
   const [changeReason, setChangeReason] = useState("");
   useEffect(() => {
     if (!query.isSuccess) return;
+    setOvertime(overtimeDraft(query.data?.overtimePolicy));
+    setEffectiveFrom(query.data?.overtimePolicy?addCalendarDays(operationalDate(),1):addCalendarDays(sundayOf(operationalDate()),7));
     setDuty(query.data ? workerDutyDraftFromStored({requiredMinutes:Math.round(Number(query.data.requiredHoursPerDay)*60),hoursIncludeBreak:query.data.hoursIncludeBreak,breakMinutes:query.data.breakMinutes}) : {hours:"",hoursIncludeBreak:false,breakMinutes:"30"});
     setBranch(query.data?.branch ?? "none");
     setRest(
@@ -761,6 +769,10 @@ function WorkerScheduleCardForm({
       toast.success("حُفظت الإعدادات؛ ساعات العمل الجديدة تسري من التاريخ المختار مع حفظ الماضي");
       await Promise.all([
         utils.schedules.getWorkerCard.invalidate({ workerId }),
+        utils.schedules.getWeeklyBoardPage.invalidate(),
+        utils.overtime.invalidate(),
+        utils.operations.timeReport.invalidate(),
+        utils.operations.attendanceReport.invalidate(),
         utils.schedules.getWorkerTimeline.invalidate(),
       ]);
     },
@@ -846,10 +858,23 @@ function WorkerScheduleCardForm({
                 )}
               </div>
             </div>
-            {canManage && <div className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><Label htmlFor="hours-effective">سريان إعدادات الدوام الجديدة</Label><Input id="hours-effective" type="date" min={addCalendarDays(operationalDate(),1)} value={effectiveFrom} onChange={event=>setEffectiveFrom(event.target.value)} /></div><div className="space-y-2"><Label htmlFor="hours-change-reason">سبب التعديل</Label><Input id="hours-change-reason" value={changeReason} onChange={event=>setChangeReason(event.target.value)} maxLength={2000}/></div></div>}
-            <p className="text-sm text-muted-foreground">
+            <WorkerOvertimeFields id={`overtime-${workerId}`} disabled={!canManage} value={overtime} onChange={next=>{
+              setOvertime(next);
+              if (!effectiveFrom || sundayOf(effectiveFrom)!==effectiveFrom)
+                setEffectiveFrom(addCalendarDays(sundayOf(effectiveFrom || operationalDate()),7));
+            }}/>
+            {query.data?.scheduledOvertime?.map(p=><p key={p.effectiveFrom} className="text-sm">
+              {text("مجدول من","Scheduled from","سے مقرر")} <bdi>{p.effectiveFrom}</bdi> · {p.mode==="daily"?text("يومي","Daily","روزانہ"):text("أسبوعي","Weekly","ہفتہ وار")+" "+minutesToHoursLabel(p.weeklyMinutes,language)}
+            </p>)}
+            {canManage && changesOvertime && <p className="text-sm">{text("يبدأ تغيير الإضافي يوم الأحد للحفاظ على تسوية الأسبوع الحالي.","Overtime changes take effect on Sunday to preserve the current week.","تبدیلی اتوار سے نافذ ہوگی۔")}</p>}
+            {canManage && <div className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><Label htmlFor="hours-effective">سريان إعدادات الدوام الجديدة</Label><Input id="hours-effective" type="date" min={addCalendarDays(operationalDate(),1)} value={effectiveFrom} onChange={event=>{
+              const date=event.target.value;
+              if(!changesOvertime) setOvertime(overtimeDraft(query.data?.scheduledOvertime?.filter(r=>r.effectiveFrom<=date).at(-1)??currentPolicy));
+              setEffectiveFrom(date);
+            }} /></div><div className="space-y-2"><Label htmlFor="hours-change-reason">سبب التعديل</Label><Input id="hours-change-reason" value={changeReason} onChange={event=>setChangeReason(event.target.value)} maxLength={2000}/></div></div>}
+            {overtime.mode==="daily" && <p className="text-sm text-muted-foreground">
               {text("يُحتسب المطلوب الأسبوعي والشهري من صافي ساعات العمل، حسب أيام العمل مع استبعاد الراحة والإجازات المسجلة.", "Weekly and monthly requirements use net working hours and working days, excluding recorded rest days and leave.", "ہفتہ وار اور ماہانہ مطلوبہ اوقات خالص کام اور کام کے دنوں کے مطابق ہیں، درج شدہ آرام اور چھٹی کے دن نکال کر۔")}
-            </p>
+            </p>}
             {canManage && (
               <p className="text-xs text-muted-foreground">
                 تعديل يوم الراحة هنا يغيّر اليوم المعتاد في البطاقة. تغيير أسبوع
@@ -876,8 +901,14 @@ function WorkerScheduleCardForm({
                     setError("اختر يوم الراحة الأسبوعية للعامل.");
                     return;
                   }
+                  const policy=overtimeInput(overtime);
+                  if (!policy) {setError(text("راجع الساعات والدقائق الأسبوعية","Check weekly hours and minutes","ہفتہ وار گھنٹے اور منٹ چیک کریں"));return;}
+                  if(changesOvertime && (!effectiveFrom || sundayOf(effectiveFrom)!==effectiveFrom)){
+                    setError(text("اختر يوم الأحد لتطبيق تغيير الإضافي","Select a Sunday for overtime changes","اتوار منتخب کریں"));return;
+                  }
                   save.mutate({
                     workerId,
+                    ...(changesOvertime && {overtimePolicy:policy}),
                     ...dutyInput,
                     weeklyRestDay: Number(rest),
                     branch: branch === "none" ? null : branch,

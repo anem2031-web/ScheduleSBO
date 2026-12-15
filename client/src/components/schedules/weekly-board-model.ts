@@ -51,6 +51,8 @@ export type RosterInput = {
   ownerId: number | undefined;
 };
 type CellSource = {
+  weekly?:BoardWorker["weeklyPlan"];
+  independent:boolean;
   original: BoardAssignment[];
   permissions: BoardWorker["permissions"];
   rest: string;
@@ -143,6 +145,7 @@ function indexRosterPage({
           // Audit timestamps do not affect rendering or balances. Compare scheduling values
           // so an equivalent fresh response can retain the calculated objects.
           const signature = JSON.stringify([
+            worker.weeklyPlan,
             dailyMinutes,
             rest,
             policyActive,
@@ -187,6 +190,8 @@ function indexRosterPage({
           return [
             date,
             {
+              weekly:worker.weeklyPlan,
+              independent:!!worker.weeklyPlan?.independent.includes(date),
               original,
               permissions,
               rest,
@@ -250,7 +255,7 @@ function calculateCell(
   for (const item of original) {
     const net = Math.max(
       0,
-      item.plannedMinutes -
+      item.plannedMinutes + (source.weekly ? item.breakMinutes : 0) -
         (policyActive ? 0 : intervalOverlapMinutes(item, permissions)),
     );
     if (item.supervisorId === ownerId) {
@@ -268,7 +273,7 @@ function calculateCell(
                 0,
                 (policyActive
                   ? policyIntervalWorkMinutes(interval, allowedIntervalBreak(breakSlots, interval.breakMinutes))
-                  : intervalWorkMinutes(interval)) -
+                  : intervalWorkMinutes(interval)) + (source.weekly ? interval.breakMinutes ?? 0 : 0) -
                   (policyActive
                     ? 0
                     : intervalOverlapMinutes(interval, permissions)),
@@ -289,7 +294,7 @@ function calculateCell(
     hasSavedMine: original.some((item) => item.supervisorId === ownerId),
     backupMineIndexes,
     backupOtherIds,
-    planned: (draft ? currentMine : savedMine) + savedOthers,
+    planned: source.independent ? 0 : (draft ? currentMine : savedMine) + savedOthers,
     required:
       dailyMinutes === null
         ? null
@@ -369,7 +374,7 @@ export function reconcileRosterModel(
         if (cell.required === null) required = null;
         else if (required !== null) required += cell.required;
       });
-      model.set(workerId, { cells, planned, required });
+      model.set(workerId, { cells, planned, required:sourceCells.get(input.dates[0])?.weekly?.required ?? required });
       stats.rebuiltWorkers++;
       modelUnchanged = false;
     }
