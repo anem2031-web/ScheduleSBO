@@ -70,11 +70,28 @@ describe("Rest-transfer timing and authority", () => {
 });
 
 describe("Rest-transfer execution and retained evidence", () => {
+  it("records the December 13 exception only on empty replacement days", async () => {
+    vi.setSystemTime(new Date("2026-12-15T10:00:00Z"));
+    vi.stubEnv("REST_IMPORT_20261213_ENABLED", "true");
+    const input = { ...request, originalDate: "2026-12-18", replacementDate: "2026-12-13" };
+    const admin = { id: 1, role: "admin" as const };
+    for (const [shifts, punches] of [[[{ status: "planned" }], []], [[], [{ id: 9 }]]]) {
+      mocks.db = fakeDb([[person], [settings], [], [], [], shifts, punches]);
+      await expect(requestRestMove(admin, input)).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(mocks.db.writes.some((w: any) => w.table === "worker_calendar" || w.operation === "update")).toBe(false);
+    }
+    mocks.db = fakeDb([[person], [settings], [], [], [], [], [], [{ id: 1 }], [{ id: 2 }]]);
+    await expect(requestRestMove(admin, input)).resolves.toMatchObject({ status: "approved" });
+    const move = mocks.db.writes.find((w: any) => w.table === "work_policy_rest_moves").values;
+    expect(move.decisionNote).toContain("2026-12-13 إلى 2026-12-19");
+    expect(move.reason).toEqual(input.reason);
+    expect(mocks.db.writes.filter((w: any) => w.table === "worker_calendar")).toHaveLength(2);
+  });
   it("executes the explicitly enabled admin import for a past replacement date without bypassing completed-work protection", async () => {
     vi.setSystemTime(new Date("2026-12-10T10:00:00Z"));
     vi.stubEnv("REST_IMPORT_20261206_ENABLED","true");
     const input={...request,originalDate:"2026-12-07",replacementDate:"2026-12-06"};
-    mocks.db=fakeDb([[person],[{...settings,weeklyRestDay:1}],[],[],[],[],[{id:1}],[{id:2}],[],[],[],[],[],[]]);
+    mocks.db=fakeDb([[person],[{...settings,weeklyRestDay:1}],[],[],[],[],[],[{id:1}],[{id:2}],[],[],[],[],[],[]]);
     await expect(requestRestMove({id:1,role:"admin"},input)).resolves.toMatchObject({status:"approved"});
     expect(mocks.db.writes.filter((w:any)=>w.table==="worker_calendar")).toHaveLength(2);
     mocks.db=fakeDb([[person],[{...settings,weeklyRestDay:1}],[],[],[],[{id:1,periodId:1,status:"completed",startTime:"08:00",endTime:"17:00"}]]);

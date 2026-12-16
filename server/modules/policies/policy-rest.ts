@@ -178,12 +178,15 @@ async function notifyRestMove(tx: PolicyClient, move: RestMove, context: RestCon
 }
 
 async function applyRestMove(tx: PolicyClient, move: typeof workPolicyRestMoves.$inferSelect, context: RestContext, actor: PolicyActor,
-  targetPunches: Awaited<ReturnType<typeof readRestPunches>>, compensation: boolean) {
-  const importing = move.replacementDate < operationalDate() && isRestImportMove(restImportWindow(actor.role), move.originalDate, move.replacementDate);
+  targetPunches: Awaited<ReturnType<typeof readRestPunches>>, compensation: boolean, importing = false) {
+  if (importing && !isRestImportMove(restImportWindow(actor.role), move.originalDate, move.replacementDate))
+    throw new TRPCError({ code: "CONFLICT", message: "انتهى استثناء الإدخال. حدّث الصفحة قبل الحفظ" });
   if (move.replacementDate < operationalDate() && !importing) throw new TRPCError({ code: "CONFLICT", message: "انتهى اليوم البديل؛ اختر طلبًا جديدًا بتاريخ مناسب" });
   const assignments = await tx.select().from(shiftAssignments).where(and(eq(shiftAssignments.workerId, move.workerId), sql`${shiftAssignments.workDate} = ${move.replacementDate}`, inArray(shiftAssignments.status, ["planned", "confirmed", "completed"]))).for("update");
   if (assignments.some((row) => row.status === "completed" || (move.replacementDate === operationalDate() && shiftBounds(move.replacementDate, row).start <= Date.now()))) throw new TRPCError({ code: "CONFLICT", message: "بدأ دوام اليوم البديل أو اكتمل؛ اختر يومًا لم يبدأ دوامه" });
-  if (!importing && await replacementHasAttendance(tx, context.person, move.replacementDate, targetPunches))
+  if (importing && assignments.length)
+    throw new TRPCError({ code: "CONFLICT", message: "توجد فترة عمل مسجلة في اليوم البديل. راجعها قبل إدخال الراحة بأثر رجعي" });
+  if (await replacementHasAttendance(tx, context.person, move.replacementDate, targetPunches))
     throw new TRPCError({ code: "CONFLICT", message: "سُجلت حركة حضور في اليوم البديل. اختر يومًا آخر" });
   const periodIds = Array.from(new Set(assignments.map((assignment) => assignment.periodId)));
   if (periodIds.length) {
@@ -213,7 +216,8 @@ async function applyRestMove(tx: PolicyClient, move: typeof workPolicyRestMoves.
 
 export async function requestRestMove(actor: PolicyActor, input: RestMoveInput) {
   if (!canRequestRest(actor)) throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية نقل الراحة" });
-  const importMove = input.replacementDate < operationalDate() && isRestImportMove(restImportWindow(actor.role), input.originalDate, input.replacementDate);
+  const window = restImportWindow(actor.role);
+  const importMove = window && input.replacementDate < operationalDate() && isRestImportMove(window, input.originalDate, input.replacementDate);
   const status = importMove ? "approved" : restMoveTiming(input.originalDate, input.replacementDate, operationalDate());
   if (input.approveAsSupervisor && !canReviewStage(actor, "supervisor"))
     throw new TRPCError({ code: "FORBIDDEN", message: "الموافقة الأولى لمشرف العامل فقط" });
@@ -221,8 +225,8 @@ export async function requestRestMove(actor: PolicyActor, input: RestMoveInput) 
     throw new TRPCError({ code: "CONFLICT", message: "تغيّر أسبوع النقل. حدّث الصفحة وراجع التاريخ قبل الحفظ" });
   await assertWorkerInScope(actor, input.workerId, input.originalDate);
   const db = await requirePolicyDb();
-  const [source, target] = importMove ? [null, null] : await Promise.all([
-    readRestPunches(input.workerId, input.originalDate, true),
+  const [source, target] = await Promise.all([
+    importMove ? null : readRestPunches(input.workerId, input.originalDate, true),
     status === "approved" ? readRestPunches(input.workerId, input.replacementDate, true) : null,
   ]);
   return db.transaction(async (tx) => {
@@ -246,7 +250,7 @@ export async function requestRestMove(actor: PolicyActor, input: RestMoveInput) 
       status, reason: event.reason, requestedBy: actor.id, requestedAt: now,
       decidedBy: status === "approved" ? actor.id : null,
       decidedAt: status === "approved" ? now : null,
-      decisionNote: importMove ? "استثناء إدخال مؤقت للأدمن لأسبوع 6–12 ديسمبر 2026"
+      decisionNote: importMove ? `استثناء إدخال مؤقت للأدمن من ${window.from} إلى ${window.to}`
         : status === "approved" ? "نقل الراحة داخل الأسبوع الحالي من صلاحية المشرف" : null,
       originalSnapshot: {
         evidence,
@@ -260,7 +264,7 @@ export async function requestRestMove(actor: PolicyActor, input: RestMoveInput) 
       ],
     };
     await tx.insert(workPolicyRestMoves).values(values);
-    const supervisors = status === "approved" ? await applyRestMove(tx, values, context, actor, target, false) : [];
+    const supervisors = status === "approved" ? await applyRestMove(tx, values, context, actor, target, false, Boolean(importMove)) : [];
     await tx.insert(auditLogs).values({ entityType: "policy_rest_move", entityId: input.workerId, action: "create", performedBy: actor.id, newValues: JSON.stringify(values), reason: input.reason.trim() });
     await notifyRestMove(tx, values, context, supervisors);
     return { id, status, stage: reviewStage(values), duplicate: false };

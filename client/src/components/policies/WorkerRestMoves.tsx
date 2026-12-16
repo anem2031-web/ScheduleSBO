@@ -345,11 +345,11 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
               role="status"
               className="rounded-lg bg-muted/50 p-3 text-sm leading-6"
             >
-              {importMove
+              {importMove && importWindow
                 ? text(
-                    "استثناء إدخال مؤقت للأدمن لأسبوع 6–12 ديسمبر فقط. يُسجل النقل وسببه، وينتهي الاستثناء تلقائيًا بنهاية 12 ديسمبر بتوقيت الرياض.",
-                    "Temporary administrator import exception for December 6–12 only. The move and reason are recorded. Expires at the end of December 12, Riyadh time.",
-                    "صرف 6–12 دسمبر کے لیے عارضی ایڈمن استثنا۔ منتقلی اور وجہ محفوظ ہوں گے۔ 12 دسمبر کے اختتام پر ریاض وقت کے مطابق ختم ہوگا۔",
+                    `استثناء للأدمن من ${importWindow.from} إلى ${importWindow.to} ينتهي بنهاية اليوم الأخير بتوقيت الرياض. يُسجّل النقل وسببه، ويُمنع إذا وُجد حضور أو دوام مسجل في اليوم البديل.`,
+                    `Admin import from ${importWindow.from} to ${importWindow.to}, expiring at the end of the last day in Riyadh. The move and reason are recorded. Existing attendance or shifts on the new rest day block the move.`,
+                    `${importWindow.from} سے ${importWindow.to} تک ایڈمن کی اجازت آخری دن کے اختتام پر ریاض وقت کے مطابق ختم ہوگی۔ تبدیلی اور وجہ محفوظ ہوں گی۔ متبادل دن میں حاضری یا شفٹ ہونے پر تبدیلی ممکن نہیں۔`,
                   )
                 : verifyAttendance
                   ? text(

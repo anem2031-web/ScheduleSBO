@@ -27,6 +27,18 @@ beforeEach(() => { vi.resetAllMocks(); vi.stubEnv("REST_IMPORT_20261206_ENABLED"
 afterEach(() => vi.unstubAllEnvs());
 
 describe("audited supervisor start correction for December import", () => {
+  it("only backdates the new week link to December 13 under the separate flag", async () => {
+    const date = new Date("2026-12-15T12:00:00Z");
+    const f = fixture({ ...link, effectiveFrom: date });
+    const note = "مطابقة الربط مع جدول الملقا للأسبوع 13–19 ديسمبر";
+    vi.stubEnv("REST_IMPORT_20261213_ENABLED", "false");
+    await expect(correctImportStart(actor, 7, note, date)).rejects.toThrow("غير متاح");
+    vi.stubEnv("REST_IMPORT_20261213_ENABLED", "true");
+    await correctImportStart(actor, 7, note, date);
+    expect(f.write).toHaveBeenCalledWith({ effectiveFrom: new Date("2026-12-13T00:00:00Z") });
+    expect(f.values).toHaveBeenCalledWith(expect.objectContaining({ reason: note, performedBy: 1 }));
+    expect(f.write).toHaveBeenCalledOnce();
+  });
   it("corrects only the start date and records previous/new values atomically", async () => {
     const f = fixture();
     await expect(correctImportStart(actor, 7, reason, now)).resolves.toMatchObject({ id: 7, effectiveFrom: new Date("2026-12-06T00:00:00Z") });
