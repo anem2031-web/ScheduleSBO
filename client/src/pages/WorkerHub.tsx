@@ -1,3 +1,4 @@
+import { weeklyTargetStart } from "@shared/worker-duty";
 import { navigationForUser } from "@shared/navigation";
 import { useEffect, useState } from "react";
 import { useLocation, useRoute } from "wouter";
@@ -45,7 +46,7 @@ import {
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { riyadhDateKey } from "@/lib/operational-date";
-import { sundayOf, addCalendarDays } from "@shared/weekly-schedule";
+import { sundayOf, addCalendarDays, isCalendarDate } from "@shared/weekly-schedule";
 import { operationalDate } from "@shared/operational-day";
 import { formatDateTime, normalizeDigits } from "@shared/display-format";
 import { workerLanguageLabel } from "@shared/worker-languages";
@@ -748,8 +749,10 @@ function WorkerScheduleCardForm({
   const [overtime,setOvertime]=useState(()=>overtimeDraft());
   const currentPolicy=query.data?.overtimePolicy;
   const appliedAtDate=query.data?.scheduledOvertime?.filter(r=>r.effectiveFrom<=effectiveFrom).at(-1) ?? currentPolicy;
-  const changesOvertime = !appliedAtDate || appliedAtDate.mode!==overtime.mode ||
-    appliedAtDate.weeklyMinutes!==overtimeInput(overtime)?.weeklyMinutes;
+  const changesOvertime = !appliedAtDate || appliedAtDate.mode !== overtime.mode;
+  const upcomingStart = isCalendarDate(effectiveFrom) ? weeklyTargetStart(effectiveFrom) : null;
+  const proposed = overtimeInput(overtime, duty);
+  const scheduledTarget = query.data?.scheduledOvertime?.find(p => p.effectiveFrom === upcomingStart);
   const [changeReason, setChangeReason] = useState("");
   useEffect(() => {
     if (!query.isSuccess) return;
@@ -858,11 +861,21 @@ function WorkerScheduleCardForm({
                 )}
               </div>
             </div>
-            <WorkerOvertimeFields id={`overtime-${workerId}`} disabled={!canManage} value={overtime} onChange={next=>{
+            <WorkerOvertimeFields id={`overtime-${workerId}`} disabled={!canManage} duty={duty} value={overtime} onChange={next=>{
               setOvertime(next);
               if (!effectiveFrom || sundayOf(effectiveFrom)!==effectiveFrom)
                 setEffectiveFrom(addCalendarDays(sundayOf(effectiveFrom || operationalDate()),7));
             }}/>
+            {currentPolicy?.mode === "weekly" && (proposed?.mode !== "weekly" || proposed.weeklyMinutes !== currentPolicy.weeklyMinutes) && (
+              <p className="text-sm">
+                {text("المستهدف الساري هذا الأسبوع", "Current week target", "اس ہفتے کا ہدف")} {minutesToHoursLabel(currentPolicy.weeklyMinutes,language)}
+              </p>
+            )}
+            {canManage && proposed?.mode === "weekly" && upcomingStart && proposed.weeklyMinutes !== currentPolicy?.weeklyMinutes && proposed.weeklyMinutes !== scheduledTarget?.weeklyMinutes && (
+              <p className="text-sm text-muted-foreground">
+                {text("يسري المستهدف الجديد من الأحد", "New target starts on Sunday", "نیا ہدف اتوار سے شروع ہوگا")} <bdi>{upcomingStart}</bdi>
+              </p>
+            )}
             {query.data?.scheduledOvertime?.map(p=><p key={p.effectiveFrom} className="text-sm">
               {text("مجدول من","Scheduled from","سے مقرر")} <bdi>{p.effectiveFrom}</bdi> · {p.mode==="daily"?text("يومي","Daily","روزانہ"):text("أسبوعي","Weekly","ہفتہ وار")+" "+minutesToHoursLabel(p.weeklyMinutes,language)}
             </p>)}
@@ -901,9 +914,9 @@ function WorkerScheduleCardForm({
                     setError("اختر يوم الراحة الأسبوعية للعامل.");
                     return;
                   }
-                  const policy=overtimeInput(overtime);
-                  if (!policy) {setError(text("راجع الساعات والدقائق الأسبوعية","Check weekly hours and minutes","ہفتہ وار گھنٹے اور منٹ چیک کریں"));return;}
-                  if(changesOvertime && (!effectiveFrom || sundayOf(effectiveFrom)!==effectiveFrom)){
+                  const policy=proposed;
+                  if (!policy) {setError(text("راجع الساعات اليومية","Check daily hours","ہفتہ وار گھنٹے اور منٹ چیک کریں"));return;}
+                  if(changesOvertime && (!isCalendarDate(effectiveFrom) || sundayOf(effectiveFrom)!==effectiveFrom)){
                     setError(text("اختر يوم الأحد لتطبيق تغيير الإضافي","Select a Sunday for overtime changes","اتوار منتخب کریں"));return;
                   }
                   save.mutate({

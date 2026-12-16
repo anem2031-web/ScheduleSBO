@@ -1,50 +1,37 @@
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { useLanguage } from "@/lib/i18n";
 import {
-  DEFAULT_WEEKLY_MINUTES,
-  type WorkerOvertimePolicy,
+  WORK_DAYS_PER_WEEK, weeklyTargetMinutes, type WorkerOvertimePolicy,
 } from "@shared/worker-duty";
+import { workerDutyDraftInput, type WorkerDutyDraft } from "./worker-duty-form";
 
 export function overtimeDraft(policy?: WorkerOvertimePolicy) {
-  const minutes = policy?.weeklyMinutes ?? DEFAULT_WEEKLY_MINUTES;
-  return {
-    mode: policy?.mode ?? "weekly",
-    hours: String(Math.floor(minutes / 60)),
-    minutes: String(minutes % 60),
-  };
+  return { mode: policy?.mode ?? "weekly" };
 }
 type Draft = ReturnType<typeof overtimeDraft>;
-export function overtimeInput(draft: Draft): WorkerOvertimePolicy | null {
-  const hours = Number(draft.hours),
-    minutes = Number(draft.minutes);
-  const total = hours * 60 + minutes;
-  if (
-    !draft.hours.trim() ||
-    !draft.minutes.trim() ||
-    !Number.isInteger(hours) ||
-    !Number.isInteger(minutes) ||
-    hours < 0 ||
-    minutes < 0 ||
-    minutes > 59 ||
-    total < 30 ||
-    total > 168 * 60
-  )
+
+export function overtimeInput(draft: Draft, duty: WorkerDutyDraft): WorkerOvertimePolicy | null {
+  try {
+    const { value } = workerDutyDraftInput(duty);
+    return { mode: draft.mode, weeklyMinutes: weeklyTargetMinutes(value) };
+  } catch {
     return null;
-  return { mode: draft.mode, weeklyMinutes: total };
+  }
 }
 
 export function WorkerOvertimeFields({
   id,
   value,
+  duty,
   onChange,
   disabled = false,
 }: {
   id: string;
   value: Draft;
+  duty: WorkerDutyDraft;
   onChange: (value: Draft) => void;
   disabled?: boolean;
 }) {
+  const minutes = overtimeInput(value, duty)?.weeklyMinutes;
   const { language } = useLanguage();
   const t = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   return (
@@ -59,12 +46,7 @@ export function WorkerOvertimeFields({
               type="radio"
               name={id}
               checked={mode === value.mode}
-              onChange={() =>
-                onChange({
-                  ...(!overtimeInput(value) ? overtimeDraft() : value),
-                  mode,
-                })
-              }
+              onChange={() => onChange({ mode })}
             />
             {mode === "weekly"
               ? t("أسبوعي", "Weekly", "ہفتہ وار")
@@ -73,39 +55,14 @@ export function WorkerOvertimeFields({
         ))}
       </div>
       {value.mode === "weekly" && (
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="space-y-1">
-            <Label htmlFor={id + "-hours"}>
-              {t(
-                "الساعات الأسبوعية المطلوبة",
-                "Required weekly hours",
-                "مطلوبہ ہفتہ وار گھنٹے",
-              )}
-            </Label>
-            <Input
-              id={id + "-hours"}
-              type="number"
-              min={0}
-              max={168}
-              step={1}
-              value={value.hours}
-              onChange={(e) => onChange({ ...value, hours: e.target.value })}
-            />
-          </div>
-          <div className="w-24 space-y-1">
-            <Label htmlFor={id + "-minutes"}>
-              {t("الدقائق", "Minutes", "منٹ")}
-            </Label>
-            <Input
-              id={id + "-minutes"}
-              type="number"
-              min={0}
-              max={59}
-              step={1}
-              value={value.minutes}
-              onChange={(e) => onChange({ ...value, minutes: e.target.value })}
-            />
-          </div>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>{t("المستهدف الأسبوعي", "Weekly target", "ہفتہ وار ہدف")}</span>
+          <output className="font-semibold tabular-nums" dir="ltr" aria-live="polite">
+            {minutes == null ? "—" : Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0")}
+          </output>
+          <span className="text-muted-foreground">
+            {t("ساعات البطاقة اليومية", "Daily card hours", "کارڈ کے روزانہ گھنٹے")} × {WORK_DAYS_PER_WEEK} {t("أيام", "days", "دن")}
+          </span>
         </div>
       )}
       <p className="text-xs leading-relaxed text-muted-foreground">

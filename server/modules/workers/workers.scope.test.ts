@@ -130,7 +130,7 @@ describe("supervisor worker access", () => {
     await expect(caller("admin").updateDutySettings({...input,effectiveFrom:"2099-01-05"})).rejects.toMatchObject({code:"BAD_REQUEST"});
     await expect(caller("admin").updateDutySettings({...input,overtimePolicy:{mode:"weekly",weeklyMinutes:0}})).rejects.toMatchObject({code:"BAD_REQUEST"});
     await caller("admin").updateDutySettings(input);
-    expect(repository.saveDutySettings).toHaveBeenCalledWith(11,expect.objectContaining(input),expect.any(Number));
+    expect(repository.saveDutySettings).toHaveBeenCalledWith(11,expect.objectContaining({...input,overtimePolicy:{mode:"weekly",weeklyMinutes:3240}}),expect.any(Number));
   });
   it("calculates the daily ceiling from net work hours while keeping entered gross metadata for the save path",async()=>{
     repository.getDutySettings.mockResolvedValue({requiredHoursPerDay:"9.00",maxDailyHours:"9.00",branch:null,weeklyRestDay:5});

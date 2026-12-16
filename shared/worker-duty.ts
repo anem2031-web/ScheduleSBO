@@ -1,4 +1,17 @@
-export const DEFAULT_WEEKLY_MINUTES = 63 * 60;
+import { addCalendarDays, sundayOf } from "./weekly-schedule";
+
+/** Only for historical weeks predating worker overtime policies. */
+export const LEGACY_WEEKLY_MINUTES = 63 * 60;
+export const WORK_DAYS_PER_WEEK = 6;
+
+export function weeklyTargetMinutes(duty: Pick<WorkerDutyValue, "enteredMinutes">) {
+  return duty.enteredMinutes * WORK_DAYS_PER_WEEK;
+}
+
+export function weeklyTargetStart(date: string) {
+  const sunday = sundayOf(date);
+  return date === sunday ? date : addCalendarDays(sunday, 7);
+}
 export type WorkerOvertimePolicy = {mode:"daily" | "weekly"; weeklyMinutes:number};
 
 export type WorkerDutyInput = {

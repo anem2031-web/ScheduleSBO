@@ -6,10 +6,14 @@ import { workerDutySettingsSchema } from "./workers.validation";
 const mocks = vi.hoisted(() => ({
   db: null as any,
   record: vi.fn(),
+  sync: vi.fn(),
   getDb: vi.fn(),
 }));
 vi.mock("../../shared/db", () => ({
   getDb: (...args: any[]) => mocks.getDb(...args),
+}));
+vi.mock("../policies/weekly-target", () => ({
+  syncWeeklyTarget: (...args: any[]) => mocks.sync(...args),
 }));
 vi.mock("../policies/policy-storage", () => ({
   recordWorkerHoursChange: (...args: any[]) => mocks.record(...args),
@@ -124,6 +128,9 @@ describe("Worker duty settings preserve net canonical storage and dated inclusio
       }),
       mocks.db,
     );
+    expect(mocks.sync).toHaveBeenCalledWith(mocks.db,expect.objectContaining({
+      workerId:12, effectiveFrom:future.effectiveFrom, duty:expect.objectContaining({enteredMinutes:570}),
+    }));
     expect(result.events).toEqual(["revision", "save"]);
     expect(result.writes[0].values).toMatchObject({
       requiredHoursPerDay: "9.00",
@@ -186,6 +193,7 @@ describe("Worker duty settings preserve net canonical storage and dated inclusio
     );
     expect(result.writes[0].values.requiredHoursPerDay).toBe("8.58");
     expect(mocks.record).not.toHaveBeenCalled();
+    expect(mocks.sync).not.toHaveBeenCalled();
   });
   it("rejects a sub-half-hour net budget before a database call", async () => {
     await expect(

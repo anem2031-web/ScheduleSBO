@@ -1,4 +1,4 @@
-import { DEFAULT_WEEKLY_MINUTES } from "../../../shared/worker-duty";
+import { LEGACY_WEEKLY_MINUTES } from "../../../shared/worker-duty";
 import { addCalendarDays, sundayOf } from "../../../shared/weekly-schedule";
 import { operationalDate } from "../../../shared/operational-day";
 import { and, eq, inArray, gte, lte } from "drizzle-orm";
@@ -33,7 +33,7 @@ type Day = {
 export function settleWeek(
   days: Day[],
   daily: number,
-  target = DEFAULT_WEEKLY_MINUTES,
+  target = LEGACY_WEEKLY_MINUTES,
 ) {
   let attendance = 0,
     leave = 0,

@@ -188,10 +188,10 @@ export function WorkerBatchTools({
     if (
       hours &&
       (!Number.isFinite(Number(hours)) ||
-        Number(hours) < 0.5 ||
+        Number(hours) < (mode === "import" ? 1 : 0.5) ||
         Number(hours) > 24)
     )
-      return text("أدخل ساعات يومية بين نصف ساعة و24 ساعة.", "Enter daily hours between 0.5 and 24.", "روزانہ اوقات 0.5 سے 24 کے درمیان درج کریں۔");
+      return mode === "import" ? text("أدخل من ساعة إلى 24 ساعة شاملة الاستراحة.", "Enter 1 to 24 hours including the break.", "وقفے سمیت 1 سے 24 گھنٹے درج کریں۔") : text("أدخل ساعات يومية بين نصف ساعة و24 ساعة.", "Enter daily hours between 0.5 and 24.", "روزانہ اوقات 0.5 سے 24 کے درمیان درج کریں۔");
     if (mode === "import" && (!rows.length || rows.some((row) => row.error)))
       return text("حمّل الأسماء وصحح أخطاء المعاينة أولًا.", "Upload names and correct preview errors first.", "پہلے نام اپ لوڈ کریں اور غلطیاں درست کریں۔");
     if (mode === "bulk" && !selected.length)
@@ -235,6 +235,9 @@ export function WorkerBatchTools({
           const row = rows[index];
           const worker = await create.mutateAsync({
             employeeId: row.employeeId,
+            requiredDailyHours: Number(hours),
+            hoursIncludeBreak: true,
+            breakMinutes: 30,
             nameAr: row.nameAr,
             fingerprintId: row.fingerprintId,
             phoneNumber: row.phoneNumber,
@@ -289,7 +292,9 @@ export function WorkerBatchTools({
             workerId: state.workerId,
             requiredDailyHours: hours
               ? Number(hours)
-              : Number(current!.requiredHoursPerDay),
+              : current!.enteredHours,
+            hoursIncludeBreak: current?.hoursIncludeBreak ?? true,
+            breakMinutes: current ? current.breakMinutes ?? undefined : 30,
             weeklyRestDay: restDay ? Number(restDay) : current!.weeklyRestDay,
             branch: branch
               ? branch === "none"
@@ -313,6 +318,10 @@ export function WorkerBatchTools({
       utils.supervisorAssignments.listAssignments.invalidate(),
       utils.schedules.getWorkerCard.invalidate(),
       utils.schedules.getWorkerTimeline.invalidate(),
+      utils.schedules.getWeeklyBoardPage.invalidate(),
+      utils.overtime.invalidate(),
+      utils.operations.timeReport.invalidate(),
+      utils.operations.attendanceReport.invalidate(),
     ]);
     setBusy(false);
     if (failed)
@@ -474,6 +483,11 @@ export function WorkerBatchTools({
             </div>
             <div className="space-y-2">
               <Label>{text("الساعات اليومية", "Daily hours", "روزانہ اوقات")}</Label>
+              <p className="text-xs text-muted-foreground">
+                {mode === "bulk"
+                  ? text("يبقى إعداد الاستراحة لكل عامل كما في بطاقته.", "Each worker keeps their break setting.", "ہر کارکن کے وقفے کی ترتیب برقرار رہے گی۔")
+                  : text("تشمل استراحة 30 دقيقة.", "Includes a 30-minute break.", "30 منٹ کا وقفہ شامل ہے۔")}
+              </p>
               <Input
                 type="number"
                 min="0.5"

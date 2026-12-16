@@ -1,3 +1,4 @@
+import { syncWeeklyTarget } from "../policies/weekly-target";
 import { and, asc, desc, eq, inArray, like, or, sql } from "drizzle-orm";
 import {
   branches,
@@ -8,7 +9,6 @@ import {
   jobTitles,
   workers,
   workerSalaries,
-  workerOvertimePolicies,
   workerScheduleSettings,
   supervisorAssignments,
   type InsertWorker,
@@ -16,7 +16,7 @@ import {
 import { getDb } from "../../shared/db";
 import { operationalDate } from "../../../shared/operational-day";
 import { sundayOf, riyadhToday } from "../../../shared/weekly-schedule";
-import { queuePolicyAction, policyContentHash, recordWorkerHoursChange } from "../policies/policy-storage";
+import { recordWorkerHoursChange } from "../policies/policy-storage";
 import { normalizeWorkerDuty, type WorkerOvertimePolicy } from "../../../shared/worker-duty";
 import { TRPCError } from "@trpc/server";
 
@@ -357,23 +357,24 @@ export async function saveDutySettings(
     maxDailyHours: String(maxDailyHours),
   };
   await db.transaction(async (tx) => {
-  if (input.overtimePolicy) {
-    const effectiveFrom = input.effectiveFrom ?? sundayOf(operationalDate());
-    if (input.changedBy === undefined || sundayOf(effectiveFrom)!==effectiveFrom ||
-        (existing && effectiveFrom <= operationalDate()))
-      throw new TRPCError({code:"BAD_REQUEST",message:"يبدأ تغيير سياسة الإضافي من أحد قادم"});
-    await tx.select({id:workers.id}).from(workers).where(eq(workers.id,workerId)).for("update");
-    const [revision] = await tx.insert(workerOvertimePolicies).values({
-      workerId, effectiveFrom, ...input.overtimePolicy, createdBy:input.changedBy,
-      reason:input.changeReason ?? "تحديد سياسة الإضافي في بطاقة العامل",
-    }).$returningId();
-    if(existing) await queuePolicyAction({workerId,workDate:effectiveFrom,action:"refresh_worker_balances",
-      eventKey:policyContentHash({workerId,overtimeRevisionId:revision.id}),payload:{workerId,fromDate:effectiveFrom,overtimeRevisionId:revision.id}},tx);
-  }
+  const hoursChanged = !existing ||
+    Math.round(Number(existing.requiredHoursPerDay)*60) !== duty.requiredMinutes ||
+    (existing.hoursIncludeBreak ?? false) !== duty.hoursIncludeBreak ||
+    (existing.breakMinutes ?? null) !== duty.breakMinutes;
+  if (input.overtimePolicy && input.changedBy === undefined)
+    throw new TRPCError({code:"BAD_REQUEST",message:"مستخدم التعديل مطلوب"});
   // The first edit captures the old baseline before installing a dated future value.
   if (input.effectiveFrom && input.changedBy !== undefined &&
-      (!existing || Math.round(Number(existing.requiredHoursPerDay)*60) !== duty.requiredMinutes || existing.weeklyRestDay !== input.weeklyRestDay || (existing.hoursIncludeBreak??false)!==duty.hoursIncludeBreak || (existing.breakMinutes??null)!==duty.breakMinutes))
+      (hoursChanged || existing.weeklyRestDay !== input.weeklyRestDay))
     await recordWorkerHoursChange({workerId, previousMinutes: existing ? Math.round(Number(existing.requiredHoursPerDay) * 60) : duty.requiredMinutes, requiredMinutes: duty.requiredMinutes, previousRestDay:existing?.weeklyRestDay??null,weeklyRestDay:input.weeklyRestDay,previousHoursIncludeBreak:existing?.hoursIncludeBreak??false,previousBreakMinutes:existing?.breakMinutes??null,hoursIncludeBreak:duty.hoursIncludeBreak,breakMinutes:duty.breakMinutes,effectiveFrom: input.effectiveFrom, createdBy: input.changedBy, reason: input.changeReason ?? "تعديل إعدادات الدوام للمستقبل"}, tx);
+  if (input.changedBy !== undefined && (hoursChanged || input.overtimePolicy)) {
+    await syncWeeklyTarget(tx, {
+      workerId, duty, createdBy: input.changedBy, creating: !existing,
+      effectiveFrom: input.effectiveFrom ?? sundayOf(operationalDate()),
+      requestedMode: input.overtimePolicy?.mode,
+      reason: input.changeReason ?? "تحديث المستهدف من ساعات بطاقة العامل",
+    });
+  }
   if (existing)
     await tx
       .update(workerScheduleSettings)

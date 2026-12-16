@@ -10,7 +10,7 @@ import { revisedDailyLimit } from "./work-budget";
 import { administrativeRole } from "../../../shared/policy-scheduling";
 import { addCalendarDays, sundayOf } from "../../../shared/weekly-schedule";
 import { operationalDate } from "../../../shared/operational-day";
-import { normalizeWorkerDuty, DEFAULT_WEEKLY_MINUTES } from "../../../shared/worker-duty";
+import { normalizeWorkerDuty, weeklyTargetMinutes } from "../../../shared/worker-duty";
 import { getNameTranslationAttempt, getNameTranslationConfiguration, scheduleWorkerNameTranslation } from "../translations/worker-name-translation";
 import { assertWorkerInScope, assertCostCenterScope, getScopedWorkerIds } from "../../shared/worker-scope";
 import {
@@ -178,9 +178,12 @@ export const workersRouter = router({
             message: "اختر مركز تكلفة نشطًا من القائمة",
           });
       }
+      const overtimePolicy = input.overtimePolicy && {
+        mode: input.overtimePolicy.mode, weeklyMinutes: weeklyTargetMinutes(duty),
+      };
       const saved = await db.saveDutySettings(
         input.workerId,
-        {...input, effectiveFrom, changedBy:ctx.user.id},
+        {...input, overtimePolicy, effectiveFrom, changedBy:ctx.user.id},
         maxDailyHours,
       );
       await createAuditLog(
@@ -189,7 +192,7 @@ export const workersRouter = router({
         previous ? "update" : "create",
         ctx.user.id,
         previous as any,
-        {...saved, overtimePolicy:input.overtimePolicy, effectiveFrom},
+        {...saved, overtimePolicy, effectiveFrom},
       );
       return saved;
     }),
@@ -370,7 +373,7 @@ export const workersRouter = router({
             message: "تعذر إنشاء العامل",
           });
         }
-        await db.saveDutySettings(worker.id, {overtimePolicy:overtimePolicy??{mode:"weekly",weeklyMinutes:DEFAULT_WEEKLY_MINUTES},changedBy:ctx.user.id,requiredDailyHours:requiredDailyHours??9,hoursIncludeBreak,breakMinutes,weeklyRestDay:5,branch:selectedCenter?.code??null}, duty.requiredHoursPerDay);
+        await db.saveDutySettings(worker.id, {overtimePolicy:{mode:overtimePolicy?.mode??"weekly",weeklyMinutes:weeklyTargetMinutes(duty)},changedBy:ctx.user.id,requiredDailyHours:requiredDailyHours??9,hoursIncludeBreak,breakMinutes,weeklyRestDay:5,branch:selectedCenter?.code??null}, duty.requiredHoursPerDay);
 
         await createAuditLog(
           "worker",

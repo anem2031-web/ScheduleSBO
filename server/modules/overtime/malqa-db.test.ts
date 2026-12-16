@@ -239,17 +239,17 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
           .where(eq(s.workerScheduleSettings.workerId, 100));
         const weekly = await read();
         expect(weekly.summaries.get("100:" + start)).toMatchObject({
-          target: 3750,
+          target: 3600,
           attendance: 3240,
           leave: 600,
-          extra: 90,
+          extra: 240,
         });
         const evidence = settlementEvidence(
           weekly.evaluations.get(100)?.get(start),
           1000,
           weekly.evidence.get(1000),
         );
-        expect(evidence).toMatchObject({ weekly: 90, planned: 0, overrun: 0 });
+        expect(evidence).toMatchObject({ weekly: 240, planned: 0, overrun: 0 });
         expect(weekly.evidence.get(1006)).toMatchObject({
           part: "independent",
           limit: 480,
@@ -369,6 +369,28 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
       await allocate(1001, 10);
       expect((await read()).summaries.get("100:" + start)?.remaining).toBe(0);
     });
+    it("saves a new weekly card and revises only future Sundays on a daily hours edit", async () => {
+      const workerId = 190;
+      const db = fx.db;
+      await db.insert(s.workers).values({id:workerId,employeeId:"QA190",nameAr:"عامل اختبار",departmentId:1,jobTitleId:1});
+      vi.useFakeTimers({toFake:["Date"]}).setSystemTime(new Date("2025-01-28T12:00:00Z"));
+      try {
+        const base={hoursIncludeBreak:true,breakMinutes:30,weeklyRestDay:5,branch:null,changedBy:100};
+        await saveDutySettings(workerId,{...base,requiredDailyHours:10.5,
+          overtimePolicy:{mode:"weekly",weeklyMinutes:2000}},10);
+        const edit={...base,requiredDailyHours:9.5,effectiveFrom:"2025-01-30"};
+        await saveDutySettings(workerId,edit,9);
+        await saveDutySettings(workerId,edit,9);
+        const card=await getWorkerCard(workerId);
+        expect(card?.overtimePolicy).toEqual({mode:"weekly",weeklyMinutes:3780});
+        expect(card?.scheduledOvertime).toMatchObject([{effectiveFrom:start,mode:"weekly",weeklyMinutes:3420}]);
+        await saveDutySettings(workerId,{...edit,requiredDailyHours:8.5,effectiveFrom:"2025-02-02"},8);
+        vi.setSystemTime(new Date("2025-02-02T12:00:00Z"));
+        expect((await getWorkerCard(workerId))?.overtimePolicy).toEqual({mode:"weekly",weeklyMinutes:3060});
+      } finally {
+        vi.useRealTimers();
+      }
+    },20000);
     it("runs the worker policy migration twice without duplicating or replacing configured rules", async () => {
       const sql = readFileSync(
         "drizzle/0019_worker_overtime_policies.sql",
