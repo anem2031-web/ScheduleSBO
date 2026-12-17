@@ -102,6 +102,7 @@ export function WorkerBiometricLink({ workerId }: { workerId: number }) {
   const selected = results.find(item => item.identityId === selectedId);
 
   const refreshLinks = () => Promise.all([
+    utils.workers.photos.list.reset(),
     utils.workers.biometric.links.invalidate(),
     utils.workers.biometric.directory.invalidate(),
     utils.attendance.biometricSourcePage.invalidate(),

@@ -1,9 +1,12 @@
 import type { ReactNode } from "react";
+import "./supervisor-navigation.css";
 import {ManagementNav,ManagementTools,ManagementTabs} from "./ManagementNav";
 import {ManagementProvider} from "./ManagementQueue";
 import { useLocation, useSearch } from "wouter";
 import {
   CalendarDays,
+  ChartNoAxesColumn,
+  CalendarCheck2,
   Coffee,
   CheckSquare,
   ClipboardCheck,
@@ -22,7 +25,7 @@ import { DashboardLayoutSkeleton } from "./DashboardLayoutSkeleton";
 import { Button } from "./ui/button";
 import { useIsMobile } from "@/hooks/useMobile";
 import { navigationForUser, isNavigationActive } from "@shared/navigation";
-import { PERMISSION_CATALOG } from "@shared/access-control";
+import { PERMISSION_CATALOG, permits } from "@shared/access-control";
 import { normalizeDigits } from "@shared/display-format";
 import { ProductBrand } from "./ProductBrand";
 import { LanguageSwitcher } from "./LanguageSwitcher";
@@ -118,6 +121,9 @@ function WorkspaceLayout({
     : navigationLabels[key]?.[language] ?? fallback;
   const management=user.role==="admin"||user.role==="hr_admin";
   const items = navigationForUser(user);
+  const supervisor = user.role === "supervisor" && items.some(item => item.key === "shifts");
+  const reports = location === "/shifts" && new URLSearchParams(search).get("view") === "reports";
+  const teamLinks = items.filter(item => !["today", "workers", "shifts"].includes(item.key));
   const active = items.find((item) => isNavigationActive(navigationLocation, item.path));
   const props={items,active,navLabel};
   const primaryKeys: string[] = isMobile
@@ -158,13 +164,20 @@ function WorkspaceLayout({
     <main
       dir={language === "en" ? "ltr" : "rtl"}
       data-management={management||undefined}
+      data-supervisor={supervisor||undefined}
       className="executive-theme relative flex min-h-svh w-full flex-col text-foreground"
     >
       <header className="wardia-head">
-        <button className="wardia-wordmark" onClick={() => navigate("/dashboard")}>
-          <CalendarDays aria-hidden="true" /><ProductBrand compact />
+        <button className="wardia-wordmark" onClick={() => navigate(supervisor ? "/shifts" : "/dashboard")}>
+          {supervisor ? <CalendarCheck2 aria-hidden="true" /> : <CalendarDays aria-hidden="true" />}<ProductBrand compact />
         </button>
-        {management?<ManagementNav {...props}/>:<nav className="wardia-nav" aria-label={text("القائمة الرئيسية", "Main navigation", "مرکزی مینو")}>
+        {management?<ManagementNav {...props}/>:supervisor ? (
+          <nav className="wardia-nav" aria-label={text("القائمة الرئيسية","Main navigation","مرکزی مینو")}>
+            <button aria-current={location==="/shifts"&&!reports?"page":undefined} onClick={()=>navigate("/shifts")}><CalendarDays/>{navigationLabels.shifts[language]}</button>
+            {items.some(item=>item.key==="workers") && <button aria-current={active?.key==="workers"?"page":undefined} onClick={()=>navigate("/workers")}><Users/>{navLabel("workers","")}</button>}
+            {permits(user.permissions??[],"attendance:read") && <button aria-current={reports||location==="/attendance"?"page":undefined} onClick={()=>navigate("/shifts?view=reports")}><ChartNoAxesColumn/>{text("التقارير","Reports","رپورٹس")}</button>}
+          </nav>
+        ):<nav className="wardia-nav" aria-label={text("القائمة الرئيسية", "Main navigation", "مرکزی مینو")}>
           {visible.map(item => {
             const Icon = icons[item.key];
             const label = navLabel(item.key, item.label);
@@ -201,8 +214,12 @@ function WorkspaceLayout({
                 <UserRound />
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" collisionPadding={12} className="wardia-account">
+            <PopoverContent align="end" collisionPadding={12} className="wardia-account max-h-[80dvh] overflow-auto">
               {account}
+              {supervisor && <div className="mt-3 grid gap-1 border-t pt-2">
+                <a className="rounded-lg p-2 text-sm hover:bg-muted" href="/dashboard?view=daily">{text("ملخص اليوم","Daily overview","روزانہ خلاصہ")}</a>
+                {teamLinks.map(item=><a key={item.key} className="rounded-lg p-2 text-sm hover:bg-muted" href={item.path}>{navLabel(item.key,item.label)}</a>)}
+              </div>}
               <Button variant="secondary" className="mt-4 w-full" onClick={signOut}>
                 <LogOut />{text("تسجيل الخروج", "Sign out", "سائن آؤٹ")}
               </Button>

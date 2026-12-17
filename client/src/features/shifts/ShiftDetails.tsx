@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { ArrowUpRight, X } from "lucide-react";
 import type { Language } from "@/lib/i18n";
 import { periodClockRange } from "@/components/schedules/period-destination";
+import { WorkerPhoto } from "@/components/workers/WorkerPhoto";
 import type {
   ShiftDayView,
   ShiftOvertimeView,
@@ -10,6 +11,7 @@ import type {
 } from "@shared/shifts";
 import { sundayOf } from "@shared/weekly-schedule";
 import { ShiftReviewAction } from "./ShiftCorrectionAction";
+import { plannedSpan } from "./supervisor-model";
 import {
   shiftAttendanceLabel,
   shiftDateLabel,
@@ -67,7 +69,10 @@ export function overtimeStatusLabel(
 }
 
 export function ShiftDetails({
+  supervisorTools,
+  supervisorFooter,
   worker,
+  photo,
   day,
   selectedPeriodId,
   language,
@@ -75,7 +80,10 @@ export function ShiftDetails({
   overtimeUnavailable,
   onClose,
 }: {
+  supervisorTools?: React.ReactNode;
+  supervisorFooter?: React.ReactNode;
   worker: ShiftsWorkerView;
+  photo?: string;
   day: ShiftDayView;
   selectedPeriodId?: number;
   language: Language;
@@ -107,8 +115,8 @@ export function ShiftDetails({
       ref={dialog}
       className="sp-dialog"
       aria-labelledby="shift-detail-title"
-      onCancel={onClose}
-      onClose={onClose}
+      onCancel={(event) => { if (event.target === event.currentTarget) onClose(); }}
+      onClose={(event) => { if (event.target === event.currentTarget) onClose(); }}
       onClick={(event) => {
         if (event.target === event.currentTarget) {
           const box = event.currentTarget.getBoundingClientRect();
@@ -123,7 +131,8 @@ export function ShiftDetails({
       }}
     >
       <header className="sp-detail-head">
-        <div>
+        <WorkerPhoto className="sp-avatar self-center" name={workerName} jpeg={photo} />
+        <div className="min-w-0 flex-1">
           <h2 id="shift-detail-title">{workerName}</h2>
           <p>
             {worker.employeeId} ·{" "}
@@ -147,6 +156,7 @@ export function ShiftDetails({
         </button>
       </header>
       <div className="sp-detail-body">
+        {supervisorTools}
         {access.attendance && !!day.recordedDayStates?.length && (
           <section className="sp-day-records">
             <h3>
@@ -285,9 +295,10 @@ export function ShiftDetails({
                   )}
                 </dt>
                 <dd>
-                  {shiftDuration(period.plannedMinutes, language)} ·{" "}
+                  {shiftDuration(supervisorTools ? plannedSpan(period) : period.plannedMinutes, language)} ·{" "}
                   {text("راحة", "Break", "وقفہ")} {period.breakMinutes}{" "}
                   {text("دقيقة", "min", "منٹ")}
+                  {supervisorTools && period.breakMinutes > 0 && text(" ضمن المدة", " included", " شامل")}
                 </dd>
               </div>
               <div>
@@ -672,6 +683,7 @@ export function ShiftDetails({
         </p>
       </div>
       <footer className="sp-detail-footer">
+        {supervisorFooter ?? <>
         <Link href={schedulesUrl} className="sp-button sp-button-primary">
           <ArrowUpRight size={15} />
           {access.scheduleEdit
@@ -720,6 +732,7 @@ export function ShiftDetails({
             {text("بطاقة العامل", "Worker profile", "ملازم کی پروفائل")}
           </Link>
         )}
+        </>}
       </footer>
     </dialog>
   );

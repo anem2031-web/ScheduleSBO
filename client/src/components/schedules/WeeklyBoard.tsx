@@ -65,7 +65,10 @@ const cellKey = rosterCellKey;
 const PAGE_SIZE = 32;
 const EMPTY_ASSIGNMENTS: BoardAssignment[] = [];
 
-export function WeeklyBoard() {
+export function WeeklyBoard({ initial, onReturn }: {
+  initial?: { weekStart:string; workerId?:number };
+  onReturn?: () => void;
+} = {}) {
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) =>
     ({ ar, en, ur })[language];
@@ -85,7 +88,7 @@ export function WeeklyBoard() {
         : ["اتوار", "پیر", "منگل", "بدھ", "جمعرات", "جمعہ", "ہفتہ"][index];
   const { user } = useAuth();
   const utils = trpc.useUtils();
-  const [entry] = useState(() => workspaceEntry(window.location.search));
+  const [entry] = useState(() => initial ?? workspaceEntry(window.location.search));
   const [weekStart, setWeekStart] = useState(
     () => entry.weekStart ?? sundayOf(riyadhToday()),
   );
@@ -557,6 +560,10 @@ export function WeeklyBoard() {
 
   return (
     <div className="space-y-5" dir={language === "en" ? "ltr" : "rtl"}>
+      {onReturn && <Button variant="outline" disabled={save.isPending || copying || approve.isPending}
+        onClick={()=>{
+          if (!Object.keys(drafts).length || window.confirm(text("لديك تعديلات لم تُحفظ. هل تريد مغادرة الجدول وفقدها؟","Discard unsaved schedule changes?","غیر محفوظ تبدیلیاں ضائع کریں؟"))) onReturn();
+        }}>{text("العودة إلى شفتات","Back to shifts","شفٹوں پر واپس")}</Button>}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">

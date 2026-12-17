@@ -314,6 +314,7 @@ export function WorkerBatchTools({
       setProgress((current) => ({ ...current, [index]: state }));
     }
     await Promise.all([
+      utils.workers.photos.list.reset(),
       utils.workers.list.invalidate(),
       utils.supervisorAssignments.listAssignments.invalidate(),
       utils.schedules.getWorkerCard.invalidate(),

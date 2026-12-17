@@ -1,0 +1,445 @@
+import {
+  CalendarOff,
+  Moon,
+  Sun,
+  Timer,
+  TreePalm,
+  Plus,
+  CircleAlert,
+} from "lucide-react";
+import type { Language } from "@/lib/i18n";
+import { WorkerPhoto } from "@/components/workers/WorkerPhoto";
+import type { ShiftDayView, ShiftsWorkerView } from "@shared/shifts";
+import { ShiftBreaks } from "./ShiftBreaks";
+import {
+  balanceTime,
+  facts,
+  latestPunchPair,
+  plannedSpan,
+  remainingShift,
+  weekProgress,
+  type Sources,
+} from "./supervisor-model";
+import {
+  shiftText,
+  shiftTimeLabel,
+  shiftWorkerName,
+  shiftDayLabel,
+  shiftTone,
+  shiftDateLabel,
+  periodPlace,
+} from "./shifts-format";
+
+export type WorkerActions = {
+  language: Language;
+  photos: Readonly<Record<number, string | undefined>>;
+  openWorker: (worker: ShiftsWorkerView) => void;
+};
+export type RosterActions = WorkerActions & {
+  now: number;
+  today: string;
+  sources: Sources;
+  supervisorId: number;
+  hasDay: (workerId: number, date: string) => boolean;
+  select: (
+    worker: ShiftsWorkerView,
+    day: ShiftDayView,
+    periodId?: number,
+  ) => void;
+};
+export const copyFor =
+  (language: Language) => (ar: string, en: string, ur: string) =>
+    shiftText(language, ar, en, ur);
+
+export function Progress({
+  worker,
+  language,
+}: Pick<WorkerActions, "language"> & { worker: ShiftsWorkerView }) {
+  const t = copyFor(language),
+    wk = worker.weekly,
+    x = weekProgress(wk);
+  if (wk?.mode === "weekly" && !x)
+    return (
+      <small>
+        <bdi dir="ltr">— / {balanceTime(wk.targetMinutes)}</bdi> ·{" "}
+        {t("الرصيد غير متاح", "Balance unavailable", "بیلنس دستیاب نہیں")}
+      </small>
+    );
+  if (!wk || !x) {
+    return (
+      <small>
+        {wk?.mode === "daily"
+          ? t("احتساب يومي", "Daily calculation", "یومیہ حساب")
+          : t("المخطط", "Planned", "منصوبہ")}{" "}
+        · <bdi>{balanceTime(wk?.plannedMinutes ?? worker.plannedMinutes)}</bdi>
+      </small>
+    );
+  }
+  return (
+    <span className={"sv-balance " + x.tone}>
+      <span>
+        <bdi dir="ltr">
+          <b>{balanceTime(wk.creditedMinutes)}</b> /{" "}
+          {balanceTime(wk.targetMinutes)}
+        </bdi>
+        <strong>
+          {wk.status === "partial"
+            ? t("غير مكتمل", "Partial", "نامکمل")
+            : wk.extraMinutes
+              ? t("زائد", "Over", "اضافی")
+              : wk.remainingMinutes
+                ? t("باقي الأسبوع", "Left", "باقی")
+                : t("مكتمل", "Met", "مکمل")}{" "}
+          {wk.status !== "partial" &&
+            !!(wk.extraMinutes || wk.remainingMinutes) && (
+              <bdi>{balanceTime(wk.extraMinutes || wk.remainingMinutes)}</bdi>
+            )}
+        </strong>
+      </span>
+      <span className="sv-track">
+        <span style={{ width: x.percent + "%" }} />
+      </span>
+    </span>
+  );
+}
+
+export function WorkerButton({
+  worker,
+  actions,
+}: {
+  worker: ShiftsWorkerView;
+  actions: WorkerActions;
+}) {
+  const name = shiftWorkerName(worker, actions.language);
+  return (
+    <button
+      type="button"
+      className="sv-worker"
+      onClick={() => actions.openWorker(worker)}
+    >
+      <span className="sv-id">
+        <WorkerPhoto className="sv-avatar" name={name} jpeg={actions.photos[worker.id]} />
+        <span>
+          <strong>{name}</strong>
+          <small>
+            {worker.employeeId} · {worker.jobTitleName || worker.departmentName}
+          </small>
+        </span>
+      </span>
+      <Progress worker={worker} language={actions.language} />
+    </button>
+  );
+}
+
+export function ShiftCell({
+  worker,
+  day,
+  actions,
+}: {
+  worker: ShiftsWorkerView;
+  day: ShiftDayView;
+  actions: RosterActions;
+}) {
+  const { language, sources, now, today, supervisorId } = actions,
+    t = copyFor(language);
+  const dayFacts = facts(day, sources, now),
+    active = dayFacts.break;
+  const assigned = day.periods.filter((p) => !p.attendance.isTakeoverBackup);
+  const remaining =
+    day.date === today && sources.attendance !== "restricted"
+      ? day.periods.map((p) => remainingShift(p, day.date, now)).find(Boolean)
+      : null;
+  const displayState = day.kind !== "work" && day.kind !== "unplanned";
+  const split = day.periods.length > 1,
+    color = split
+      ? "split"
+      : !day.periods.length
+        ? ""
+        : shiftTone(day.periods[0].startTime);
+  const total = assigned.reduce((sum, p) => sum + plannedSpan(p), 0);
+  const hasTask = actions.hasDay(worker.id, day.date);
+  const open = (id?: number) => actions.select(worker, day, id);
+  return (
+    <div
+      className={[
+        "sv-cell",
+        color,
+        active ? (dayFacts.pause?.excessMinutes ? "away-over" : "away") : "",
+      ].join(" ")}
+    >
+      {hasTask && (
+        <span
+          className="sv-dot"
+          role="img"
+          aria-label={t("بحاجة لإجراء", "Action needed", "کارروائی درکار")}
+        />
+      )}
+      {displayState && (
+        <button
+          type="button"
+          className={
+            "sv-off " + (day.kind === "weekly_rest" ? "rest" : "leave")
+          }
+          onClick={() => open()}
+        >
+          {day.kind === "weekly_rest" ? (
+            <CalendarOff size={16} />
+          ) : (
+            <TreePalm size={16} />
+          )}{" "}
+          {shiftDayLabel(day, language)}
+          {day.annualLeaveDay != null && <bdi>V{day.annualLeaveDay}</bdi>}
+        </button>
+      )}
+      {!displayState && !day.periods.length && (
+        <button type="button" className="sv-off empty" onClick={() => open()}>
+          {day.movementCount ? (
+            <>
+              <CircleAlert size={15} />
+              {t("حركات دون شفت", "Unscheduled punches", "بغیر شفٹ اندراج")}
+            </>
+          ) : day.kind === "work" ? (
+            t("تكليف آخر", "Elsewhere", "دوسری جگہ")
+          ) : (
+            <>
+              <Plus size={16} />
+              {t("غير مجدول", "Unscheduled", "غیر مقرر")}
+            </>
+          )}
+        </button>
+      )}
+      {day.periods.map((period) => {
+        const tone = shiftTone(period.startTime),
+          Icon = tone === "morning" ? Sun : Moon;
+        const place = periodPlace(period);
+        return (
+          <button
+            key={period.id}
+            type="button"
+            onClick={() => open(period.id)}
+            className={"sv-slot " + tone}
+            title={[period.supervisorName, place].filter(Boolean).join(" · ")}
+          >
+            <span>
+              <Icon size={14} />
+              <bdi dir="ltr">
+                {period.startTime.slice(0, 5)} – {period.endTime.slice(0, 5)}
+              </bdi>
+            </span>
+            {period.attendance.isTakeoverBackup ? (
+              <small>{t("احتياط", "Backup", "متبادل")}</small>
+            ) : (
+              !split && (
+                <small>
+                  {t("المطلوب", "Planned", "مطلوب")}{" "}
+                  <bdi>{balanceTime(plannedSpan(period))}</bdi>
+                </small>
+              )
+            )}
+            {period.supervisorId !== supervisorId && (
+              <small>
+                {period.supervisorName ||
+                  t("مشرف آخر", "Other supervisor", "دوسرا سپروائزر")}
+              </small>
+            )}
+          </button>
+        );
+      })}
+      {split && (
+        <button className="sv-sum" onClick={() => open()}>
+          {t("المجموع", "Total", "کل")} <bdi>{balanceTime(total)}</bdi>
+        </button>
+      )}
+      {remaining && (
+        <button type="button" className="sv-countdown" onClick={() => open()}>
+          <span className="sv-track">
+            <span style={{ width: remaining.percent + "%" }} />
+          </span>
+          <span>
+            <Timer size={12} />
+            {t("للانصراف", "Time left", "باقی")}{" "}
+            <bdi>{balanceTime(remaining.minutes)}</bdi>
+          </span>
+        </button>
+      )}
+      {(dayFacts.absent ||
+        dayFacts.review ||
+        dayFacts.late ||
+        (dayFacts.closed && day.date === today) ||
+        day.permissions.length > 0) && (
+        <button type="button" className="sv-tags" onClick={() => open()}>
+          {dayFacts.absent && (
+            <span className="bad">{t("غياب مسجل", "Absent", "غیر حاضر")}</span>
+          )}
+          {dayFacts.review && (
+            <span className="warn">{t("للمراجعة", "Review", "جائزہ")}</span>
+          )}
+          {dayFacts.late && (
+            <span className="warn">{t("متأخر", "Late", "تاخیر")}</span>
+          )}
+          {dayFacts.closed && day.date === today && !dayFacts.review && (
+            <span>{t("انصرف", "Out", "روانگی")}</span>
+          )}
+          {!!day.permissions.length && (
+            <span className="warn">{t("استئذان", "Permission", "اجازت")}</span>
+          )}
+        </button>
+      )}
+      {dayFacts.pause && (
+        <ShiftBreaks
+          worker={worker}
+          day={day}
+          sources={sources}
+          now={now}
+          language={language}
+          compact={day.date !== today}
+        />
+      )}
+    </div>
+  );
+}
+
+export function SupervisorRoster({
+  workers,
+  actions,
+  dates,
+  selected,
+  daily,
+  pickDay,
+}: {
+  workers: ShiftsWorkerView[];
+  actions: RosterActions;
+  dates: string[];
+  selected: string;
+  daily: boolean;
+  pickDay: (value: string) => void;
+}) {
+  const { language, sources, now } = actions,
+    t = copyFor(language);
+  const dayButton = (date: string) => (
+    <button
+      key={date}
+      type="button"
+      className="sv-date"
+      onClick={() => pickDay(date)}
+      aria-pressed={date === selected}
+      aria-current={date === actions.today ? "date" : undefined}
+    >
+      {shiftDateLabel(date, language, {
+        weekday: daily ? "short" : "long",
+        day: undefined,
+        month: undefined,
+      })}
+      <b>{Number(date.slice(-2))}</b>
+    </button>
+  );
+  return (
+    <>
+      {daily && <div className="sv-dates">{dates.map(dayButton)}</div>}
+      {!workers.length ? (
+        <p className="sv-empty">
+          {t(
+            "لا يوجد عمال يطابقون التصفية.",
+            "No matching workers.",
+            "کوئی کارکن نہیں ملا۔",
+          )}
+        </p>
+      ) : daily ? (
+        <div className="sv-daylist">
+          {workers.map((worker) => {
+            const day = worker.days.find((d) => d.date === selected);
+            if (!day) return null;
+            const current = facts(day, sources, now);
+            const { first, last } = latestPunchPair(day, now);
+            const state = current.break
+              ? t("في استراحة", "On break", "وقفے پر")
+              : current.review
+                ? t("للمراجعة", "Review", "جائزہ")
+                : current.absent
+                  ? t("غائب", "Absent", "غیر حاضر")
+                  : current.closed
+                    ? t("انصرف", "Checked out", "روانگی")
+                    : current.late
+                      ? t("متأخر", "Late", "تاخیر")
+                      : current.present
+                        ? t("حاضر", "Present", "حاضر")
+                        : null;
+            return (
+              <div key={worker.id} className="sv-row">
+                <WorkerButton worker={worker} actions={actions} />
+                <ShiftCell day={day} actions={actions} worker={worker} />
+                {sources.attendance !== "restricted" && (
+                  <>
+                    <div className="sv-punch">
+                      <small>{t("الدخول", "In", "آمد")}</small>
+                      <bdi>{shiftTimeLabel(first, language)}</bdi>
+                    </div>
+                    <div className="sv-punch">
+                      <small>{t("الخروج", "Out", "روانگی")}</small>
+                      <bdi>{shiftTimeLabel(last, language)}</bdi>
+                    </div>
+                    {state && (
+                      <button
+                        className={
+                          "sv-state " +
+                          (current.absent
+                            ? "bad"
+                            : current.break || current.review || current.late
+                              ? "warn"
+                              : "")
+                        }
+                        onClick={() => actions.select(worker, day)}
+                      >
+                        {state}
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="sv-scroll">
+          <table className="sv-grid">
+            <thead>
+              <tr>
+                <th>
+                  {t("العامل · رصيد الأسبوع", "Worker · Week", "ملازم · ہفتہ")}
+                </th>
+                {dates.map((d) => (
+                  <th key={d} data-selected={d === selected}>
+                    {dayButton(d)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {workers.map((worker) => (
+                <tr key={worker.id}>
+                  <td>
+                    <WorkerButton worker={worker} actions={actions} />
+                  </td>
+                  {dates.map((date) => {
+                    const day = worker.days.find((d) => d.date === date);
+                    return (
+                      <td key={date} data-selected={date === selected}>
+                        {day && (
+                          <ShiftCell
+                            worker={worker}
+                            day={day}
+                            actions={actions}
+                          />
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}

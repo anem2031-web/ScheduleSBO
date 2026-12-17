@@ -186,6 +186,20 @@ describe("integrated Shifts read model", () => {
   it("redacts a supervisor's attendance outside the effective worker-link dates", async () => {
     const { board, deps, read } = fixture();
     board.workers[0].supervisors[0].effectiveFrom = "2026-11-30";
+    Object.assign(board, {
+      evaluationInputs: {
+        effective: new Map([
+          [
+            7,
+            {
+              overtime: new Map([
+                [date, { weeklyMinutes: 3420, mode: "weekly" }],
+              ]),
+            },
+          ],
+        ]),
+      },
+    });
     deps.attendance.mockResolvedValue([
       {
         id: 3,
@@ -200,6 +214,9 @@ describe("integrated Shifts read model", () => {
       role: "supervisor",
       permissions: ["schedule:read", "attendance:read", "overtime:read"],
     });
+    expect(result.workers[0].weekly).toBeUndefined();
+    expect(result.workers[0].days[0].biometricLinked).toBeUndefined();
+    expect(result.workers[0].days[0].movements).toBeUndefined();
     expect(result.workers[0].days[0].periods[0].attendance).toMatchObject({
       source: null,
       actualMinutes: null,

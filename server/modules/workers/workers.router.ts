@@ -6,6 +6,7 @@ import { createAuditLog } from "../../shared/audit";
 import * as rbac from "../../shared/rbac";
 import * as db from "./workers.repository";
 import { workerBiometricRouter } from "./worker-biometric.router";
+import { workerPhotosRouter } from "./worker-photos.router";
 import { revisedDailyLimit } from "./work-budget";
 import { administrativeRole } from "../../../shared/policy-scheduling";
 import { addCalendarDays, sundayOf } from "../../../shared/weekly-schedule";
@@ -134,6 +135,7 @@ async function validateReferences(input: {
 
 export const workersRouter = router({
   biometric: workerBiometricRouter,
+  photos: workerPhotosRouter,
   nameTranslationStatus: protectedProcedure
     .input(z.object({ workerId: z.number().int().positive().optional() }).optional())
     .query(async ({ ctx, input }) => {

@@ -13,6 +13,7 @@ import {
   Search,
 } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { WorkerPhoto, useWorkerPhotos } from "@/components/workers/WorkerPhoto";
 import { useLanguage, type Language } from "@/lib/i18n";
 import { trpc } from "@/lib/trpc";
 import { useQuery } from "@tanstack/react-query";
@@ -141,6 +142,7 @@ const PeriodCard = memo(function PeriodCard({
 
 const WorkerRow = memo(function WorkerRow({
   worker,
+  photo,
   dates,
   language,
   today,
@@ -151,6 +153,7 @@ const WorkerRow = memo(function WorkerRow({
   onSelect,
 }: {
   worker: ShiftsWorkerView;
+  photo?: string;
   dates: string[];
   language: Language;
   today: string;
@@ -167,14 +170,7 @@ const WorkerRow = memo(function WorkerRow({
     <tr>
       <td className="sp-worker">
         <div className="sp-worker-info">
-          <span className="sp-avatar" aria-hidden="true">
-            {name
-              .split(/\s+/)
-              .filter(Boolean)
-              .slice(0, 2)
-              .map((part) => part[0])
-              .join(" ")}
-          </span>
+          <WorkerPhoto className="sp-avatar" name={name} jpeg={photo} />
           <div>
             {canReadWorkers ? (
               <Link className="sp-worker-name" href={`/workers/${worker.id}`}>
@@ -362,7 +358,7 @@ const WorkerRow = memo(function WorkerRow({
   );
 });
 
-function SourceSummary({
+export function SourceSummary({
   data,
   language,
 }: {
@@ -482,6 +478,31 @@ function SourceSummary({
   );
 }
 
+export function useShiftsQuery(input:ShiftsBoardInput, enabled=true) {
+  const { user }=useAuth();
+  const permissions=user?.permissions??[];
+  const canRead=enabled && permits(permissions,"schedule:read");
+  const { client } = trpc.useUtils();
+  const query = useQuery({
+    queryKey: [...getQueryKey(trpc.shifts.board, input, "query"), user?.id, user?.role, permissions, user?.accessScope],
+    queryFn: ({ signal }) => requestShifts(signal, (requestSignal) =>
+      client.shifts.board.query(input, { signal: requestSignal }),
+    ),
+    enabled: canRead,
+    networkMode: "always",
+    staleTime: 10_000,
+    refetchInterval: (current) => current.state.status === "error" ? false :
+      current.state.data?.sources.biometric === "partial" ? 2500 : 30_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const timedOut = query.error instanceof ShiftsTimeoutError;
+  // Never keep a previous response visible after the server denies access.
+  const data: ShiftsBoardView | undefined =
+    query.isError && !timedOut ? undefined : query.data;
+  return {query, timedOut, data:canRead?data:undefined};
+}
+
 export function ShiftsBoard() {
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) =>
@@ -548,24 +569,8 @@ export function ShiftsBoard() {
     offset,
     limit: PAGE_SIZE,
   };
-  const { client } = trpc.useUtils();
-  const query = useQuery({
-    queryKey: [...getQueryKey(trpc.shifts.board, input, "query"), user?.id, user?.role, permissions],
-    queryFn: ({ signal }) => requestShifts(signal, (requestSignal) =>
-      client.shifts.board.query(input, { signal: requestSignal }),
-    ),
-    enabled: canRead,
-    networkMode: "always",
-    staleTime: 10_000,
-    refetchInterval: (current) => current.state.status === "error" ? false :
-      current.state.data?.sources.biometric === "partial" ? 2500 : 30_000,
-    refetchOnWindowFocus: false,
-    retry: false,
-  });
-  const timedOut = query.error instanceof ShiftsTimeoutError;
-  // Never keep a previous response visible after the server denies access.
-  const data: ShiftsBoardView | undefined =
-    query.isError && !timedOut ? undefined : query.data;
+  const {query, timedOut, data}=useShiftsQuery(input);
+  const photos = useWorkerPhotos(user, data?.workers);
   const [filterCatalog, setFilterCatalog] = useState<
     ShiftsBoardView["filters"]
   >({ centers: [], locations: [], departments: [] });
@@ -1009,6 +1014,7 @@ export function ShiftsBoard() {
                         <WorkerRow
                           key={worker.id}
                           worker={worker}
+                          photo={photos[worker.id]}
                           dates={visibleDates}
                           language={language}
                           today={today}
@@ -1101,6 +1107,7 @@ export function ShiftsBoard() {
             <ShiftDetails
               key={`${selectedWorker.id}:${selectedDay.date}`}
               worker={selectedWorker}
+              photo={photos[selectedWorker.id]}
               day={selectedDay}
               selectedPeriodId={selection?.periodId}
               language={language}

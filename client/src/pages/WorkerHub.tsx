@@ -8,6 +8,7 @@ import { WorkerSupervisorLinks } from "@/components/workers/WorkerSupervisorLink
 import { WorkerOvertimeFields, overtimeDraft, overtimeInput } from "@/components/workers/WorkerOvertimeFields";
 import { WorkerDutyHoursFields } from "@/components/workers/WorkerDutyHoursFields";
 import { WorkerDutySummary } from "@/components/workers/WorkerDutySummary";
+import { WorkerPhoto, useWorkerPhotos } from "@/components/workers/WorkerPhoto";
 import { workerDutyDraftFromStored, workerDutyDraftInput, type WorkerDutyDraft } from "@/components/workers/worker-duty-form";
 import { WorkerArchiveAction } from "@/components/workers/WorkerArchiveAction";
 import { WorkerCalendar, type WorkerHeading } from "@/components/workers/WorkerCalendar";
@@ -113,6 +114,7 @@ export default function WorkerHub() {
     enabled: validId,
   });
   const worker = workerQuery.data;
+  const photos = useWorkerPhotos(user, worker && !workerQuery.isError ? [worker] : []);
   const jobs = trpc.workers.jobTitlesByDepartment.useQuery(
     { departmentId: worker?.departmentId ?? 0 },
     { enabled: !!worker?.departmentId },
@@ -156,15 +158,22 @@ export default function WorkerHub() {
         </Button>
         <Card>
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-            <div>
-              <CardTitle className="text-2xl">
-                {normalizeDigits(localizedName(worker, language))}
-              </CardTitle>
-              <CardDescription className="mt-2">
-                {normalizeDigits(worker.employeeId)} ·{" "}
-                {normalizeDigits(department ? localizedName(department, language) : text("قسم غير محدد", "Department not set", "شعبہ مقرر نہیں"))} ·{" "}
-                {job ? localizedJobTitle(job, language) : text("مسمى غير محدد", "Job title not set", "عہدہ مقرر نہیں")}
-              </CardDescription>
+            <div className="flex min-w-0 items-center gap-3">
+              <WorkerPhoto
+                jpeg={photos[worker.id]}
+                name={localizedName(worker, language)}
+                className="grid size-16 shrink-0 place-items-center rounded-full bg-amber-100 text-xl font-bold text-amber-950"
+              />
+              <div className="min-w-0">
+                <CardTitle className="text-2xl">
+                  {normalizeDigits(localizedName(worker, language))}
+                </CardTitle>
+                <CardDescription className="mt-2">
+                  {normalizeDigits(worker.employeeId)} ·{" "}
+                  {normalizeDigits(department ? localizedName(department, language) : text("قسم غير محدد", "Department not set", "شعبہ مقرر نہیں"))} ·{" "}
+                  {job ? localizedJobTitle(job, language) : text("مسمى غير محدد", "Job title not set", "عہدہ مقرر نہیں")}
+                </CardDescription>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="secondary">{worker.status === "active" ? text("نشط", "Active", "فعال") : worker.status === "inactive" ? text("غير نشط", "Inactive", "غیر فعال") : worker.status === "on_leave" ? text("إجازة", "On leave", "چھٹی پر") : text("منتهي الخدمة", "Employment ended", "ملازمت ختم")}</Badge>
@@ -771,6 +780,7 @@ function WorkerScheduleCardForm({
       setError("");
       toast.success("حُفظت الإعدادات؛ ساعات العمل الجديدة تسري من التاريخ المختار مع حفظ الماضي");
       await Promise.all([
+        utils.workers.photos.list.reset(),
         utils.schedules.getWorkerCard.invalidate({ workerId }),
         utils.schedules.getWeeklyBoardPage.invalidate(),
         utils.overtime.invalidate(),

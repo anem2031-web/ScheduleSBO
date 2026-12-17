@@ -2,6 +2,7 @@ import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "reac
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { WorkerBatchTools } from "@/components/workers/WorkerBatchTools";
+import { WorkerPhoto, useWorkerPhotos } from "@/components/workers/WorkerPhoto";
 import { WorkerOvertimeFields, overtimeDraft, overtimeInput } from "@/components/workers/WorkerOvertimeFields";
 import { WorkerDutyHoursFields } from "@/components/workers/WorkerDutyHoursFields";
 import { workerDutyDraftInput } from "@/components/workers/worker-duty-form";
@@ -313,6 +314,7 @@ export default function Workers() {
   const updateMutation = trpc.workers.update.useMutation({
     onSuccess: async () => {
       await Promise.all([
+        utils.workers.photos.list.reset(),
         utils.workers.list.invalidate(),
         utils.workers.referenceData.invalidate(),
       ]);
@@ -324,6 +326,7 @@ export default function Workers() {
   });
 
   const workers = workersQuery.data?.items ?? [];
+  const photos = useWorkerPhotos(user, workersQuery.isError ? [] : workers);
   const biometricLinksQuery = trpc.workers.biometric.links.useQuery(
     { workerIds: workers.map(worker => worker.id) },
     { enabled: canLinkBiometric && workers.length > 0, retry: false },
@@ -882,19 +885,24 @@ export default function Workers() {
                         </TableCell>
 
                         <TableCell className="worker-name">
-                          <div className="min-w-[170px]">
-                            <p className="font-semibold text-foreground">
-                              {normalizeDigits(localizedName(worker, language))}
-                            </p>
-
-                            {language === "ar" && worker.nameEn && (
-                              <p
-                                dir="ltr"
-                                className="font-numeric mt-0.5 text-right text-[11px] uppercase text-muted-foreground"
-                              >
-                                {normalizeDigits(worker.nameEn)}
+                          <div className="flex min-w-[170px] items-center gap-2.5">
+                            <WorkerPhoto
+                              jpeg={photos[worker.id]}
+                              name={localizedName(worker, language)}
+                            />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-foreground">
+                                {normalizeDigits(localizedName(worker, language))}
                               </p>
-                            )}
+                              {language === "ar" && worker.nameEn && (
+                                <p
+                                  dir="ltr"
+                                  className="font-numeric mt-0.5 text-right text-[11px] uppercase text-muted-foreground"
+                                >
+                                  {normalizeDigits(worker.nameEn)}
+                                </p>
+                              )}
+                            </div>
                           </div>
                         </TableCell>
 

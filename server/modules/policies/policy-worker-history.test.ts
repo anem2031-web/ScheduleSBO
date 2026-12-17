@@ -448,6 +448,9 @@ describe("Policy review worker context and correction evidence", () => {
     )!;
     expect(query.sql).toContain("`work_policy_reviews`.`worker_id` = ?");
     expect(query.sql).toContain("policy_owned_assignment");
+    expect(query.sql).toContain("policy_owned_assignment.workerId = `work_policy_reviews`.`worker_id`");
+    expect(query.sql).toContain("`supervisor_assignments`.`effectiveFrom` <= `work_policy_reviews`.`work_date`");
+    expect(query.sql).toContain("`supervisor_assignments`.`effectiveTo` >= `work_policy_reviews`.`work_date`");
     expect(query.params).toEqual(
       expect.arrayContaining([
         12,

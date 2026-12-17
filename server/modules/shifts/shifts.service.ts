@@ -14,9 +14,17 @@ import {
   type ShiftsBiometricEvidence,
 } from "../attendance/attendance.read-model";
 import { readShiftsOvertime } from "../overtime/overtime.read-model";
-import { hasPermission, ATTENDANCE_READ } from "../../shared/rbac";
+import {
+  hasPermission,
+  ATTENDANCE_READ,
+  isCostCenterAllowed,
+} from "../../shared/rbac";
 import { matchShiftAttendance } from "./shift-attendance.rules";
-import { evaluateWorkersForRange } from "../policies/policy-evaluation";
+import {
+  evaluateWorkersForRange,
+  type PolicyDayEvaluation,
+} from "../policies/policy-evaluation";
+import { readShiftBreakCredits, shiftWeek } from "./shift-week";
 import { policyCalendarRest } from "../../../shared/policy-scheduling";
 
 export type ShiftsActor = Parameters<typeof getOperationalShiftsPage>[0];
@@ -153,11 +161,70 @@ export async function getShiftsBoard(
           planning: board.evaluationInputs,
         },
       ), 4_000)
-    : new Map();
+    : new Map<number, Map<string, PolicyDayEvaluation>>();
   for (const worker of board.workers)
     counts.set(worker.employeeId, (counts.get(worker.employeeId) ?? 0) + 1);
+  const sources: ShiftsBoardView["sources"] = {
+    ...(policyEvaluations ? {} : { policyUnavailable: true }),
+    biometric: biometric.state,
+    attendance: attendanceState,
+    overtime: overtimeState,
+    ...("message" in biometric && biometric.message
+      ? { biometricMessage: biometric.message }
+      : {}),
+  };
+  const dates = Array.from({ length: 7 }, (_, index) =>
+    addCalendarDays(board.weekStart, index),
+  );
+  const inScope = (worker: (typeof board.workers)[number], date: string) =>
+    actor.role !== "supervisor" ||
+    worker.supervisors.some(
+      (link) =>
+        link.id === actor.id &&
+        link.effectiveFrom <= date &&
+        (!link.effectiveTo || link.effectiveTo >= date),
+    );
+  // A partial assignment window may show its own punches, never a whole-week
+  // balance that includes days or centers outside the viewer's authorization.
+  const weeks = new Map(
+    board.workers.flatMap((worker) => {
+      const settings = board.evaluationInputs?.effective.get(worker.id);
+      const policy = settings?.overtime?.get(board.weekStart);
+      if (
+        !attendanceAllowed ||
+        !overtimeAllowed ||
+        !policy ||
+        !settings ||
+        counts.get(worker.employeeId) !== 1 ||
+        !dates.every((date) => inScope(worker, date)) ||
+        board.assignments.some(
+          (p) =>
+            p.workerId === worker.id &&
+            !isCostCenterAllowed(actor, p.costCenterId ?? worker.costCenterId),
+        )
+      )
+        return [];
+      return [
+        [worker.id, { policy, compensation: settings.compensated }] as const,
+      ];
+    }),
+  );
+  const reviews =
+    policyEvaluations && weeks.size
+      ? await readSource(
+          "weekly-break-credits",
+          () =>
+            readShiftBreakCredits(
+              [...weeks.keys()],
+              policyEvaluations,
+              board.weekStart,
+              board.weekEnd,
+            ),
+          2_000,
+        )
+      : [];
   const centerId = selectedCenter?.id;
-  const assignmentVisible = (period: (typeof board.assignments)[number]) =>
+  const assignmentVisible = (period: ShiftPeriodView) =>
     (!input.center || period.costCenterId === centerId) &&
     (!input.locationId || period.locationId === input.locationId) &&
     (!input.departmentId || period.departmentId === input.departmentId);
@@ -211,31 +278,28 @@ export async function getShiftsBoard(
           attendanceAvailable: attendanceState === "ready",
         },
       );
-      const days: ShiftDayView[] = Array.from({ length: 7 }, (_, index) => {
-        const date = addCalendarDays(board.weekStart, index),
-          calendar = worker.calendar.find((item) => item.date === date);
+      const days: ShiftDayView[] = dates.map((date) => {
+        const calendar = worker.calendar.find((item) => item.date === date);
         const evaluated = policyEvaluations?.get(worker.id)?.get(date);
         const code = calendar?.code?.toUpperCase() ?? null;
-        const allPeriods = board.assignments.filter(
-          (period) => period.workerId === worker.id && period.workDate === date,
+        const allPeriods = workerPeriods.filter(
+          (period) => period.workDate === date,
         );
-        const inDateScope =
-          actor.role !== "supervisor" ||
-          worker.supervisors.some(
-            (link) =>
-              link.id === actor.id &&
-              link.effectiveFrom <= date &&
-              (!link.effectiveTo || link.effectiveTo >= date),
-          );
+        const inDateScope = inScope(worker, date);
         const movements =
-          attendanceAllowed && inDateScope
-            ? punches
-                .filter((item) => operationalDate(item.eventTimeUtc) === date)
-                .map(({ id, eventType, eventTimeUtc }) => ({
-                  id,
-                  eventType,
-                  eventTimeUtc,
-                }))
+          attendanceAllowed &&
+          inDateScope &&
+          counts.get(worker.employeeId) === 1
+            ? (
+                evaluated?.input.punches ??
+                punches.filter(
+                  (item) => operationalDate(item.eventTimeUtc) === date,
+                )
+              ).map(({ id, eventType, eventTimeUtc }) => ({
+                id,
+                eventType,
+                eventTimeUtc,
+              }))
             : [];
         const recordedDayStates =
           attendanceAllowed && inDateScope
@@ -254,9 +318,7 @@ export async function getShiftsBoard(
                   status: row.status as "absent" | "excused",
                 }))
             : [];
-        const periods: ShiftPeriodView[] = allPeriods
-          .filter(assignmentVisible)
-          .map((period) => ({
+        const periods: ShiftPeriodView[] = allPeriods.map((period) => ({
             id: period.id,
             supervisorId: period.supervisorId,
             supervisorName: period.supervisorName,
@@ -355,13 +417,7 @@ export async function getShiftsBoard(
         return {
           date,
           kind,
-          label:
-            calendar?.label ??
-            (kind === "weekly_rest"
-              ? "راحة أسبوعية"
-              : allPeriods.length && !periods.length
-                ? "تكليف في جهة أخرى"
-                : null),
+          label: calendar?.label ?? (kind === "weekly_rest" ? "راحة أسبوعية" : null),
           calendarCode: code,
           annualLeaveDay: calendar?.annualLeaveDay ?? null,
           periods,
@@ -374,6 +430,9 @@ export async function getShiftsBoard(
               : 0,
           ...(attendanceAllowed && inDateScope
             ? {
+                biometricLinked:
+                  linked.has(worker.employeeId) &&
+                  counts.get(worker.employeeId) === 1,
                 movements: movements.slice(0, 100),
                 movementCount: movements.length,
                 recordedDayStates,
@@ -381,7 +440,27 @@ export async function getShiftsBoard(
             : {}),
         };
       });
-      const periods = days.flatMap((day) => day.periods),
+      const settings = weeks.get(worker.id);
+      const weekly =
+        settings &&
+        shiftWeek({
+          workerId: worker.id,
+          ...settings,
+          days,
+          evaluations: policyEvaluations?.get(worker.id),
+          reviews,
+          sources,
+          now,
+        });
+      // Optional destination filters narrow the visible cells, never the worker's target.
+      const visibleDays = days.map((day) => {
+        const periods = day.periods.filter(assignmentVisible);
+        const label =
+          day.label ??
+          (day.periods.length && !periods.length ? "تكليف في جهة أخرى" : null);
+        return { ...day, periods, label };
+      });
+      const periods = visibleDays.flatMap((day) => day.periods),
         actuals = periods
           .map((period) => period.attendance.actualMinutes)
           .filter((value): value is number => value !== null);
@@ -403,18 +482,11 @@ export async function getShiftsBoard(
         actualMinutes: actuals.length
           ? actuals.reduce((sum, value) => sum + value, 0)
           : null,
-        days,
+        ...(weekly && { weekly }),
+        days: visibleDays,
       };
     }),
-    sources: {
-      ...(policyEvaluations ? {} : { policyUnavailable: true }),
-      biometric: biometric.state,
-      attendance: attendanceState,
-      overtime: overtimeState,
-      ...("message" in biometric && biometric.message
-        ? { biometricMessage: biometric.message }
-        : {}),
-    },
+    sources,
     updatedAtUtc: new Date(now).toISOString(),
   };
 }

@@ -9,6 +9,7 @@ import { operationalDate, operationalDayBounds } from "../../../shared/operation
 import { addCalendarDays } from "../../../shared/weekly-schedule";
 import { getDb } from "../../shared/db";
 import { assertWorkerInScope, getScopedWorkerIdsInRange } from "../../shared/worker-scope";
+import { supervisorOnWorkDate } from "../../shared/supervisor-day-scope";
 import { shiftBounds } from "../shifts/shift-attendance.rules";
 import { canManagePolicies, canResolvePolicies, canExplainPolicies, requirePolicyRead, requirePolicyManagement, requirePolicyResolution, requirePolicyExplanation, type PolicyActor } from "./policy-access";
 import { hasPolicyLeaveSchema, isPolicySchemaMissing, policyContentHash, presentPolicyVersion, queuePolicyAction, requirePolicyDb, POLICY_ENGINE_VERSION, type PolicyClient, type PolicyReviewKind } from "./policy-storage";
@@ -69,7 +70,14 @@ export async function listPolicyReviews(actor: PolicyActor, input: { fromDate: s
   const ids = await getScopedWorkerIdsInRange(actor, input.fromDate, input.toDate);
   if (ids && (!ids.length || (input.workerId !== undefined && !ids.includes(input.workerId)))) return { ...base, ready: true };
   try {
-    const ownPeriod = actor.role === "supervisor" ? sql`(${workPolicyReviews.periodId} IS NULL OR EXISTS (SELECT 1 FROM shift_assignments policy_owned_assignment WHERE policy_owned_assignment.id = ${workPolicyReviews.periodId} AND policy_owned_assignment.supervisorId = ${actor.id}))` : undefined;
+    const ownPeriod = actor.role === "supervisor" ? and(
+      supervisorOnWorkDate(actor, workPolicyReviews.workerId, workPolicyReviews.workDate),
+      sql`(${workPolicyReviews.periodId} IS NULL OR EXISTS (
+      SELECT 1 FROM shift_assignments policy_owned_assignment
+      WHERE policy_owned_assignment.id = ${workPolicyReviews.periodId}
+        AND policy_owned_assignment.workerId = ${workPolicyReviews.workerId}
+        AND policy_owned_assignment.supervisorId = ${actor.id}
+    ))`) : undefined;
     const rows = await db.select({ review: workPolicyReviews, name: workers.nameAr, employeeId: workers.employeeId }).from(workPolicyReviews).innerJoin(workers, eq(workers.id, workPolicyReviews.workerId)).where(and(gte(workPolicyReviews.workDate, input.fromDate), lte(workPolicyReviews.workDate, input.toDate), input.kind ? eq(workPolicyReviews.kind, input.kind) : undefined, input.status ? eq(workPolicyReviews.status, input.status) : undefined, input.workerId !== undefined ? eq(workPolicyReviews.workerId,input.workerId) : undefined, ids ? inArray(workPolicyReviews.workerId, ids) : undefined, ownPeriod)).orderBy(desc(workPolicyReviews.workDate), desc(workPolicyReviews.createdAt)).limit(501);
     const page = rows.slice(0, 500);
     const attempts = hasPermission(actor, ATTENDANCE_READ)

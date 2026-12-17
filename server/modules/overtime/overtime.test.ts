@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
 vi.mock("../../shared/db", () => ({ getDb: vi.fn() }));
 vi.mock("../../shared/worker-scope", () => ({
   assertWorkerInScope: vi.fn(),
@@ -555,6 +556,28 @@ describe("two-stage overtime approval", () => {
       }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(getDb).not.toHaveBeenCalled();
+  });
+  it("requires an active supervisory link on each request, punch and candidate day", async () => {
+    const predicates: string[] = [];
+    const dialect = new MySqlDialect();
+    vi.mocked(getScopedWorkerIdsInRange).mockResolvedValue([21]);
+    vi.mocked(getDb).mockResolvedValue({
+      select() {
+        const q = builder([]);
+        q.where = (condition: Parameters<typeof dialect.sqlToQuery>[0]) => {
+          predicates.push(dialect.sqlToQuery(condition).sql);
+          return q;
+        };
+        return q;
+      },
+    } as any);
+    await listOvertime(supervisor, { fromDate: "2026-10-01", toDate: "2026-10-31" });
+    const days = ["`overtimes`.`overtimeDate`", "`attendance`.`attendanceDate`", "`shift_assignments`.`workDate`"];
+    for (const [index, day] of days.entries()) {
+      expect(predicates[index]).toContain("`supervisor_assignments`.`supervisorId` = ?");
+      expect(predicates[index]).toContain("`supervisor_assignments`.`effectiveFrom` <= " + day);
+      expect(predicates[index]).toContain("`supervisor_assignments`.`effectiveTo` >= " + day);
+    }
   });
   it("creates a supervisor's planned request with initial review but does not extend the period", async () => {
     const writes = mockDatabase(

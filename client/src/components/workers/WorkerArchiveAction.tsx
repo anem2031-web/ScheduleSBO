@@ -50,6 +50,7 @@ export function WorkerArchiveAction({
     );
     onCompleted?.(restored);
     await Promise.allSettled([
+      utils.workers.photos.list.reset(),
       utils.workers.list.invalidate(),
       utils.workers.getById.invalidate({ id: worker.id }),
       utils.workers.referenceData.invalidate(),

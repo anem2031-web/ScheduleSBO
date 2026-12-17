@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { trpc } from "@/lib/trpc";
 import { riyadhDateKey } from "@/lib/operational-date";
+import { isCalendarDate } from "@shared/weekly-schedule";
 import { normalizeDigits } from "@shared/display-format";
 import { useLanguage } from "@/lib/i18n";
 import { localizedName } from "@/lib/localized-data";
@@ -42,7 +43,21 @@ function initialWorkerId() {
   return Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
+function requestedDates() {
+  const query = new URLSearchParams(window.location.search);
+  const fromDate = query.get("fromDate") ?? "";
+  const toDate = query.get("toDate") ?? "";
+  if (isCalendarDate(fromDate) && isCalendarDate(toDate) && fromDate <= toDate &&
+    Date.parse(toDate) - Date.parse(fromDate) <= 90 * 86400000)
+    return { fromDate, toDate };
+  return monthRange(riyadhDateKey());
+}
+
 export default function Overtime() {
+  return <DashboardLayout><OvertimeWorkspace /></DashboardLayout>;
+}
+
+export function OvertimeWorkspace({initial}: {initial?:{workerId:number;fromDate:string;toDate:string}}) {
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) =>
     language === "en" ? en : language === "ur" ? ur : ar;
@@ -61,8 +76,8 @@ export default function Overtime() {
   const { user } = useAuth();
   const [, navigate] = useLocation();
   const canRead = permits(user?.permissions ?? [], "overtime:read");
-  const initialRange = monthRange(riyadhDateKey());
-  const [workerId, setWorkerId] = useState(initialWorkerId);
+  const initialRange = initial ?? requestedDates();
+  const [workerId, setWorkerId] = useState(() => initial?.workerId ?? initialWorkerId());
   const [fromDate, setFromDate] = useState(initialRange.fromDate);
   const [toDate, setToDate] = useState(initialRange.toDate);
   const [search, setSearch] = useState("");
@@ -215,7 +230,6 @@ export default function Overtime() {
       });
   };
   return (
-    <DashboardLayout>
       <div dir={language === "en" ? "ltr" : "rtl"} className="space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -286,7 +300,7 @@ export default function Overtime() {
                 )}{" "}
                 <span className="mr-2 tabular-nums">{actionableCount}</span>
               </Button>
-              {workerId && (
+              {workerId && !initial && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -581,6 +595,5 @@ export default function Overtime() {
           }
         />
       </div>
-    </DashboardLayout>
   );
 }

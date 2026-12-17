@@ -1,0 +1,57 @@
+[data-supervisor] .wardia-wordmark > svg {
+  background: #292a28;
+  color: #ffde62;
+  border-radius: 13px;
+  padding: 8px;
+  width: 40px;
+  height: 40px;
+}
+[data-supervisor] .wardia-nav svg {
+  display: block;
+  width: 17px;
+  height: 17px;
+}
+[data-supervisor] .wardia-nav button {
+  gap: 8px;
+  padding-inline: 24px;
+}
+[data-supervisor] .wardia-nav button[aria-current="page"]:hover {
+  background: #303030;
+  color: #fff;
+}
+@media (min-width: 1000px) {
+  [data-supervisor] .wardia-head {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    justify-items: start;
+  }
+  [data-supervisor] .wardia-tools {
+    justify-self: end;
+  }
+}
+@media (max-width: 760px) {
+  html:root [data-supervisor] .wardia-nav {
+    position: fixed;
+    inset-inline: 10px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    border-radius: 30px;
+    background: #fffffff5;
+    box-shadow: 0 4px 26px #27241424;
+    border: 1px solid #0001;
+    width: auto;
+    padding: 5px;
+    z-index: 25;
+  }
+  [data-supervisor] .wardia-nav button {
+    font-size: 13px;
+    flex: 1;
+    padding: 4px;
+    min-height: 42px;
+    gap: 5px;
+    flex-direction: row;
+    border-radius: 24px;
+  }
+  html:root [data-supervisor] .executive-page {
+    padding-bottom: calc(82px + env(safe-area-inset-bottom));
+  }
+}

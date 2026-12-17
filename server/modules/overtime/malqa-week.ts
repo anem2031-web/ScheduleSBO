@@ -22,6 +22,61 @@ import {
 
 export const isMalqa = (name?: string | null) =>
   /(?:^|\s)(?:الملقا|الملقى|malqa|almalqa)(?:$|\s)/i.test(name?.trim() ?? "");
+type ReviewedBreak = Pick<
+  typeof workPolicyReviews.$inferSelect,
+  "workerId" | "workDate" | "periodId" | "kind" | "issueHash"
+>;
+
+/** Share the authoritative break credits with the read-only Shifts progress view. */
+export function creditedPeriodMinutes(
+  worker: number,
+  d: PolicyDayEvaluation,
+  p: PolicyDayEvaluation["result"]["periods"][number],
+  reviews: readonly ReviewedBreak[],
+) {
+  if (p.actualMinutes === null) return 0;
+  let paid = p.paidBreakMinutes ?? 0;
+  for (const issue of d.result.issues) {
+    if (
+      issue.periodId !== p.id ||
+      !["break_second", "break_unplanned", "break_excess"].includes(issue.kind)
+    )
+      continue;
+    if (
+      reviews.some(
+        (r) =>
+          r.workerId === worker &&
+          r.workDate === d.input.workDate &&
+          r.periodId === p.id &&
+          r.kind === issue.kind &&
+          r.issueHash === reviewEvidenceHash([issue], d.policy.id, p),
+      )
+    )
+      paid += issue.minutes;
+  }
+  return Math.floor(p.actualMinutes + paid);
+}
+
+export function settlementDay(
+  d: PolicyDayEvaluation,
+  hasPolicy: boolean,
+  comp: boolean,
+  covered: boolean,
+) {
+  const paidDay = ["SICK_LEAVE", "ANNUAL_LEAVE"].includes(
+    d.ledger?.calendar ?? "",
+  );
+  const rest =
+    !!d.input.restDay || covered || comp || !!(d.ledger?.usualRest && paidDay);
+  const partial = !!d.ledger?.partialSick;
+  const leave = !partial && paidDay;
+  const card =
+    (hasPolicy ? d.ledger?.cardMinutes : undefined) ??
+    d.input.baseRequiredMinutes ??
+    0;
+  return { rest, leave, partial, card };
+}
+
 type Day = {
   card: number;
   worked: number;
@@ -205,22 +260,12 @@ export async function weeklyEvaluations(
         const date = d.input.workDate;
         const comp = compensations.some((m) => m.replacementDate === date);
         const covered = compensations.some((m) => m.originalDate === date);
-        const rest =
-          !!d.input.restDay ||
-          covered ||
-          comp ||
-          !!(
-            d.ledger?.usualRest &&
-            ["SICK_LEAVE", "ANNUAL_LEAVE"].includes(d.ledger.calendar ?? "")
-          );
-        const sick = d.ledger?.calendar === "SICK_LEAVE";
-        const partial = !!d.ledger?.partialSick;
-        const leave =
-          !partial && (sick || d.ledger?.calendar === "ANNUAL_LEAVE");
-        const card =
-          (policy ? d.ledger?.cardMinutes : undefined) ??
-          d.input.baseRequiredMinutes ??
-          0;
+        const { rest, leave, partial, card } = settlementDay(
+          d,
+          !!policy,
+          comp,
+          covered,
+        );
         const conflict = d.result.issues.some(
           (i) => i.code === "official_absence_conflict",
         );
@@ -240,29 +285,7 @@ export async function weeklyEvaluations(
         )
           blocked = true;
         for (const p of d.result.periods) {
-          let paid = p.paidBreakMinutes ?? 0;
-          for (const issue of d.result.issues) {
-            if (
-              issue.periodId !== p.id ||
-              !["break_second", "break_unplanned", "break_excess"].includes(
-                issue.kind,
-              )
-            )
-              continue;
-            if (
-              reviews.some(
-                (r) =>
-                  r.workerId === worker &&
-                  r.workDate === date &&
-                  r.periodId === p.id &&
-                  r.kind === issue.kind &&
-                  r.issueHash === reviewEvidenceHash([issue], d.policy.id, p),
-              )
-            )
-              paid += issue.minutes;
-          }
-          const minutes =
-            p.actualMinutes === null ? 0 : Math.floor(p.actualMinutes + paid);
+          const minutes = creditedPeriodMinutes(worker, d, p, reviews);
           const part = covered
             ? "covered"
             : rest || leave

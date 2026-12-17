@@ -28,7 +28,7 @@ import {
 import { approveAndForwardLabel, pickCopy, restMoveLabel } from "./policy-ui";
 import { toast } from "sonner";
 
-export function WorkerRestMoves({ workerId }: { workerId: number }) {
+export function WorkerRestMoves({ workerId, initialDate }: { workerId: number; initialDate?:string }) {
   const { user } = useAuth();
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) =>
@@ -156,8 +156,8 @@ export function WorkerRestMoves({ workerId }: { workerId: number }) {
             <Button
               disabled={!query.data.ready}
               onClick={() => {
-                setOriginalDate(today);
-                setReplacementDate(addCalendarDays(today, 1));
+                setOriginalDate(initialDate ?? today);
+                setReplacementDate(addCalendarDays(initialDate ?? today, 1));
                 setReason("");
                 setOpen(true);
               }}

@@ -1,0 +1,230 @@
+.svt-trigger,
+.shifts-page .svt-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border-radius: 999px;
+  background: #282825;
+  color: #fff;
+  border: 1px solid #282825;
+  min-height: 42px;
+  padding: 6px 14px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.svt-trigger b {
+  background: #ffdf74;
+  color: #29261d;
+  border-radius: 99px;
+  min-width: 1.45rem;
+  padding: 1px 0.35rem;
+  font-size: 0.8rem;
+  direction: ltr;
+}
+.svt-trigger.svt-context,
+.shifts-page .svt-trigger.svt-context {
+  background: #fff9e6;
+  border-color: #ebdb9d;
+  color: #40361b;
+  min-height: 36px;
+  font-size: 0.82rem;
+}
+.svt-trigger:hover {
+  filter: brightness(0.96);
+}
+
+dialog.svt-panel {
+  position: fixed;
+  inset: 0;
+  margin-block: auto;
+  margin-inline: auto 14px;
+  width: min(535px, calc(100% - 28px));
+  max-width: none;
+  height: calc(100dvh - 28px);
+  max-height: none;
+  padding: 0;
+  text-align: start;
+  background: #fff;
+  border: 0;
+  border-radius: 24px;
+  box-shadow: 0 12px 50px #24231628;
+  color: #282825;
+  color-scheme: light;
+  font-size: 0.9rem;
+  line-height: 1.65;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.svt-panel::backdrop {
+  background: #211e1657;
+}
+.svt-body {
+  min-height: 100%;
+  padding: 0 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.svt-bar,
+.svt-range,
+.svt-links,
+.svt-saved,
+.svt-person,
+.svt-links a {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.svt-bar {
+  position: sticky;
+  top: 0;
+  padding-block: 16px;
+  border-bottom: 1px solid #e9e7df;
+  z-index: 1;
+  background: white;
+}
+.svt-panel .svt-bar h2 {
+  flex: 1;
+  font-weight: 750;
+  font-size: 1.18rem;
+  outline: none;
+}
+.svt-panel .svt-bar button {
+  background: #f5f5f2;
+  border-radius: 50%;
+  padding: 10px;
+  cursor: pointer;
+}
+.svt-person {
+  padding: 12px;
+  background: #fffaed;
+  border-radius: 12px;
+}
+.svt-person bdi:last-child,
+.svt-range bdi {
+  margin-inline-start: auto;
+  font-size: 0.82rem;
+}
+.svt-range bdi,
+.svt-panel small,
+.svt-panel .svt-week h3 {
+  color: #66655b;
+}
+.svt-panel .svt-week h3 {
+  font-size: 0.82rem;
+  margin-block-end: 0.5rem;
+  font-weight: 700;
+}
+.svt-panel .svt-week button {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  align-items: center;
+  text-align: start;
+  padding: 10px 8px;
+  border-block-end: 1px solid #efefeb;
+  cursor: pointer;
+}
+.svt-week button > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.svt-week button > span > span {
+  display: block;
+  font-size: 0.82rem;
+  color: #5c5130;
+}
+.svt-week button > small {
+  max-width: 40%;
+}
+.svt-panel .svt-week button:hover,
+.svt-panel .svt-bar button:hover,
+.svt-panel .svt-links a:hover {
+  background: #fffaed;
+}
+.svt-empty {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 10px;
+  padding-block: 3rem;
+  color: #346248;
+}
+.svt-panel .svt-saved,
+.svt-panel [role="alert"] {
+  padding: 10px 14px;
+  font-size: 0.84rem;
+  border-radius: 12px;
+  color: #156449;
+  background: #ecf9f1;
+}
+.svt-panel [role="alert"] {
+  color: #98381d;
+  background: #fff3ea;
+}
+.svt-links {
+  margin-block-start: auto;
+  border-top: 1px solid #e9e7df;
+  padding-block-start: 14px;
+}
+.svt-links a {
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  background: #f7f7f5;
+}
+.svt-panel .svt-form,
+.svt-panel .svt-select,
+.svt-panel .svt-form label {
+  display: grid;
+  gap: 10px;
+}
+.svt-panel .svt-select select,
+.svt-panel .svt-form select,
+.svt-panel .svt-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 9px;
+  border-radius: 12px;
+  border: 1px solid #dad9d3;
+  font: inherit;
+  color: inherit;
+}
+.svt-panel .svt-form > button[type="submit"] {
+  display: block;
+  color: #29261d;
+  background: #ffdf74;
+  padding: 10px 16px;
+  border-radius: 999px;
+  font-weight: 700;
+}
+.svt-panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.svt-panel button:not(:disabled) {
+  cursor: pointer;
+}
+.svt-panel :focus-visible:not(h2) {
+  outline: 3px solid #b98900;
+  outline-offset: 2px;
+}
+.svt-panel :is(dl, section) {
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  dialog.svt-panel {
+    margin: auto 0 0;
+    width: 100%;
+    height: min(90dvh, 740px);
+    border-radius: 24px 24px 0 0;
+  }
+  .svt-body {
+    padding: 0 16px calc(18px + env(safe-area-inset-bottom));
+  }
+}

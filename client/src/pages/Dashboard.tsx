@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useLocation } from "wouter";
+import { Redirect, useLocation, useSearch } from "wouter";
 import {
   CalendarDays,
   Clock3,
@@ -28,6 +28,14 @@ import { operationalDate } from "@shared/operational-day";
 import { useLanguage } from "@/lib/i18n";
 
 export default function Dashboard() {
+  const { user } = useAuth();
+  const daily = new URLSearchParams(useSearch()).get("view") === "daily";
+  if (!daily && user?.role === "supervisor" && permits(user.permissions ?? [], "schedule:read"))
+    return <Redirect to="/shifts" replace />;
+  return <DailyDashboard />;
+}
+
+function DailyDashboard() {
   const { user } = useAuth();
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];

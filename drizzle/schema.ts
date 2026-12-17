@@ -344,6 +344,20 @@ export const workerBiometricLinks = mysqlTable(
   }),
 );
 
+/** Private display thumbnails. Never include them in the general worker DTO. */
+export const workerProfilePhotos = mysqlTable("worker_profile_photos", {
+  workerId: int("worker_id").primaryKey().references(() => workers.id, { onDelete: "cascade" }),
+  employeeId: varchar("employee_id", { length: 50 }).notNull(),
+  sourcePin: varchar("source_pin", { length: 128 }).notNull(),
+  sourceLinkId: char("source_link_id", { length: 36 }),
+  sourceSha256: char("source_sha256", { length: 64 }).notNull(),
+  jpegBase64: text("jpeg_base64").notNull(),
+  importedAt: timestamp("imported_at").defaultNow().notNull(),
+}, table => ({
+  uniquePin: uniqueIndex("uq_worker_photo_pin").on(table.sourcePin),
+  uniquePhoto: uniqueIndex("uq_worker_photo_sha").on(table.sourceSha256),
+}));
+
 /** Identity documents are isolated from worker DTOs and supervisor-facing queries. */
 export const workerPrivateIdentifiers = mysqlTable("worker_private_identifiers", {
   workerId: int("workerId").primaryKey().references(() => workers.id),

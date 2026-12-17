@@ -497,6 +497,20 @@ describe("server-paged destination-aware weekly roster", () => {
     }));
     const records = fixture(people, {
       worker_calendar: [],
+      worker_overtime_policies: [
+        {
+          workerId: 7,
+          effectiveFrom: weekStart,
+          mode: "weekly",
+          weeklyMinutes: 3420,
+        },
+        {
+          workerId: 8,
+          effectiveFrom: weekStart,
+          mode: "weekly",
+          weeklyMinutes: 3060,
+        },
+      ],
       shift_assignments: people.map(({ worker }) => ({
         ...assignments[0], workerId: worker.id, id: worker.id,
         workDate: weekStart, status: "confirmed", breakMinutes: 0,
@@ -519,12 +533,107 @@ describe("server-paged destination-aware weekly roster", () => {
     expect(board.sources.policyUnavailable).toBeUndefined();
     expect(board).not.toHaveProperty("evaluationInputs");
     expect(board.workers[6].days[0].periods[0].attendance.checkInUtc).toContain("04:00");
-    expect(records.filter(r => r.table === "worker_policy_hours")).toHaveLength(1);
-    expect(records.filter(r => r.table === "worker_calendar")).toHaveLength(1);
+    expect(board.workers[6].days[0].biometricLinked).toBe(true);
+    expect(board.workers[6].weekly).toMatchObject({
+      mode: "weekly",
+      status: "closed",
+      targetMinutes: 3420,
+      plannedMinutes: 420,
+      creditedMinutes: 420,
+      actualMinutes: 420,
+      remainingMinutes: 3000,
+      extraMinutes: 0,
+    });
+    expect(board.workers[7].days[0].biometricLinked).toBe(false);
+    expect(board.workers[7].weekly).toMatchObject({
+      status: "unavailable",
+      targetMinutes: 3060,
+      creditedMinutes: null,
+      remainingMinutes: null,
+    });
+    expect(board.workers[8].weekly).toBeUndefined();
+    expect(
+      records.filter((r) => r.table === "worker_overtime_policies"),
+    ).toHaveLength(1);
+    expect(
+      records.filter((r) => r.table === "work_policy_reviews"),
+    ).toHaveLength(0);
+    expect(
+      records.filter((r) => r.table === "worker_policy_hours"),
+    ).toHaveLength(1);
+    expect(records.filter((r) => r.table === "worker_calendar")).toHaveLength(
+      1,
+    );
     expect(mocks.absences).toHaveBeenCalledTimes(1);
     expect(attendance).toHaveBeenCalledTimes(1);
     expect(biometric).toHaveBeenCalledTimes(1);
     expect(mocks.policy.mock.calls.filter(([day]) => day === weekStart)).toHaveLength(1);
+  });
+  it("retains the full week behind a location filter but omits it outside a supervisor's center scope", async () => {
+    mocks.policy.mockResolvedValue({ id: 1, rules: DEFAULT_POLICY_RULES });
+    const records = fixture([row], {
+      worker_calendar: [],
+      worker_overtime_policies: [
+        {
+          workerId: 7,
+          effectiveFrom: week,
+          mode: "weekly",
+          weeklyMinutes: 3420,
+        },
+      ],
+      shift_assignments: assignments.map((p) => ({
+        ...p,
+        status: "confirmed",
+        breakMinutes: 0,
+      })),
+    });
+    const punch = (eventType: string, clock: string) => ({
+      id: clock,
+      employeeId: "EMP7",
+      eventType,
+      eventTimeUtc:
+        (clock === "00:30" ? "2026-10-19" : week) + "T" + clock + ":00+03:00",
+    });
+    const read = (costCenterIds: number[]) =>
+      getShiftsBoard(
+        {
+          id: 12,
+          role: "supervisor",
+          accessScope: { costCenterIds },
+          permissions: ["schedule:read", "attendance:read", "overtime:read"],
+        },
+        { weekStart: week, locationId: 22 },
+        {
+          board: getOperationalShiftsPage,
+          attendance: async () => [],
+          overtime: async () => [],
+          biometric: vi.fn().mockResolvedValue({
+            state: "ready",
+            linkedEmployeeIds: ["EMP7"],
+            items: [
+              punch("check_in", "07:00"),
+              punch("break_out", "11:00"),
+              punch("break_in", "11:10"),
+              punch("check_out", "14:00"),
+              punch("check_in", "19:00"),
+              punch("check_out", "00:30"),
+            ],
+          }),
+          now: () => Date.parse("2026-10-25T12:00:00Z"),
+        },
+      );
+    const visible = (await read([1, 2])).workers[0];
+    expect(visible.days[0].periods).toHaveLength(1);
+    expect(visible.weekly).toMatchObject({
+      plannedMinutes: 750,
+      actualMinutes: 740,
+      remainingMinutes: 2680,
+    });
+    const scoped = (await read([2])).workers[0];
+    expect(scoped.weekly).toBeUndefined();
+    expect(
+      records.filter((r) => r.table === "work_policy_reviews"),
+    ).toHaveLength(1);
   });
   it("loads settings for the full Shifts page in one query and skips history for an empty page", async () => {
     const records = fixture(Array.from({ length: 32 }, (_, i) => ({

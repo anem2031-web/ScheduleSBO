@@ -44,8 +44,10 @@ export function WorkerSupervisorLinks({
     (user) =>
       user.isActive && !ownLinks.some((link) => link.supervisorId === user.id),
   );
-  const invalidate = () =>
-    utils.supervisorAssignments.listAssignments.invalidate();
+  const invalidate = () => {
+    void utils.workers.photos.list.reset();
+    void utils.supervisorAssignments.listAssignments.invalidate();
+  };
   const add = trpc.supervisorAssignments.createAssignment.useMutation({
     onSuccess: () => {
       setSupervisorId("");

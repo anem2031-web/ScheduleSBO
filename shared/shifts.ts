@@ -82,8 +82,29 @@ export interface ShiftDayView {
   /** Original observations for reviewing days without a planned period. */
   movements?: ShiftMovementView[];
   movementCount?: number;
+  /** Only true for a unique linked worker inside the authorized date range. */
+  biometricLinked?: boolean;
   /** Official day-level records; these must not be inferred from missing movements. */
   recordedDayStates?: { id: number; status: "absent" | "excused" }[];
+}
+
+/** A read-only snapshot. Minutes include paid breaks once, never rest-day work. */
+export interface ShiftWeekView {
+  mode: "daily" | "weekly";
+  targetMinutes: number;
+  /** Scheduled ordinary time. Leave and compensatory credits are separate. */
+  plannedMinutes: number;
+  plannedExtraMinutes: number | null;
+  creditedMinutes: number | null;
+  actualMinutes: number | null;
+  leaveMinutes: number | null;
+  compensationMinutes: number | null;
+  remainingMinutes: number | null;
+  extraMinutes: number | null;
+  lateMinutes: number | null;
+  /** A closed snapshot is not an overtime approval. Partial totals are provisional. */
+  status: "partial" | "live" | "closed" | "unavailable";
+  asOfUtc: string;
 }
 
 export interface ShiftsWorkerView {
@@ -95,6 +116,7 @@ export interface ShiftsWorkerView {
   departmentName: string;
   jobTitleName: string;
   requiredDailyMinutes: number | null;
+  weekly?: ShiftWeekView;
   plannedMinutes: number;
   actualMinutes: number | null;
   days: ShiftDayView[];

@@ -27,6 +27,7 @@ import {
   assertWorkerInScope,
   getScopedWorkerIdsInRange,
 } from "../../shared/worker-scope";
+import { supervisorOnWorkDate } from "../../shared/supervisor-day-scope";
 import { hasPermission, isCostCenterAllowed } from "../../shared/rbac";
 import {
   addCalendarDays,
@@ -372,6 +373,7 @@ export async function listOvertime(
         and(
           calendarOnOrAfter(overtimes.overtimeDate, date(input.fromDate)),
           calendarOnOrBefore(overtimes.overtimeDate, date(input.toDate)),
+          supervisorOnWorkDate(actor, overtimes.workerId, overtimes.overtimeDate),
           ids ? inArray(overtimes.workerId, ids) : undefined,
         ),
       )
@@ -388,6 +390,7 @@ export async function listOvertime(
         and(
           calendarOnOrAfter(attendance.attendanceDate, date(input.fromDate)),
           calendarOnOrBefore(attendance.attendanceDate, date(input.toDate)),
+          supervisorOnWorkDate(actor, attendance.workerId, attendance.attendanceDate),
           ids ? inArray(attendance.workerId, ids) : undefined,
         ),
       ),
@@ -408,6 +411,7 @@ export async function listOvertime(
         and(
           calendarOnOrAfter(shiftAssignments.workDate, date(input.fromDate)),
           calendarOnOrBefore(shiftAssignments.workDate, date(input.toDate)),
+          supervisorOnWorkDate(actor, shiftAssignments.workerId, shiftAssignments.workDate),
           inArray(shiftAssignments.status, [...active]),
           ids ? inArray(shiftAssignments.workerId, ids) : undefined,
         ),

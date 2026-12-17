@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -85,11 +85,13 @@ export function OvertimeDetails({
   busy,
   onClose,
   onDecide,
+  inline = false,
 }: {
   row: OvertimeRow | null;
   busy: boolean;
   onClose: () => void;
   onDecide: (row: OvertimeRow, decision: OvertimeDecision) => void;
+  inline?: boolean;
 }) {
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) =>
@@ -228,7 +230,9 @@ export function OvertimeDetails({
         ],
       ]
     : [];
-  return (
+  // The shift drawer is already modal. Reuse the same decision form without
+  // opening a second portal behind the native dialog.
+  const renderDetails = (content: ReactNode) => inline ? content : (
     <Dialog
       open={Boolean(row)}
       onOpenChange={(open) => {
@@ -275,6 +279,12 @@ export function OvertimeDetails({
             )}
           </DialogDescription>
         </DialogHeader>
+        {content}
+      </DialogContent>
+    </Dialog>
+  );
+  return renderDetails(
+      <>
         {row && (
           <>
             <div className="flex flex-wrap items-center gap-2">
@@ -293,7 +303,7 @@ export function OvertimeDetails({
                 <bdi>{normalizeDigits(row.employeeId)}</bdi>
               </span>
             </div>
-            <div className="grid gap-6 lg:grid-cols-2">
+            <div className={inline ? "grid gap-5" : "grid gap-6 lg:grid-cols-2"}>
               <div className="space-y-5">
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 rounded-lg border p-4 text-sm">
                   {facts.map(([key, value]) => (
@@ -667,7 +677,6 @@ export function OvertimeDetails({
             </div>
           </>
         )}
-      </DialogContent>
-    </Dialog>
+      </>
   );
 }

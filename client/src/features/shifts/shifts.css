@@ -785,6 +785,10 @@
   padding: 19px 22px;
   border-bottom: 1px solid var(--sp-line);
 }
+.shifts-page .sp-detail-head .sp-avatar {
+  width: 42px;
+  height: 42px;
+}
 .shifts-page .sp-detail-head h2 {
   font-size: 20px;
   font-weight: 600;

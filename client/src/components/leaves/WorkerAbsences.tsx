@@ -63,7 +63,7 @@ type Decision = {
   scope: LeaveScope | null;
 };
 
-export function WorkerAbsences({ workerId }: { workerId?: number }) {
+export function WorkerAbsences({ workerId, initialDate }: { workerId?: number; initialDate?:string }) {
   const { user } = useAuth();
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) =>
@@ -217,7 +217,7 @@ export function WorkerAbsences({ workerId }: { workerId?: number }) {
             )}
           </CardTitle>
           {workerId && query.data?.canCreate && (
-            <Button onClick={() => setForm(initialForm(policyActive))}>
+            <Button onClick={() => setForm({ ...initialForm(policyActive), ...(initialDate && { startDate:initialDate, endDate:initialDate }) })}>
               {text(
                 "طلب إجازة أو استئذان",
                 "Request leave or time off",
