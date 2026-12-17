@@ -24,6 +24,7 @@ type Duty = {
   out?: string;
   pause?: [string, string?];
   breakMinutes?: number;
+  overrides?: Partial<PolicySimulationInput>;
 };
 
 function week(duties: Duty[], now = closed) {
@@ -74,6 +75,7 @@ function week(duties: Duty[], now = closed) {
               },
             ]
           : [],
+      ...duty.overrides,
     };
     const result = calculatePolicyDay(input);
     evaluations.set(date, {
@@ -106,10 +108,13 @@ function week(duties: Duty[], now = closed) {
             startTime: p.startTime,
             endTime: p.endTime,
             breakMinutes: p.expectedBreakMinutes,
+            status: input.periods.find((q) => q.id === p.id)?.approvedSchedule
+              ? "confirmed"
+              : "draft",
             attendance: p,
           }) as ShiftPeriodView,
       ),
-      movements: punches,
+      movements: input.punches,
       unmatchedPunches: result.unmatchedPunches,
       biometricLinked: true,
     });
@@ -137,6 +142,157 @@ const shift: Duty = {
   out: "01:00",
   pause: ["18:00", "18:20"],
 };
+
+describe("operational roster credit from raw movements", () => {
+  it("credits 52 of 63 scheduled hours after five days, even with a missing exit", () => {
+    const long = { ...shift, start: "14:00", in: "14:00" };
+    const input = week(
+      [
+        shift,
+        long,
+        shift,
+        long,
+        { ...shift, pause: undefined, out: undefined },
+        { start: "14:00", end: "01:00" },
+        { rest: true },
+      ],
+      Date.parse(timestamp("2026-12-18", "10:00")),
+    );
+    input.policy.weeklyMinutes = 63 * 60;
+    expect(shiftWeek(input)).toMatchObject({
+      operational: {
+        attendedDays: 5,
+        scheduledDays: 6,
+        creditedMinutes: 52 * 60,
+        remainingMinutes: 11 * 60,
+        remainingScheduledMinutes: 11 * 60,
+        reviewDays: 1,
+      },
+      status: "partial",
+      actualMinutes: 42 * 60,
+      remainingMinutes: null,
+      extraMinutes: null,
+    });
+  });
+
+  it("keeps the remaining schedule visible even after reaching an individual target", () => {
+    const input = week(
+      [shift, { start: "07:00", end: "10:00" }],
+      Date.parse(timestamp("2026-12-14", "05:00")),
+    );
+    input.policy.weeklyMinutes = 570;
+    expect(shiftWeek(input).operational).toMatchObject({
+      creditedMinutes: 600,
+      remainingMinutes: 0,
+      remainingScheduledMinutes: 180,
+      attendedDays: 1,
+      scheduledDays: 2,
+    });
+  });
+
+  it("separates paid leave and compensation from attended days and never credits a rest punch", () => {
+    const input = week([
+      shift,
+      { ...shift, paidLeave: "ANNUAL_LEAVE" },
+      { ...shift, rest: true },
+      { ...shift, rest: true },
+    ]);
+    input.compensation.add(addCalendarDays(sunday, 2));
+    expect(shiftWeek(input).operational).toMatchObject({
+      creditedMinutes: 600 + 570 * 2,
+      remainingMinutes: 1680,
+      attendedDays: 1,
+      scheduledDays: 1,
+    });
+    input.evaluations.delete(addCalendarDays(sunday, 1));
+    expect(shiftWeek(input).operational).toMatchObject({
+      creditedMinutes: 1170,
+      partial: true,
+    });
+  });
+
+  it.each([
+    "check_in",
+    "check_out",
+    "break_in",
+    "break_out",
+    "overtime_in",
+    "overtime_out",
+  ] as const)(
+    "counts a lone %s once, even during a partial scan",
+    (eventType) => {
+      const punches = [
+        { id: "one", eventType, eventTimeUtc: timestamp(sunday, "16:00") },
+      ];
+      const input = week([
+        { ...shift, overrides: { punches, biometricComplete: false } },
+      ]);
+      const snapshot = shiftWeek({
+        ...input,
+        sources: { ...input.sources, biometric: "partial" },
+      });
+      expect(snapshot.operational).toMatchObject({
+        attendedDays: 1,
+        creditedMinutes: 600,
+        remainingMinutes: 47 * 60,
+        partial: true,
+      });
+    },
+  );
+
+  it("counts both approved periods on the first punch, excluding gaps and drafts", () => {
+    const periods = [
+      { id: 1, startTime: "06:00", endTime: "09:00", approvedSchedule: true },
+      {
+        id: 2,
+        startTime: "16:00",
+        endTime: "23:00",
+        breakMinutes: 30,
+        approvedSchedule: true,
+      },
+      { id: 3, startTime: "23:00", endTime: "01:00", approvedSchedule: false },
+    ];
+    const input = week(
+      [{ in: "06:00", overrides: { periods } }],
+      Date.parse(timestamp(sunday, "06:05")),
+    );
+    expect(shiftWeek(input)).toMatchObject({
+      operational: { attendedDays: 1, scheduledDays: 1, creditedMinutes: 600 },
+      actualMinutes: 5,
+    });
+  });
+
+  it("does not treat a manual record, a rest day or a future punch as a worked day", () => {
+    const records = [
+      {
+        id: 1,
+        checkInTime: timestamp(sunday, "09:00"),
+        checkOutTime: timestamp(sunday, "12:00"),
+      },
+    ];
+    const input = week(
+      [
+        {
+          start: "09:00",
+          end: "12:00",
+          breakMinutes: 0,
+          overrides: { records },
+        },
+        { ...shift, rest: true },
+        { start: "15:00", end: "01:00", in: "15:30" },
+      ],
+      Date.parse(timestamp("2026-12-15", "15:20")),
+    );
+    expect(shiftWeek(input)).toMatchObject({
+      actualMinutes: 180,
+      operational: { attendedDays: 0, scheduledDays: 2, creditedMinutes: 0 },
+    });
+    expect(
+      shiftWeek({ ...input, policy: { ...input.policy, mode: "daily" } })
+        .operational,
+    ).toBeUndefined();
+  });
+});
 
 describe("read-only Shifts week based on the effective worker policy", () => {
   it("counts each paid break once, midnight spans and excludes all rest-day work", () => {

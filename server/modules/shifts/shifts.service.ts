@@ -368,7 +368,11 @@ export async function getShiftsBoard(
                   .map((item) => item.value)
               : [],
           }));
-        for (const period of periods)
+        for (const [index, period] of periods.entries()) {
+          // The schedule also identifies takeover backups when the policy
+          // read is still pending. Never count the standby hours twice.
+          if (allPeriods[index].takeoverBackup && period.attendance.isTakeoverBackup == null)
+            period.attendance.isTakeoverBackup = true;
           if (
             attendanceAllowed &&
             inDateScope &&
@@ -378,6 +382,7 @@ export async function getShiftsBoard(
             !linked.has(worker.employeeId)
           )
             period.attendance.issues.push("biometric_worker_unlinked");
+        }
         if (recordedDayStates.some((row) => row.status === "absent"))
           for (const period of periods) {
             if (

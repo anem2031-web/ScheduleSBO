@@ -2,8 +2,13 @@ import { and, eq, gte, lte, inArray } from "drizzle-orm";
 import { workPolicyReviews } from "../../../drizzle/schema";
 import { operationalDate } from "../../../shared/operational-day";
 import { getShiftBreakHistory } from "../../../shared/shift-break-history";
+import {
+  hasOperationalPunch,
+  isOperationalPeriod,
+} from "../../../shared/shifts";
 import type {
   ShiftDayView,
+  ShiftOperationalBalance,
   ShiftsBoardView,
   ShiftWeekView,
 } from "../../../shared/shifts";
@@ -69,18 +74,103 @@ type WeekInput = {
   now: number;
 };
 
+// Use the whole authorized week, before narrowing the visible cells by site.
+// A single movement covers the approved work date, never a second copy of a
+// period. No operational value is passed to settlement or stored as attendance.
+function operationalBalance(
+  { days, compensation, evaluations, sources, now, policy }: WeekInput,
+  today: string,
+): ShiftOperationalBalance {
+  let attendedDays = 0,
+    scheduledDays = 0,
+    reviewDays = 0;
+  let remainingScheduledMinutes = 0;
+  let partial =
+    days.length !== 7 ||
+    sources.biometric !== "ready" ||
+    !!sources.policyUnavailable;
+  const entries: Parameters<typeof settleWeek>[0] = [];
+  for (const day of days) {
+    const d = evaluations?.get(day.date);
+    const comp = compensation.has(day.date);
+    const calendar = d && settlementDay(d, true, comp, false);
+    if (comp || calendar?.leave || (!d && day.kind === "leave")) {
+      if (day.date <= today) {
+        if (!calendar?.card) partial = true;
+        else entries.push({ ...calendar, comp, worked: 0 });
+      }
+      continue;
+    }
+    if (day.kind !== "work" || calendar?.rest) continue;
+    const periods = day.periods.filter(isOperationalPeriod);
+    if (!periods.length) continue;
+    scheduledDays++;
+    const started = day.date <= today;
+    const punched =
+      started &&
+      (sources.biometric === "ready" || sources.biometric === "partial") &&
+      hasOperationalPunch(day, now);
+    let minutes = 0;
+    for (const p of periods) {
+      const { start, end } = shiftBounds(day.date, p);
+      const span = (end - start) / 60_000;
+      minutes += span;
+      if (!punched && end > now) remainingScheduledMinutes += span;
+    }
+    if (!started) continue;
+    if (
+      !d ||
+      day.biometricLinked === false ||
+      (calendar?.partial && !calendar.card)
+    )
+      partial = true;
+    if (!punched) continue;
+    attendedDays++;
+    entries.push({
+      card: calendar?.card ?? 0,
+      partial: calendar?.partial,
+      worked: minutes,
+    });
+    if (
+      day.unmatchedPunches ||
+      d?.result.unmatchedPunches ||
+      d?.officialAbsent ||
+      d?.result.missingAttendance ||
+      periods.some(
+        ({ attendance: a }) =>
+          a.status === "needs_review" ||
+          a.status === "incomplete" ||
+          a.status === "not_recorded" ||
+          a.status === "unavailable",
+      )
+    )
+      reviewDays++;
+  }
+  const total = settleWeek(entries, 0, policy.weeklyMinutes);
+  return {
+    attendedDays,
+    scheduledDays,
+    creditedMinutes: total.total,
+    remainingMinutes: total.deficit,
+    remainingScheduledMinutes,
+    reviewDays,
+    partial,
+  };
+}
+
 /** Weekly progress is informational. Only closed attendance contributes to settlements.
  * During a shift the board includes elapsed time up to the planned end as a live estimate. */
-export function shiftWeek({
-  workerId,
-  policy,
-  days,
-  compensation,
-  evaluations,
-  reviews,
-  sources,
-  now,
-}: WeekInput): ShiftWeekView {
+export function shiftWeek(input: WeekInput): ShiftWeekView {
+  const {
+    workerId,
+    policy,
+    days,
+    compensation,
+    evaluations,
+    reviews,
+    sources,
+    now,
+  } = input;
   const { mode, weeklyMinutes: targetMinutes } = policy;
   const today = operationalDate(now);
   const planned: Parameters<typeof settleWeek>[0] = [],
@@ -200,6 +290,7 @@ export function shiftWeek({
   return {
     mode,
     targetMinutes,
+    ...(mode === "weekly" && { operational: operationalBalance(input, today) }),
     plannedMinutes: estimated.attendance,
     plannedExtraMinutes:
       mode === "weekly" && completePlan ? estimated.extra : null,

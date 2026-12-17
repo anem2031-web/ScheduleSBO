@@ -201,6 +201,78 @@ describe("supervisor shift times", () => {
 });
 
 describe("supervisor attendance flags", () => {
+  it.each([
+    "check_out",
+    "break_in",
+    "break_out",
+    "overtime_in",
+    "overtime_out",
+  ] as const)(
+    "counts a lone %s on a workday without inventing a check-in",
+    (eventType) => {
+      const eventTimeUtc = stamp("17:30");
+      const p = {
+        ...shift({
+          status: "incomplete",
+          checkInUtc: null,
+          checkOutUtc: eventType === "check_out" ? eventTimeUtc : null,
+        }),
+        status: "confirmed",
+      };
+      const d = day({
+        periods: [p],
+        movements: [{ id: "a", eventType, eventTimeUtc }],
+      });
+      expect(facts(d, sources, now)).toMatchObject({
+        present: true,
+        review: true,
+        closed: false,
+        break: false,
+        late: false,
+      });
+      expect(latestPunchPair(d, now)).toEqual({ first: null, last: null });
+      expect(remainingShift(p, date, now)).toBeNull();
+    },
+  );
+
+  it("keeps partial evidence visible, skips unlinked or future punches and respects scope", () => {
+    const p = {
+      ...shift({ checkInUtc: null, status: "not_recorded" }),
+      status: "completed",
+    };
+    const d = day({
+      periods: [p],
+      recordedDayStates: [{ id: 1, status: "absent" }],
+      movements: [
+        { id: "b", eventType: "break_in", eventTimeUtc: stamp("17:45") },
+      ],
+    });
+    expect(facts(d, { ...sources, biometric: "partial" }, now)).toMatchObject({
+      present: true,
+      review: true,
+      absent: false,
+    });
+    expect(facts(d, sources, Date.parse(stamp("17:35"))).present).toBe(false);
+    expect(facts({ ...d, biometricLinked: false }, sources, now).present).toBe(
+      false,
+    );
+    expect(
+      facts(d, { ...sources, attendance: "restricted" }, now).present,
+    ).toBe(false);
+    expect(facts(d, { ...sources, biometric: "restricted" }, now).present).toBe(
+      false,
+    );
+    for (const kind of [
+      "weekly_rest",
+      "leave",
+      "unplanned",
+      "holiday",
+    ] as const)
+      expect(facts({ ...d, kind }, sources, now).present).toBe(false);
+    const draft = { ...d, periods: [{ ...p, status: "planned" }] };
+    expect(facts(draft, sources, now).present).toBe(false);
+  });
+
   it("estimates late arrival for open attendance only and respects a settled zero", () => {
     expect(facts(day(), sources, now)).toMatchObject({
       present: true,

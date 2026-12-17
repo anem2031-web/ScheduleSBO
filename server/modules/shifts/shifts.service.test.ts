@@ -107,6 +107,32 @@ function fixture() {
   };
 }
 describe("integrated Shifts read model", () => {
+  it("counts an overnight punch on its work date without crediting a standby period during policy fallback", async () => {
+    const { board, deps, read } = fixture();
+    Object.assign(board, {
+      evaluationInputs: {
+        effective: new Map([[7, {
+          overtime: new Map([[date, { weeklyMinutes: 3420, mode: "weekly" }]]),
+          compensated: new Set(),
+        }]]),
+      },
+    });
+    board.assignments[0].status = "confirmed";
+    board.assignments.push({
+      ...board.assignments[0], id: 2, startTime: "18:00", endTime: "01:00",
+      ...{takeoverBackup: true},
+    });
+    deps.biometric.mockResolvedValue({
+      state: "ready", linkedEmployeeIds: ["E7"],
+      items: [{id: "out", employeeId: "E7", eventType: "check_out",
+        eventTimeUtc: instant("00:30", "2026-11-30")}],
+    });
+    const result = await read();
+    expect(result.workers[0].weekly?.operational).toMatchObject({
+      attendedDays: 1, scheduledDays: 1, creditedMinutes: 570, remainingMinutes: 2850, partial: true,
+    });
+    expect(result.workers[0].days[1].movementCount).toBe(0);
+  });
   it("reuses authorized paging before evidence, uses scoped worker IDs and includes language names", async () => {
     const { deps, read } = fixture();
     const board = await read(undefined, { offset: 32, search: "عامل" });

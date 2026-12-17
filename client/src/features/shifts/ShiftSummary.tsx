@@ -4,7 +4,12 @@ import { Download, X } from "lucide-react";
 import { WorkerPhoto } from "@/components/workers/WorkerPhoto";
 import type { ShiftsWorkerView } from "@shared/shifts";
 import type { Language } from "@/lib/i18n";
-import { copyFor, type RosterActions, type WorkerActions } from "./ShiftRoster";
+import {
+  copyFor,
+  Progress,
+  type RosterActions,
+  type WorkerActions,
+} from "./ShiftRoster";
 import {
   balanceTime,
   plannedSpan,
@@ -280,13 +285,29 @@ export function WorkerSummary({
           </button>
         </div>
         <div className="sv-person-body">
+          {attendance && overtime && worker.weekly?.operational && (
+            <section className="sv-op-summary">
+              <Progress worker={worker} language={language} />
+              <p>
+                {t(
+                  "أول بصمة تُحتسب معها كل فترات اليوم المعتمدة مرة واحدة. يشمل الرصيد الإجازة المدفوعة والراحة التعويضية. تبقى ساعات الحضور والإضافي حسب البصمات والسياسات.",
+                  "One punch counts the full approved workday once. Paid leave and compensatory days count toward the target. Attendance and overtime still use actual punches and policies.",
+                  "پہلی پنچ سے دن کی تمام منظور شدہ شفٹیں ایک بار شمار ہوتی ہیں۔ تنخواہ سمیت چھٹی اور متبادل آرام بھی شامل ہیں۔ حاضری اور اوور ٹائم اصل پنچ اور پالیسی کے مطابق ہیں۔",
+                )}
+              </p>
+            </section>
+          )}
           {attendance && (
             <>
               <h3>
                 {overtime ? (
                   <>
-                    {t("رصيد الأسبوع", "Week balance", "ہفتہ وار ریکارڈ")} ·{" "}
-                    {mode} · {state}
+                    {t(
+                      "رصيد الحضور الفعلي",
+                      "Attendance balance",
+                      "حاضری کا ریکارڈ",
+                    )}{" "}
+                    · {mode} · {state}
                   </>
                 ) : (
                   t(

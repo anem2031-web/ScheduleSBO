@@ -1,5 +1,6 @@
 import { operationalClockMinutes } from "@shared/operational-day";
 import { getShiftBreakHistory } from "@shared/shift-break-history";
+import { hasOperationalPunch, isOperationalPeriod } from "@shared/shifts";
 import type {
   ShiftPeriodView,
   ShiftDayView,
@@ -19,25 +20,27 @@ export const balanceTime = (value?: number | null) => {
 };
 
 export function weekProgress(week?: ShiftWeekView) {
+  if (!week || week.mode === "daily" || week.targetMinutes <= 0) return null;
+  const op = week.operational;
+  const credited = op ? op.creditedMinutes : week.creditedMinutes;
   if (
-    !week ||
-    week.mode === "daily" ||
-    week.status === "unavailable" ||
-    week.targetMinutes <= 0 ||
-    week.creditedMinutes == null
+    credited == null ||
+    (op ? op.partial && !credited : week.status === "unavailable")
   )
     return null;
-  const percent = (100 * week.creditedMinutes) / week.targetMinutes;
+  const percent = (100 * credited) / week.targetMinutes;
+  const pending = op
+    ? op.partial || op.reviewDays > 0
+    : week.status === "partial";
   return {
     percent: Math.min(percent, 100),
-    tone:
-      week.status === "partial"
-        ? "partial"
-        : percent > 100
-          ? "over"
-          : percent >= 90 && percent < 100
-            ? "near"
-            : "normal",
+    tone: pending
+      ? "partial"
+      : percent > 100
+        ? "over"
+        : percent >= 90 && percent < 100
+          ? "near"
+          : "normal",
   };
 }
 
@@ -129,12 +132,21 @@ export function latestPunchPair(day: ShiftDayView, now: number) {
 export function facts(day: ShiftDayView, sources: Sources, now: number) {
   const observed = sources.attendance !== "restricted";
   const real = (value?: string | null) => !!value && Date.parse(value) <= now;
-  const present =
+  const checkedIn =
+    observed && day.periods.some((p) => real(p.attendance.checkInUtc));
+  // Any linked punch on an approved workday counts once for the roster.
+  // It is not an entry time or evidence that the worker is still on site.
+  const punched =
     observed &&
-    (day.periods.some((p) => real(p.attendance.checkInUtc)) ||
-      day.movements?.some(
-        (m) => m.eventType === "check_in" && real(m.eventTimeUtc),
-      ) === true);
+    (sources.biometric === "ready" || sources.biometric === "partial") &&
+    hasOperationalPunch(day, now);
+  const present =
+    checkedIn ||
+    (punched &&
+      ((day.kind === "work" && day.periods.some(isOperationalPeriod)) ||
+        day.movements?.some(
+          (m) => m.eventType === "check_in" && real(m.eventTimeUtc),
+        ) === true));
   const recordedAbsent =
     observed &&
     day.recordedDayStates?.some((r) => r.status === "absent") === true;
@@ -155,7 +167,7 @@ export function facts(day: ShiftDayView, sources: Sources, now: number) {
   const review =
     observed &&
     (day.unmatchedPunches > 0 ||
-      (present && recordedAbsent) ||
+      (present && (!checkedIn || recordedAbsent)) ||
       day.periods.some(
         (p) =>
           ["incomplete", "needs_review"].includes(p.attendance.status) ||
@@ -166,7 +178,7 @@ export function facts(day: ShiftDayView, sources: Sources, now: number) {
       pause?.status === "incomplete");
   const out = !!pause?.active;
   const closed =
-    present &&
+    checkedIn &&
     day.periods.some((p) => real(p.attendance.checkOutUtc)) &&
     !day.periods.some(
       (p) => real(p.attendance.checkInUtc) && !real(p.attendance.checkOutUtc),

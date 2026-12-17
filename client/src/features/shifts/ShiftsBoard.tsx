@@ -219,7 +219,7 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
 
   const labels = {
     all: t("كل العمال", "All workers", "تمام ملازمین"),
-    present: t("حاضر", "Present", "حاضر"),
+    present: t("سجّل حضورًا", "Attendance logged", "حاضری درج"),
     late: t("متأخر", "Late", "تاخیر"),
     absent: t("غائب", "Absent", "غیر حاضر"),
     break: t("في استراحة", "On break", "وقفے پر"),

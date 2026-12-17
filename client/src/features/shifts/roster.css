@@ -557,6 +557,43 @@ html:root .executive-page .sv-head h1 {
 .sv-balance:is(.near, .partial, .over) strong {
   color: #8d4513;
 }
+.sv-operational > span:first-child,
+.sv-op-values {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1px 5px;
+}
+.sv-op-values {
+  margin-top: 4px;
+}
+.sv-op-values > *,
+.sv-operational bdi {
+  white-space: nowrap;
+}
+.sv-op-more,
+.sv-op-review {
+  display: block;
+}
+.sv-op-review {
+  color: #8d4513;
+  font-weight: 700;
+}
+.sv-op-summary {
+  background: #fff8d9;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+.sv-op-summary .sv-balance {
+  font-size: 13px;
+}
+.sv-op-summary p {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.65;
+}
 .sv-track {
   display: flex;
   overflow: hidden;

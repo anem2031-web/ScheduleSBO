@@ -17,6 +17,7 @@ export interface ShiftAttendanceView {
   issues: string[];
   /** References to observed source movements/records, limited to the authorized worker. */
   eventIds?: string[];
+  excluded?: boolean;
   isTakeoverBackup?: boolean;
   takeoverState?: null | "awaiting_morning_checkout" | "released_with_remaining" | "cancel_recommended";
   regularQuotaMinutes?: number;
@@ -88,10 +89,37 @@ export interface ShiftDayView {
   recordedDayStates?: { id: number; status: "absent" | "excused" }[];
 }
 
+export function isOperationalPeriod(period: ShiftPeriodView): boolean {
+  return (
+    (period.status === "confirmed" || period.status === "completed") &&
+    !period.attendance.excluded &&
+    !period.attendance.isTakeoverBackup
+  );
+}
+
+/** Movements are already attributed to a single Riyadh work date by the board. */
+export function hasOperationalPunch(day: ShiftDayView, now: number): boolean {
+  return day.biometricLinked !== false &&
+    !!day.movements?.some((m) => Date.parse(m.eventTimeUtc) <= now);
+}
+
+/** Schedule progress only. These hours are never attendance or overtime evidence. */
+export interface ShiftOperationalBalance {
+  attendedDays: number;
+  scheduledDays: number;
+  creditedMinutes: number;
+  remainingMinutes: number;
+  remainingScheduledMinutes: number;
+  reviewDays: number;
+  /** The source scan or the policy evaluation is still incomplete. */
+  partial: boolean;
+}
+
 /** A read-only snapshot. Minutes include paid breaks once, never rest-day work. */
 export interface ShiftWeekView {
   mode: "daily" | "weekly";
   targetMinutes: number;
+  operational?: ShiftOperationalBalance;
   /** Scheduled ordinary time. Leave and compensatory credits are separate. */
   plannedMinutes: number;
   plannedExtraMinutes: number | null;

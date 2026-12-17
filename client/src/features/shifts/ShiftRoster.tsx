@@ -65,7 +65,73 @@ export function Progress({
 }: Pick<WorkerActions, "language"> & { worker: ShiftsWorkerView }) {
   const t = copyFor(language),
     wk = worker.weekly,
+    op = wk?.operational,
     x = weekProgress(wk);
+  if (wk?.mode === "weekly" && op) {
+    if (!op.scheduledDays && !op.creditedMinutes)
+      return (
+        <small>
+          {t("لا يوجد دوام معتمد", "No approved shifts", "منظور شدہ شفٹ نہیں")}
+        </small>
+      );
+    if (!x)
+      return (
+        <small>
+          {t("هدف الأسبوع", "Week target", "ہفتے کا ہدف")}{" "}
+          <bdi dir="ltr">{balanceTime(wk.targetMinutes)}</bdi> ·{" "}
+          {t("بانتظار بيانات الحضور", "Awaiting attendance", "حاضری کا انتظار")}
+        </small>
+      );
+    return (
+      <span className={"sv-balance sv-operational " + x.tone}>
+        <span>
+          <span>{t("حسب الجدول", "Schedule", "شیڈول")}</span>
+          <bdi dir="ltr">
+            <b>{balanceTime(op.creditedMinutes)}</b> /{" "}
+            {balanceTime(wk.targetMinutes)}
+          </bdi>
+        </span>
+        <span className="sv-track">
+          <span style={{ width: x.percent + "%" }} />
+        </span>
+        <span className="sv-op-values">
+          {op.scheduledDays > 0 && (
+            <span>
+              {t("حضر", "Days", "حاضری")}{" "}
+              <bdi dir="ltr">
+                {op.attendedDays} / {op.scheduledDays}
+              </bdi>
+            </span>
+          )}
+          <strong>
+            {t("باقي الهدف", "To target", "ہدف تک باقی")}{" "}
+            <bdi dir="ltr">{balanceTime(op.remainingMinutes)}</bdi>
+          </strong>
+        </span>
+        {op.remainingScheduledMinutes !== op.remainingMinutes && (
+          <span className="sv-op-more">
+            {t("باقي الجدول", "Shifts left", "شیڈول میں باقی")}{" "}
+            <bdi dir="ltr">{balanceTime(op.remainingScheduledMinutes)}</bdi>
+          </span>
+        )}
+        {op.partial && (
+          <span className="sv-op-review">
+            {t(
+              "تقديري · جارٍ التحقق",
+              "Estimate · checking",
+              "تخمینہ · جانچ جاری",
+            )}
+          </span>
+        )}
+        {op.reviewDays > 0 && (
+          <span className="sv-op-review">
+            {t("أيام للمراجعة", "Days to review", "جائزے کے دن")} ·{" "}
+            {op.reviewDays}
+          </span>
+        )}
+      </span>
+    );
+  }
   if (wk?.mode === "weekly" && !x)
     return (
       <small>
@@ -419,7 +485,7 @@ export function ShiftCell({
             <span className="bad">{t("غياب مسجل", "Absent", "غیر حاضر")}</span>
           )}
           {dayFacts.review && (
-            <span className="warn">{t("للمراجعة", "Review", "جائزہ")}</span>
+            <span className="warn">{reviewLabel(dayFacts.present, t)}</span>
           )}
           {dayFacts.late && (
             <span className="warn">{t("متأخر", "Late", "تاخیر")}</span>
@@ -444,6 +510,12 @@ export function ShiftCell({
       )}
     </div>
   );
+}
+
+function reviewLabel(present: boolean, t: ReturnType<typeof copyFor>) {
+  return present
+    ? t("حضر · مراجعة", "Review punch", "حاضری · جائزہ")
+    : t("للمراجعة", "Review", "جائزہ");
 }
 
 export function ShiftRoster({
@@ -511,7 +583,7 @@ export function ShiftRoster({
             const state = current.break
               ? t("في استراحة", "On break", "وقفے پر")
               : current.review
-                ? t("للمراجعة", "Review", "جائزہ")
+                ? reviewLabel(current.present, t)
                 : current.absent
                   ? t("غائب", "Absent", "غیر حاضر")
                   : current.closed
@@ -569,7 +641,11 @@ export function ShiftRoster({
             <thead>
               <tr>
                 <th>
-                  {t("العامل · رصيد الأسبوع", "Worker · Week", "ملازم · ہفتہ")}
+                  {t(
+                    "العامل · تقدم الجدول",
+                    "Worker · Schedule",
+                    "ملازم · شیڈول",
+                  )}
                   {editHint}
                 </th>
                 {dates.map((d) => (
