@@ -636,15 +636,16 @@ describe("server-paged destination-aware weekly roster", () => {
     ).toHaveLength(1);
   });
   it("loads settings for the full Shifts page in one query and skips history for an empty page", async () => {
-    const records = fixture(Array.from({ length: 32 }, (_, i) => ({
+    const records = fixture(Array.from({ length: 15 }, (_, i) => ({
       ...row,
       worker: { ...row.worker, id: i + 1 },
     })));
     const board = await getOperationalShiftsPage({ id: 1, role: "admin" }, week);
-    expect(board.workers).toHaveLength(32);
+    expect(board.limit).toBe(15);
+    expect(board.workers).toHaveLength(15);
     const history = records.filter(r => r.table === "worker_policy_hours");
     expect(history).toHaveLength(1);
-    expect(compile(history[0].condition!).params).toContain(32);
+    expect(compile(history[0].condition!).params).toContain(15);
     const empty = fixture([]);
     await getOperationalShiftsPage({ id: 1, role: "admin" }, week);
     expect(empty.some(r => r.table === "worker_policy_hours")).toBe(false);

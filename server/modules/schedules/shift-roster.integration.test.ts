@@ -1,0 +1,171 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import * as s from "../../../drizzle/schema";
+import { fixtureDb } from "../../shared/isolated-qa";
+import { getOperationalShiftsPage } from "./weekly-board-page.service";
+
+let fx: Awaited<ReturnType<typeof fixtureDb>>;
+vi.mock("../../shared/db", () => ({ getDb: async () => fx.db }));
+
+describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
+  "Shifts roster ordering on isolated MySQL",
+  () => {
+    const actor = { id: 2200, role: "supervisor" as const };
+    const week = "2031-01-05";
+    const effectiveFrom = new Date(week);
+    // The two identical Arabic names straddle the page boundary.
+    const staff = [
+      "بدر",
+      "تامر",
+      "ثامر",
+      "جمال",
+      "حاتم",
+      "خالد",
+      "داود",
+      "رامي",
+      "زيد",
+      "سامي",
+      "شريف",
+      "صلاح",
+      "صلاح",
+      "عمر",
+    ].map((nameAr, i) => ({
+      id: 2210 + i,
+      nameAr,
+      nameEn: "Crew " + (99 - i),
+      departmentId: 2201,
+    }));
+    const team = [
+      ...staff,
+      { id: 2231, nameAr: "مروان", nameEn: "Marwan", departmentId: 2200 },
+      { id: 2232, nameAr: "سليم", nameEn: "Salim", departmentId: 2200 },
+      {
+        id: 2233,
+        nameAr: "وليد",
+        nameEn: "Walid",
+        departmentId: 2200,
+        userId: actor.id,
+      },
+    ];
+
+    beforeAll(async () => {
+      fx = await fixtureDb();
+      const { db } = fx;
+      await db
+        .insert(s.users)
+        .values({ ...actor, openId: "QA2200", name: "وليد" });
+      await db.insert(s.departments).values([
+        { id: 2200, code: "QA2200", nameAr: "إدارة المطاعم" },
+        { id: 2201, code: "QA2201", nameAr: "المطبخ" },
+      ]);
+      await db.insert(s.jobTitles).values([
+        { id: 2200, code: "QA2200", titleAr: "عامل مطعم", effectiveFrom },
+        { id: 2204, code: "QA2204", titleAr: "إداري مطاعم", effectiveFrom },
+        { id: 2205, code: "QA2205", titleAr: "الشيف التنفيذي", effectiveFrom },
+      ]);
+      await db.insert(s.workers).values(
+        team.map((worker) => ({
+          ...worker,
+          employeeId: "QA" + worker.id,
+          jobTitleId:
+            worker.id === 2232
+              ? 2205
+              : worker.departmentId === 2200
+                ? 2204
+                : 2200,
+        })),
+      );
+      await db.insert(s.supervisorAssignments).values(
+        team.map(({ id }) => ({
+          supervisorId: actor.id,
+          workerId: id,
+          effectiveFrom,
+        })),
+      );
+    });
+    afterAll(async () => {
+      await fx?.pool.end();
+    });
+
+    const ids = staff.map((worker) => worker.id);
+    it.each([
+      { language: "ar" as const, expected: [2233, 2232, 2231, ...ids] },
+      {
+        language: "en" as const,
+        expected: [2233, 2231, 2232, ...ids.slice().reverse()],
+      },
+    ])(
+      "orders the whole authorized team before paging in $language",
+      async ({ language, expected }) => {
+        const first = await getOperationalShiftsPage(actor, week, { language });
+        const second = await getOperationalShiftsPage(actor, week, {
+          language,
+          offset: 15,
+        });
+        expect(first).toMatchObject({ limit: 15, offset: 0, totalWorkers: 17 });
+        expect(second).toMatchObject({
+          limit: 15,
+          offset: 15,
+          totalWorkers: 17,
+        });
+        expect(first.workers.map((w) => w.id)).toEqual(expected.slice(0, 15));
+        expect(second.workers.map((w) => w.id)).toEqual(expected.slice(15));
+        expect(
+          first.workers.filter((w) => w.rosterSupervisor).map((w) => w.id),
+        ).toEqual([2233]);
+        expect(first.workers[0].jobTitleName).toBe("إداري مطاعم");
+        expect(first.workers.find((w) => w.id === 2232)?.jobTitleName).toBe(
+          "الشيف التنفيذي",
+        );
+      },
+    );
+    it("keeps a self-supervising manager first on a legacy card without a linked account", async () => {
+      await fx.db
+        .update(s.workers)
+        .set({ userId: null })
+        .where(eq(s.workers.id, 2233));
+      const page = await getOperationalShiftsPage(actor, week, {
+        search: "QA223",
+      });
+      expect(page.workers.map((w) => w.id)).toEqual([2233, 2232, 2231]);
+      expect(page.workers.map((w) => w.rosterSupervisor)).toEqual([
+        true,
+        false,
+        false,
+      ]);
+    });
+    it("recognizes explicit titles outside the management department and falls back to untranslated names", async () => {
+      const { db } = fx;
+      await db.insert(s.jobTitles).values([
+        { id: 2201, code: "QA2201", titleAr: "مدير فرع", effectiveFrom },
+        { id: 2202, code: "QA2202", titleAr: "مساعد مدير", effectiveFrom },
+        { id: 2203, code: "QA2203", titleAr: "مساعد طاهٍ", effectiveFrom },
+      ]);
+      const members = [
+        { id: 2240, nameAr: "باسم", nameEn: " ", jobTitleId: 2203 },
+        { id: 2241, nameAr: "عادل", nameEn: "Adam", jobTitleId: 2200 },
+        { id: 2242, nameAr: "سامي", nameEn: "Sam", jobTitleId: 2202 },
+        { id: 2243, nameAr: "زياد", nameEn: "Ziad", jobTitleId: 2201 },
+      ];
+      await db.insert(s.workers).values(
+        members.map((worker) => ({
+          ...worker,
+          employeeId: "QA" + worker.id,
+          departmentId: 2201,
+        })),
+      );
+      await db.insert(s.supervisorAssignments).values(
+        members.map(({ id }) => ({
+          supervisorId: actor.id,
+          workerId: id,
+          effectiveFrom,
+        })),
+      );
+      const page = await getOperationalShiftsPage(actor, week, {
+        language: "en",
+        search: "QA224",
+      });
+      expect(page.workers.map((w) => w.id)).toEqual([2243, 2242, 2241, 2240]);
+    });
+  },
+);

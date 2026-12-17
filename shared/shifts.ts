@@ -113,6 +113,8 @@ export interface ShiftsWorkerView {
   name: string;
   nameEn?: string | null;
   nameUr?: string | null;
+  /** For display only. Edit access still comes from the signed-in account. */
+  rosterSupervisor?: boolean;
   departmentName: string;
   jobTitleName: string;
   requiredDailyMinutes: number | null;
@@ -122,8 +124,11 @@ export interface ShiftsWorkerView {
   days: ShiftDayView[];
 }
 
+export const SHIFTS_PAGE_SIZE = 15;
+
 export interface ShiftsBoardInput {
   weekStart: string;
+  language?: "ar" | "en" | "ur";
   center?: string;
   locationId?: number;
   departmentId?: number;

@@ -23,6 +23,7 @@ import {
   shiftText,
   shiftTimeLabel,
   shiftWorkerName,
+  shiftWorkerTitle,
 } from "./shifts-format";
 
 export type ShiftSelection = {
@@ -178,7 +179,7 @@ export function ShiftDetails({
         <div className="min-w-0 flex-1">
           <h2 id="shift-detail-title">{workerName}</h2>
           <p>
-            {worker.employeeId} ·{" "}
+            {worker.employeeId} · {shiftWorkerTitle(worker, language)} ·{" "}
             {shiftDateLabel(day.date, language, {
               weekday: "long",
               year: "numeric",
@@ -383,7 +384,7 @@ export function ShiftDetails({
               {period.jobTitleName && (
                 <div>
                   <dt>
-                    {text("المهمة / الوظيفة", "Task / job", "کام / عہدہ")}
+                    {text("مهمة الفترة المسجّلة", "Scheduled task", "شفٹ کا مقررہ کام")}
                   </dt>
                   <dd>{period.jobTitleName}</dd>
                 </div>

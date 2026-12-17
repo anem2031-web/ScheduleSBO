@@ -27,6 +27,7 @@ import {
   shiftTimeLabel,
   shiftAttendanceLabel,
   shiftWorkerName,
+  shiftWorkerTitle,
   shiftDayLabel,
   shiftTone,
   shiftDateLabel,
@@ -133,7 +134,7 @@ export function WorkerButton({
       <span>
         <strong>{name}</strong>
         <small>
-          {worker.employeeId} · {worker.jobTitleName || worker.departmentName}
+          {worker.employeeId} · {shiftWorkerTitle(worker, language)}
         </small>
       </span>
     </span>

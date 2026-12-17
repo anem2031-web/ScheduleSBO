@@ -20,6 +20,18 @@ export const shiftWorkerName = (worker: ShiftsWorkerView, language: Language) =>
     language,
   );
 
+export function shiftWorkerTitle(
+  worker: Pick<ShiftsWorkerView, "jobTitleName" | "departmentName" | "rosterSupervisor">,
+  language: Language,
+) {
+  const title = worker.jobTitleName || worker.departmentName;
+  if (!worker.rosterSupervisor || /مشرف|supervisor|سپروائزر/i.test(title))
+    return title;
+  return [title, shiftText(language, "مشرف", "Supervisor", "سپروائزر")]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function shiftDateLabel(
   date: string,
   language: Language,

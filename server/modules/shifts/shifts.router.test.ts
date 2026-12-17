@@ -33,8 +33,9 @@ describe("Shifts read endpoint", () => {
       center: "1",
       locationId: 11,
       departmentId: 5,
-      offset: 32,
-      limit: 32,
+      language: "en" as const,
+      offset: 15,
+      limit: 15,
     };
     await caller(actor).board(input);
     expect(mocks.board).toHaveBeenCalledWith(actor, input);
@@ -42,6 +43,7 @@ describe("Shifts read endpoint", () => {
       { weekStart: "2026-11-30" },
       { weekStart: "2026-02-30" },
       { weekStart: "2026-11-29", workerIds: [99] },
+      { weekStart: "2026-11-29", language: "invalid" },
       { weekStart: "2026-11-29", locationId: -1 },
       { weekStart: "2026-11-29", limit: 101 },
       { weekStart: "2026-11-29", offset: -1 },

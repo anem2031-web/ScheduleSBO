@@ -59,6 +59,8 @@ import {
 import { operationalDate } from "../../../shared/operational-day";
 import { deriveMorningTakeover } from "../../../shared/work-policy";
 import { policyCalendarRest } from "../../../shared/policy-scheduling";
+import { SHIFTS_PAGE_SIZE } from "../../../shared/shifts";
+import { shiftRosterOrder, type RosterLanguage } from "./shift-roster-order";
 
 type Actor = Pick<
   rbac.AuthorizedUser,
@@ -350,9 +352,15 @@ export async function getWeeklyBoardPage(
 export async function getOperationalShiftsPage(
   actor: Actor,
   weekStart: string,
-  input: WeeklyBoardPageInput = {},
+  input: WeeklyBoardPageInput & { language?: RosterLanguage } = {},
 ) {
-  return loadWeeklyBoard(actor, weekStart, input, false, true);
+  return loadWeeklyBoard(
+    actor,
+    weekStart,
+    { ...input, limit: input.limit ?? SHIFTS_PAGE_SIZE },
+    false,
+    input.language ?? "ar",
+  );
 }
 /** Legacy full-board read shares exactly the paged board's scope and destination resolution. */
 export async function getWeeklyBoardComplete(actor: Actor, weekStart: string) {
@@ -388,8 +396,9 @@ async function loadWeeklyBoard(
   weekStart: string,
   input: WeeklyBoardPageInput,
   exporting: boolean,
-  operational = false,
+  rosterLanguage?: RosterLanguage,
 ) {
+  const operational = rosterLanguage !== undefined;
   if (!rbac.hasPermission(actor, rbac.SCHEDULE_READ))
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -444,11 +453,13 @@ async function loadWeeklyBoard(
       !exporting && actor.role === "supervisor",
     ),
   );
-  const workerQuery = db
+  const roster = rosterLanguage && shiftRosterOrder(rosterLanguage, weekStart, weekEnd);
+  const scopedWorkers = db
     .select({
       worker: workers,
       settings: workerScheduleSettings,
       departmentName: departments.nameAr,
+      ...(roster && { leadsTeam: roster.leadsTeam }),
     })
     .from(workers)
     .leftJoin(
@@ -456,16 +467,21 @@ async function loadWeeklyBoard(
       eq(workerScheduleSettings.workerId, workers.id),
     )
     .leftJoin(departments, eq(departments.id, workers.departmentId))
-    .leftJoin(locations, eq(locations.id, workers.locationId))
     .where(filteredScope)
-    .orderBy(
-      workerScheduleSettings.branch,
-      locations.nameAr,
-      departments.nameAr,
-      workers.nameAr,
-      workers.id,
-    )
     .$dynamic();
+  const workerQuery = roster
+    ? scopedWorkers
+        .leftJoin(jobTitles, eq(jobTitles.id, workers.jobTitleId))
+        .orderBy(...roster.order)
+    : scopedWorkers
+        .leftJoin(locations, eq(locations.id, workers.locationId))
+        .orderBy(
+          workerScheduleSettings.branch,
+          locations.nameAr,
+          departments.nameAr,
+          workers.nameAr,
+          workers.id,
+        );
   const [selectedWorkers, totals, centerRows, supervisors, periods] =
     await Promise.all([
       exporting
@@ -788,7 +804,7 @@ async function loadWeeklyBoard(
     ).sort((a, b) => a.localeCompare(b, "ar")),
     destinations: authorizedDestinations(actor, catalog),
     supervisors,
-    workers: selectedWorkers.map(({ worker, settings, departmentName }) => {
+    workers: selectedWorkers.map(({ worker, settings, departmentName, leadsTeam }) => {
       const center = orgBranches.find((item) =>
         centerKeys(item).includes(settings?.branch ?? ""),
       );
@@ -813,7 +829,7 @@ async function loadWeeklyBoard(
         employeeId: worker.employeeId,
         name: worker.nameAr,
         ...(operational
-          ? { nameEn: worker.nameEn, nameUr: worker.nameUr }
+          ? { nameEn: worker.nameEn, nameUr: worker.nameUr, rosterSupervisor: leadsTeam === 1 }
           : {}),
         departmentId: worker.departmentId,
         departmentName: departmentName ?? "قسم غير محدد",

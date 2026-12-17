@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Link, useSearch } from "wouter";
@@ -33,7 +34,11 @@ import { workspaceEntry } from "@/lib/workspace-entry";
 import { shiftEditTarget, type ShiftAccess } from "./shift-access";
 import { operationalDate } from "@shared/operational-day";
 import { addCalendarDays, sundayOf } from "@shared/weekly-schedule";
-import type { ShiftsBoardView, ShiftsWorkerView } from "@shared/shifts";
+import {
+  SHIFTS_PAGE_SIZE,
+  type ShiftsBoardView,
+  type ShiftsWorkerView,
+} from "@shared/shifts";
 import { ShiftRoster, copyFor, type RosterActions } from "./ShiftRoster";
 import { ShiftReport, WorkerSummary } from "./ShiftSummary";
 import {
@@ -108,8 +113,7 @@ type Pane =
 
 export function ShiftsBoard({ access }: { access: ShiftAccess }) {
   const { edit, supervisor } = access;
-  // Keep the bounded page sizes for team and organization-wide biometric reads.
-  const limit = supervisor ? 100 : 32;
+  const limit = SHIFTS_PAGE_SIZE;
   const { user } = useAuth();
   const { language } = useLanguage(),
     t = copyFor(language);
@@ -141,7 +145,13 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
   const [detailed, setDetailed] = useState(false);
   const [search, setSearch] = useState("");
   const [term, setTerm] = useState("");
-  const [offset, setOffset] = useState(0);
+  const boardRef = useRef<HTMLElement>(null);
+  const [page, setPage] = useState({ language, offset: 0 });
+  const offset = page.language === language ? page.offset : 0;
+  const setOffset = useCallback(
+    (offset: number) => setPage({ language, offset }),
+    [language],
+  );
   const [filters, setFilters] = useState(reset);
   const [showFilters, setShowFilters] = useState(false);
   const [category, setCategory] = useState<SummaryFilter>("all");
@@ -158,12 +168,16 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
     setProfile(null);
   }, []);
   useEffect(() => {
+    if (page.language !== language) setOffset(0);
+  }, [language, page.language, setOffset]);
+  useEffect(() => {
+    if (search.trim() === term) return;
     const timer = window.setTimeout(() => {
       setTerm(search.trim());
       setOffset(0);
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [search]);
+  }, [search, term, setOffset]);
   useEffect(() => {
     setCategory("all");
     close();
@@ -171,6 +185,7 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
   }, [route, close]);
   const input = {
     weekStart,
+    language,
     offset,
     limit,
     search: term || undefined,
@@ -193,7 +208,7 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
     if (!data) return;
     setCatalog(data.filters);
     if (offset && offset >= data.totalWorkers) setOffset(0);
-  }, [data, offset]);
+  }, [data, offset, setOffset]);
   const tasks = useSupervisorTasks(
     supervisor && !pane && (!reports || !!profile || !!selection),
     weekStart,
@@ -234,7 +249,7 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
       ? rosterTotals(workers, daily ? date : undefined)
       : undefined;
   const rowEditing = edit && !reports && (!pane || !!lockedDay);
-  const { editWorkerId, toggleWorker } = useShiftEditRow({
+  const { editWorkerId, toggleWorker, clear } = useShiftEditRow({
     userId: user?.id,
     weekStart,
     enabled: rowEditing,
@@ -256,6 +271,12 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
     if (sundayOf(value ?? today) !== weekStart) setOffset(0);
     close();
     setPicked(value);
+  };
+  const changePage = (start: number) => {
+    close();
+    clear();
+    setOffset(start);
+    boardRef.current?.scrollIntoView({ block: "start" });
   };
   const filter = (key: keyof typeof filters, value: string) => {
     setFilters((prev) => ({
@@ -475,11 +496,17 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
         )}
         {data && data.totalWorkers > limit && (
           <p className="sv-note">
-            {t(
-              "الأعداد والتصفية والتصدير تخص الصفحة المعروضة فقط.",
-              "Counts, filters and export cover the current page only.",
-              "اعداد، فلٹر اور برآمد صرف اسی صفحے کے لیے ہیں۔",
-            )}
+            {reports
+              ? t(
+                  "التصدير يشمل الصفحة الحالية فقط.",
+                  "Export covers only this page.",
+                  "صرف موجودہ صفحہ برآمد ہوگا۔",
+                )
+              : t(
+                  "الأعداد وتصفية الحالة والفترة تخص الصفحة الحالية. البحث بالاسم أو الرقم يشمل جميع الصفحات.",
+                  "Counts, status and shift filters apply to this page. Search by name or ID covers all pages.",
+                  "اعداد، حالت اور شفٹ کے فلٹر اسی صفحے کے لیے ہیں۔ نام یا نمبر سے تلاش تمام صفحات پر ہوتی ہے۔",
+                )}
           </p>
         )}
         {!reports && (
@@ -551,7 +578,7 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
             )}
           </p>
         )}
-        <section className="sv-board">
+        <section className="sv-board" ref={boardRef}>
           <div className="sv-control">
             <div className="sv-period">
               <button
@@ -777,6 +804,7 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
             />
           ) : (
             <ShiftRoster
+              key={offset}
               workers={workers}
               actions={actions}
               dates={dates}
@@ -815,18 +843,18 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
               <button
                 className="sv-btn"
                 disabled={!offset}
-                onClick={() => setOffset(offset - limit)}
+                onClick={() => changePage(offset - limit)}
               >
                 {t("السابق", "Previous", "پچھلا")}
               </button>
-              <bdi>
+              <bdi dir="ltr" aria-live="polite">
                 {1 + offset} – {offset + data.workers.length} /{" "}
                 {data.totalWorkers}
               </bdi>
               <button
                 className="sv-btn"
                 disabled={offset + limit >= data.totalWorkers}
-                onClick={() => setOffset(offset + limit)}
+                onClick={() => changePage(offset + limit)}
               >
                 {t("التالي", "Next", "اگلا")}
               </button>

@@ -13,6 +13,7 @@ export const shiftsBoardInput = z
         (value) => isCalendarDate(value) && sundayOf(value) === value,
         "اختر أسبوعًا يبدأ يوم الأحد",
       ),
+    language: z.enum(["ar", "en", "ur"]).optional(),
     center: z.string().trim().max(255).optional(),
     locationId: z.number().int().positive().optional(),
     departmentId: z.number().int().positive().optional(),

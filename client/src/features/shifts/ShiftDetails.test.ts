@@ -2,6 +2,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { ShiftDetails } from "./ShiftDetails";
+import { shiftWorkerTitle } from "./shifts-format";
 import type { ShiftPeriodView } from "@shared/shifts";
 
 const { query } = vi.hoisted(() => ({
@@ -125,6 +126,14 @@ function render(
     }),
   );
 }
+
+it("keeps the job title separate from supervision and shows the role only once", () => {
+  const admin = { jobTitleName: "إداري مطاعم", departmentName: "إدارة المطاعم" };
+  const lead = { ...admin, rosterSupervisor: true };
+  expect(shiftWorkerTitle(admin, "ar")).toBe("إداري مطاعم");
+  expect(shiftWorkerTitle(lead, "ar")).toBe("إداري مطاعم · مشرف");
+  expect(shiftWorkerTitle({ ...lead, jobTitleName: "مشرف مطاعم" }, "ar")).toBe("مشرف مطاعم");
+});
 
 it("shows the full overnight span including the paid break in either role", () => {
   for (const supervisorId of [undefined, 20]) {

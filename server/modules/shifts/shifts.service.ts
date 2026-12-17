@@ -470,6 +470,7 @@ export async function getShiftsBoard(
         name: worker.name,
         nameEn: worker.nameEn,
         nameUr: worker.nameUr,
+        rosterSupervisor: worker.rosterSupervisor,
         departmentName: worker.departmentName,
         jobTitleName: worker.jobTitleName,
         requiredDailyMinutes: worker.requiredDailyMinutes,

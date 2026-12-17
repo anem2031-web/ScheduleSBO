@@ -13,6 +13,7 @@ import {
 } from "./roster-model";
 import {
   shiftWorkerName,
+  shiftWorkerTitle,
   shiftDateLabel,
   shiftDayLabel,
 } from "./shifts-format";
@@ -266,7 +267,7 @@ export function WorkerSummary({
           <div className="min-w-0 flex-1">
             <h2 id="sv-person-title">{shiftWorkerName(worker, language)}</h2>
             <small>
-              {worker.employeeId} · {worker.jobTitleName} ·{" "}
+              {worker.employeeId} · {shiftWorkerTitle(worker, language)} ·{" "}
               {worker.departmentName}
             </small>
           </div>
