@@ -83,4 +83,47 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")("Single-shift save on isola
     await expect(save(evening, snapshot)).rejects.toMatchObject({ code: "CONFLICT" });
     expect(await rows()).toEqual(after);
   });
+
+  it("atomically edits separate days, preserving each sibling and rejecting stale or conflicting fills", async () => {
+    const admin = { id: 942, role: "admin" as const };
+    await fx.db.insert(s.users).values({ ...admin, openId: "qa942" });
+    const dates = ["2031-01-08", "2031-01-09"];
+    const selected = async () => (await rows()).filter(a =>
+      dates.includes(a.workDate.toISOString().slice(0, 10)));
+    const quick = { weekStart, quickEdit: true, supervisorId: supervisor.id };
+    const add = (day: string, startTime: string, endTime: string) => ({
+      workerId, workDate: day, targetPeriodId: null,
+      expectedPeriods: shiftDaySnapshot([]), intervals: [{ ...destination, startTime, endTime }],
+    });
+    const first = dates.map(d => add(d, "07:00", "11:00"));
+    const original = (await rows()).find(a => a.id === morning)!;
+    const quickSource = { workDate, period: shiftDaySnapshot([original])[0] };
+    await expect(saveWeeklyCells(admin, { ...quick, quickSource, changes: first })).resolves.toMatchObject({ savedCells: 2 });
+    const mornings = await selected();
+    const second = dates.map((day, i) => ({
+      ...add(day, "16:00", "00:30"),
+      expectedPeriods: shiftDaySnapshot([mornings[i]]),
+    }));
+    const overlap = { ...second[1], intervals: [{ ...destination, startTime: "10:00", endTime: "15:00" }] };
+    for (const invalid of [first[1], overlap]) {
+      await expect(saveWeeklyCells(admin, { ...quick, changes: [second[0], invalid] }))
+        .rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await selected()).toEqual(mornings);
+    }
+    await expect(saveWeeklyCells(admin, { ...quick, changes: second })).resolves.toMatchObject({ savedCells: 2 });
+    const split = await selected();
+    expect(split.slice(0, 2)).toEqual(mornings);
+    const edits = dates.map((day, i) => ({
+      ...add(day, "16:00", "00:45"),
+      targetPeriodId: split[i + 2].id,
+      expectedPeriods: shiftDaySnapshot([mornings[i], split[i + 2]]),
+    }));
+    await expect(saveWeeklyCells(admin, { ...quick, changes: edits, reason: "تعديل وقت الانصراف" }))
+      .resolves.toMatchObject({ savedCells: 2 });
+    const after = await selected();
+    expect(after.slice(0, 2)).toEqual(mornings);
+    expect(after.slice(2).map(a => a.endTime)).toEqual(["00:45:00", "00:45:00"]);
+    expect(after.slice(2).every(a => a.crossesMidnight && a.plannedMinutes === 525)).toBe(true);
+    expect((await rows()).find(a => a.id === morning)).toEqual(original);
+  });
 });

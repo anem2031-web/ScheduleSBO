@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { Link, useSearch } from "wouter";
+import { toast } from "sonner";
 import {
   CalendarPlus,
   CalendarDays,
@@ -63,8 +64,17 @@ import {
 import { ShiftDetails, type ShiftSelection } from "./ShiftDetails";
 import { ShiftBreaks } from "./ShiftBreaks";
 import { useShiftEditRow } from "./useShiftEditRow";
+import { useShiftDrag } from "./useShiftDrag";
+import { ShiftQuickEdit } from "./ShiftQuickEdit";
+import {
+  canCopyFrom,
+  quickTimeAllowed,
+  type QuickRequest,
+  type QuickSession,
+} from "./quick-shift-model";
 import "./shifts.css";
 import "./roster.css";
+import "./quick-shift.css";
 
 const Planner = lazy(() =>
   import("@/components/schedules/WeeklyBoard").then((m) => ({
@@ -158,6 +168,7 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
   const [selection, setSelection] = useState<ShiftSelection | null>(null);
   const [profile, setProfile] = useState<number | null>(null);
   const [pane, setPane] = useState<Pane | null>(null);
+  const [quick, setQuick] = useState<QuickSession | null>(null);
   const [catalog, setCatalog] = useState<ShiftsBoardView["filters"]>({
     centers: [],
     departments: [],
@@ -201,7 +212,11 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
     query,
     data: response,
     timedOut,
-  } = useShiftsQuery(input, !pane || !!lockedDay, !!lockedDay || !!selection);
+  } = useShiftsQuery(
+    input,
+    !pane || !!lockedDay,
+    !!lockedDay || !!selection || !!quick,
+  );
   const data = term === search.trim() ? response : undefined;
   const photos = useWorkerPhotos(user, data?.workers);
   useEffect(() => {
@@ -254,6 +269,39 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
     weekStart,
     enabled: rowEditing,
     workers: data && workers,
+  });
+  const beginQuick = (request: QuickRequest) => {
+    if (
+      quick ||
+      !rowEditing ||
+      request.workerId !== editWorkerId ||
+      !dates.includes(request.targetDate)
+    )
+      return;
+    const worker = workers.find((w) => w.id === request.workerId);
+    const day = worker?.days.find((d) => d.date === request.sourceDate);
+    const period = day?.periods.find((p) => p.id === request.periodId);
+    if (!worker || !day || !period || !canCopyFrom(access, period)) return;
+    if (
+      request.mode === "edit" &&
+      !quickTimeAllowed(access, day, period, today)
+    )
+      return;
+    setQuick({ worker, period, request });
+  };
+  const drag = useShiftDrag({
+    workerId: editWorkerId,
+    weekStart,
+    enabled: rowEditing && !daily && !pane && !selection && !profile && !quick,
+    onDrop: beginQuick,
+    onInvalid: () =>
+      toast.info(
+        t(
+          "اسحب داخل صف العامل المحدد فقط",
+          "Drop within the selected worker’s row",
+          "صرف منتخب ملازم کی قطار میں چھوڑیں",
+        ),
+      ),
   });
   const worker = data?.workers.find(
     (w) => w.id === (selection?.workerId ?? profile),
@@ -362,6 +410,10 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
         detailed,
         attendance: visible,
         editWorkerId,
+        quick:
+          rowEditing && editWorkerId !== null
+            ? { ...drag, access, open: beginQuick }
+            : undefined,
         toggleWorker: rowEditing ? toggleWorker : undefined,
         hasDay: (id, d) => tasks.hasDay(id, d),
         openWorker: (w) => {
@@ -970,6 +1022,19 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
           </div>
         )}
       </div>
+      {quick && (
+        <ShiftQuickEdit
+          session={quick}
+          access={access}
+          today={today}
+          language={language}
+          active={
+            editWorkerId === quick.worker.id &&
+            dates.includes(quick.request.sourceDate)
+          }
+          onClose={() => setQuick(null)}
+        />
+      )}
       {lockedDay && (
         <Suspense fallback={<div className="sp-editor-loading">{loading}</div>}>
           <Planner

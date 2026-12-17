@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableName } from "drizzle-orm";
+import { shiftDaySnapshot } from "../../../shared/shift-day-snapshot";
 import {
   DEFAULT_POLICY_RULES,
   deriveMorningTakeover,
@@ -15,6 +16,8 @@ vi.mock("../overtime/schedule-excess", () => ({
 }));
 const mocks = vi.hoisted(() => ({
   evidence: vi.fn(),
+  attendance: vi.fn(),
+  corrections: vi.fn(),
   getDb: vi.fn(),
   policy: vi.fn(),
   hours: vi.fn(),
@@ -90,7 +93,9 @@ function transactionFixture(results: unknown[][]) {
       [{ locationId: 11, departmentId: 1 }],
     );
   const tx = {
-    select: vi.fn((fields?: {time?:unknown}) => query(fields?.time ? [] : results.shift() ?? [])),
+    select: vi.fn((fields?: { time?: unknown; correctionId?: unknown }) =>
+      query(fields?.time ? mocks.attendance() ?? [] :
+        fields?.correctionId ? mocks.corrections() ?? [] : results.shift() ?? [])),
     insert: vi.fn(),
     update: vi.fn(),
   };
@@ -610,6 +615,177 @@ describe("effective policy enforcement in actual weekly saves", () => {
     })).rejects.toMatchObject({code:"FORBIDDEN",message:expect.stringContaining("بصمة حضور")});
     expect(fixture.tx.insert).not.toHaveBeenCalled();
     expect(fixture.tx.update).not.toHaveBeenCalled();
+  });
+  describe("quick time edits and drag-fill", () => {
+    const weekStart = "2026-11-29";
+    const quick = { weekStart, quickEdit: true, supervisorId: 12 };
+    const previous = (workDate = "2026-12-03", supervisorId = 12, id = 9) => ({
+      id, workerId: worker.id, workDate, supervisorId, status: "confirmed", periodId: 30,
+      costCenterId: 1, locationId: 11, departmentId: 1, jobTitleId: 21,
+      startTime: "06:00", endTime: "09:30", breakMinutes: 0, plannedMinutes: 210,
+    });
+    const target = (p = previous()) => ({
+      ...cell(p.workDate), targetPeriodId: p.id, expectedPeriods: shiftDaySnapshot([p]),
+    });
+    const add = (day: string) => ({
+      ...cell(day), targetPeriodId: null, expectedPeriods: [],
+    });
+    const submit = () => saveWeeklyCells(owner, {
+      ...quick, changes: [target()], reason: "تغيير نهاية الفترة",
+    });
+
+    it("rejects unscoped, multi-worker and whole-cell writes before querying", async () => {
+      for (const changes of [
+        [cell()],
+        [add("2026-12-03"), { ...add("2026-12-04"), workerId: 8 }],
+        [{ ...target(), intervals: [] }],
+        [{ ...target(), intervals: [...cell().intervals, ...cell().intervals] }],
+      ]) {
+        await expect(saveWeeklyCells(owner, { ...quick, changes }))
+          .rejects.toMatchObject({ code: "BAD_REQUEST" });
+      }
+      expect(mocks.getDb).not.toHaveBeenCalled();
+    });
+    it.each(["check_in", "check_out", "break_out", "break_in", "overtime_in", "overtime_out"])(
+      "protects end-only edits after a %s even with an administrative reason",
+      async (eventType) => {
+        const fixture = prepare([target()], [previous()]);
+        mocks.evidence.mockResolvedValueOnce({
+          state: "ready", linkedEmployeeIds: ["QA7"],
+          items: [{ employeeId: "QA7", eventType, eventTimeUtc: "2026-12-03T04:30:00Z" }],
+        });
+        await expect(saveWeeklyCells({ id: 1, role: "hr_admin" }, {
+          ...quick, changes: [target()], reason: "تعديل موعد الانصراف",
+        })).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("بصمة") });
+        expect(fixture.tx.update).not.toHaveBeenCalled();
+        expect(fixture.tx.insert).not.toHaveBeenCalled();
+      },
+    );
+    it("rejects pending corrections, recorded exits, or a partial scan when a shift may have begun", async () => {
+      prepare([target()], [previous()]);
+      mocks.corrections.mockReturnValueOnce([{ correctionId: 1 }]);
+      await expect(submit()).rejects.toMatchObject({ code: "CONFLICT" });
+      prepare([target()], [previous()]);
+      mocks.attendance.mockReturnValueOnce([{ time: null, checkout: new Date("2026-12-03T09:00:00+03:00") }]);
+      await expect(submit()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      prepare([target()], [previous()]);
+      mocks.evidence.mockResolvedValueOnce({ state: "partial", linkedEmployeeIds: ["QA7"], items: [] });
+      await expect(submit()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    });
+    it("checks early punches across the 04:30 operational-day boundary", async () => {
+      const changes = [{ ...add("2026-12-03"), intervals: [{ startTime: "04:30", endTime: "10:00" }] }];
+      for (const [time, day] of [["04:25", "2026-12-02"], ["05:00", "2026-12-03"]]) {
+        vi.setSystemTime(new Date("2026-12-03T" + time + ":00+03:00"));
+        prepare(changes);
+        mocks.evidence.mockResolvedValueOnce({
+          state: "ready", linkedEmployeeIds: ["QA7"],
+          items: [{ employeeId: "QA7", eventType: "check_in", eventTimeUtc: "2026-12-03T04:20:00+03:00" }],
+        });
+        await expect(saveWeeklyCells(owner, { ...quick, changes }))
+          .rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("بصمة") });
+        expect(mocks.evidence).toHaveBeenLastCalledWith([7], "2026-12-02", day, { refresh: true });
+      }
+    });
+    it("rejects stale or unauthorized copy sources and never writes source snapshots to the audit", async () => {
+      const original = { ...previous(), endTime: "10:00", plannedMinutes: 240 };
+      const quickSource = { workDate: original.workDate, period: shiftDaySnapshot([original])[0] };
+      const changes = [add("2026-12-04")];
+      const input = { ...quick, quickSource, changes };
+      for (const changed of [
+        { ...original, startTime: "06:15" },
+        { ...original, supervisorId: 99 },
+        { ...original, workerId: 8 },
+        { ...original, status: "cancelled" },
+      ]) {
+        const fixture = prepare(changes, [changed]);
+        await expect(saveWeeklyCells(owner, input)).rejects.toMatchObject({ code: "CONFLICT" });
+        expect(fixture.tx.update).not.toHaveBeenCalled();
+        expect(fixture.tx.insert).not.toHaveBeenCalled();
+      }
+      await expect(saveWeeklyCells(owner, {
+        ...input, quickSource: { ...quickSource, workDate: "2026-12-06" },
+      })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      const saved = writes(prepare(changes, [original]).tx);
+      await expect(saveWeeklyCells(owner, input)).resolves.toMatchObject({ savedCells: 1 });
+      const audit = saved.find(w => w.table === "audit_logs")?.values.newValues;
+      expect(audit.quickSource).toBeUndefined();
+      expect(audit.changes[0].expectedPeriods).toBeUndefined();
+    });
+    it("guards an evening sibling when morning fill changes its standby state only", async () => {
+      vi.setSystemTime(new Date("2026-12-03T19:00:00+03:00"));
+      const evening = { ...previous("2026-12-03", 99), startTime: "18:00", endTime: "21:30" };
+      const punch = { employeeId: "QA7", eventType: "check_in", eventTimeUtc: "2026-12-03T18:05:00+03:00" };
+      const submitMorning = (full: boolean, status = "confirmed") => {
+        const sibling = { ...evening, status };
+        const interval = { startTime: "06:00", endTime: full ? "15:30" : "10:00", breakMinutes: full ? 30 : 0 };
+        const changes = [{
+          ...add(sibling.workDate), expectedPeriods: shiftDaySnapshot([sibling]), intervals: [interval],
+        }];
+        const f = prepare(changes, [sibling], [], undefined, settings, interval);
+        writes(f.tx);
+        return saveWeeklyCells(owner, { ...quick, changes });
+      };
+      await expect(submitMorning(true, "completed")).rejects.toMatchObject({ code: "CONFLICT" });
+      mocks.corrections.mockReturnValueOnce([{ correctionId: 42 }]);
+      await expect(submitMorning(true)).rejects.toMatchObject({ code: "CONFLICT" });
+      mocks.evidence.mockResolvedValue({ state: "ready", linkedEmployeeIds: ["QA7"], items: [punch] });
+      await expect(submitMorning(true)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(submitMorning(false)).resolves.toMatchObject({ savedCells: 1 });
+      mocks.evidence.mockResolvedValue({ state: "ready", linkedEmployeeIds: ["QA7"], items: [] });
+      await expect(submitMorning(true)).resolves.toMatchObject({ savedCells: 1 });
+    });
+    it("does not replace another supervisor's period or create a sibling without create permission", async () => {
+      const other = previous("2026-12-04", 22);
+      prepare([target(other)], [other]);
+      await expect(saveWeeklyCells(owner, { ...quick, changes: [target(other)] }))
+        .rejects.toMatchObject({ code: "CONFLICT" });
+      prepare([target(other)], [other]);
+      await expect(saveWeeklyCells({ ...owner, permissions: ["schedule:read", "schedule:update"] },
+        { ...quick, changes: [{ ...target(other), targetPeriodId: null }] }))
+        .rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+    it("does not bypass current-week supervisor limits or edit an existing future-day cell by appending", async () => {
+      const changes = [add("2026-12-03"), add("2026-12-04")];
+      prepare(changes);
+      await expect(saveWeeklyCells(owner, { ...quick, changes })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      const future = previous("2026-12-06");
+      prepare([target(future)], [future], [], future.workDate);
+      await expect(saveWeeklyCells(owner, {
+        ...quick, weekStart: future.workDate, changes: [{ ...target(future), targetPeriodId: null }],
+      })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+    it("requires explicit agreement for the specific rest date and always respects approved leave", async () => {
+      const changes = [add("2026-12-04")];
+      const calendar = (code: string) => [{ entry: { workerId: 7, date: "2026-12-04" }, code }];
+      const confirmedRestDates = ["2026-12-04"];
+      const unconfirmed = prepare(changes, [], calendar("REST"));
+      await expect(saveWeeklyCells(owner, { ...quick, changes, confirmedRestDates: ["2026-12-03"] }))
+        .rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("راحة") });
+      expect(unconfirmed.tx.insert).not.toHaveBeenCalled();
+      prepare(changes, [], calendar("ANNUAL_LEAVE"));
+      await expect(saveWeeklyCells(owner, { ...quick, changes, confirmedRestDates }))
+        .rejects.toMatchObject({ code: "CONFLICT" });
+      const approved = prepare(changes, [], calendar("REST"));
+      const saved = writes(approved.tx);
+      await expect(saveWeeklyCells(owner, { ...quick, changes, confirmedRestDates }))
+        .resolves.toMatchObject({ savedCells: 1 });
+      expect(saved.find(w => w.table === "audit_logs")?.values.newValues)
+        .toMatchObject({ quickEdit: true, confirmedRestDates });
+    });
+    it("permits initial future-week fill across dates including a separate supervisor's existing shift", async () => {
+      const weekStart = "2026-12-06";
+      const evening = { ...previous(weekStart, 22), startTime: "16:00", endTime: "19:30" };
+      const changes = [
+        { ...add(weekStart), expectedPeriods: shiftDaySnapshot([evening]) },
+        add("2026-12-07"),
+      ];
+      const fixture = prepare(changes, [evening], [], weekStart);
+      const saved = writes(fixture.tx);
+      await expect(saveWeeklyCells(owner, { ...quick, weekStart, changes }))
+        .resolves.toMatchObject({ savedCells: 2 });
+      expect(fixture.tx.update).not.toHaveBeenCalled();
+      expect(saved.filter(w => w.table === "shift_assignments")).toHaveLength(2);
+    });
   });
   const persistFullMorning = async (
     breakMinutes = 30,

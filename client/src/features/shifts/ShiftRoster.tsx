@@ -10,6 +10,14 @@ import {
 import type { Language } from "@/lib/i18n";
 import { WorkerPhoto } from "@/components/workers/WorkerPhoto";
 import { periodClockRange } from "@/components/schedules/period-destination";
+import type { ShiftAccess } from "./shift-access";
+import {
+  canCopyFrom,
+  inDropRange,
+  quickTimeAllowed,
+  type QuickRequest,
+} from "./quick-shift-model";
+import type { useShiftDrag } from "./useShiftDrag";
 import type { ShiftDayView, ShiftsWorkerView } from "@shared/shifts";
 import { ShiftBreaks } from "./ShiftBreaks";
 import {
@@ -41,6 +49,10 @@ export type WorkerActions = {
 };
 export type RosterActions = WorkerActions & {
   editWorkerId: number | null;
+  quick?: ReturnType<typeof useShiftDrag> & {
+    access: ShiftAccess;
+    open: (request: QuickRequest) => void;
+  };
   toggleWorker?: (id: number) => void;
   now: number;
   today: string;
@@ -304,14 +316,49 @@ export function ShiftCell({
   const total = assigned.reduce((sum, p) => sum + plannedSpan(p), 0);
   const hasTask = actions.hasDay(worker.id, day.date);
   const open = (id?: number) => actions.select(worker, day, id);
+  const quick = worker.id === actions.editWorkerId ? actions.quick : undefined;
+  const drag = quick?.drag;
+  const preview =
+    drag &&
+    inDropRange(drag, day.date) &&
+    worker.days
+      .find((d) => d.date === drag.sourceDate)
+      ?.periods.find((p) => p.id === drag.periodId);
+  const protectedDay =
+    day.kind === "leave" ||
+    day.kind === "holiday" ||
+    day.date < today ||
+    (!!preview &&
+      !!quick &&
+      day.periods.some(
+        (p) =>
+          shiftTone(p.startTime) === shiftTone(preview.startTime) &&
+          (p.supervisorId !== preview.supervisorId ||
+            !quickTimeAllowed(quick.access, day, p, today)),
+      ));
   return (
     <div
+      data-drop={preview ? (protectedDay ? "blocked" : "preview") : undefined}
       className={[
         "sv-cell",
         color,
         active ? (dayFacts.pause?.excessMinutes ? "away-over" : "away") : "",
       ].join(" ")}
     >
+      {preview && (
+        <div className="sv-drop-preview">
+          {protectedDay ? (
+            t("محمي", "Protected", "محفوظ")
+          ) : (
+            <>
+              {t("نسخ", "Copy", "نقل")}
+              <bdi dir="ltr">
+                {periodClockRange(preview.startTime, preview.endTime)}
+              </bdi>
+            </>
+          )}
+        </div>
+      )}
       {hasTask && (
         <span
           className="sv-dot"
@@ -365,29 +412,23 @@ export function ShiftCell({
         const destination = [period.costCenter, place]
           .filter(Boolean)
           .join(" · ");
-        return (
-          <button
-            key={period.id}
-            type="button"
-            onClick={() => open(period.id)}
-            className={"sv-slot " + tone}
-            title={[range, destination, period.supervisorName]
-              .filter(Boolean)
-              .join(" · ")}
-            aria-label={[
-              shiftWorkerName(worker, language),
-              day.date,
-              range,
-              destination,
-              period.supervisorName,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          >
-            <span>
-              <Icon size={14} />
-              <bdi dir="ltr">{range}</bdi>
-            </span>
+        const label = [
+          shiftWorkerName(worker, language),
+          day.date,
+          range,
+          destination,
+          period.supervisorName,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        const clock = (
+          <>
+            <Icon size={14} />
+            <bdi dir="ltr">{range}</bdi>
+          </>
+        );
+        const details = (
+          <>
             {period.attendance.isTakeoverBackup ? (
               <small>{t("احتياط", "Backup", "متبادل")}</small>
             ) : (
@@ -424,7 +465,78 @@ export function ShiftCell({
                 )}
               </small>
             )}
-          </button>
+          </>
+        );
+        if (!quick || !canCopyFrom(quick.access, period))
+          return (
+            <button
+              type="button"
+              className={"sv-slot " + tone}
+              key={period.id}
+              title={label}
+              aria-label={label}
+              onClick={() => open(period.id)}
+            >
+              <span>{clock}</span>
+              {details}
+            </button>
+          );
+        const canTime = quickTimeAllowed(quick.access, day, period, today);
+        const request = {
+          workerId: worker.id,
+          sourceDate: day.date,
+          targetDate: day.date,
+          periodId: period.id,
+        };
+        const bind = quick.bind(day.date, period.id, "copy");
+        const editTitle = t("تعديل الوقت", "Edit time", "وقت میں تبدیلی");
+        const fillTitle = t(
+          "اسحب لتعبئة عدة أيام أو اضغط لاختيارها",
+          "Drag to fill or tap to choose days",
+          "دن بھرنے کے لیے گھسیٹیں یا دن منتخب کریں",
+        );
+        return (
+          <div
+            className={"sv-slot sv-slot-edit " + tone}
+            key={period.id}
+            data-dragging={drag?.periodId === period.id}
+          >
+            <button
+              type="button"
+              className="sv-quick-clock"
+              {...bind}
+              aria-label={canTime ? editTitle + " · " + label : label}
+              title={canTime ? editTitle : label}
+              onClick={() =>
+                canTime
+                  ? quick.open({ ...request, mode: "edit" })
+                  : open(period.id)
+              }
+            >
+              {clock}
+            </button>
+            <button
+              type="button"
+              className="sv-quick-detail"
+              {...bind}
+              title={label}
+              aria-label={label}
+              onClick={() => open(period.id)}
+            >
+              {details}
+              {split && !detailed && period.supervisorId === supervisorId && (
+                <small>{t("التفاصيل", "Details", "تفصیل")}</small>
+              )}
+            </button>
+            <button
+              type="button"
+              className="sv-fill-handle"
+              {...quick.bind(day.date, period.id, "fill")}
+              title={fillTitle}
+              aria-label={fillTitle + " · " + label}
+              onClick={() => quick.open({ ...request, mode: "copy" })}
+            />
+          </div>
         );
       })}
       {split && (
@@ -537,11 +649,23 @@ export function ShiftRoster({
     t = copyFor(language);
   const editHint = actions.toggleWorker && (
     <small className="sv-edit-hint">
-      {t(
-        "اضغط الاسم للتعديل والرصيد للملخص",
-        "Select a name to edit or the balance for a summary",
-        "ترمیم کے لیے نام، خلاصے کے لیے بیلنس دبائیں",
-      )}
+      {actions.quick
+        ? daily
+          ? t(
+              "اضغط الوقت لتعديله أو النقطة للنسخ",
+              "Tap time to edit or dot to copy",
+              "وقت دبائیں یا نقطے سے نقل کریں",
+            )
+          : t(
+              "اضغط الوقت للتعديل، واسحب البطاقة للنسخ أو النقطة لتعبئة أيام. على الجوال اضغط مطولًا للسحب.",
+              "Tap time to edit. Drag a shift to copy, or its dot to fill. Touch and hold on mobile.",
+              "وقت دبائیں، نقل کے لیے شفٹ یا کئی دن کے لیے نقطہ گھسیٹیں۔ موبائل پر دیر تک دبائیں۔",
+            )
+        : t(
+            "اضغط الاسم للتعديل والرصيد للملخص",
+            "Select a name to edit or the balance for a summary",
+            "ترمیم کے لیے نام، خلاصے کے لیے بیلنس دبائیں",
+          )}
     </small>
   );
   const dayButton = (date: string) => (
@@ -667,7 +791,12 @@ export function ShiftRoster({
                   {dates.map((date) => {
                     const day = worker.days.find((d) => d.date === date);
                     return (
-                      <td key={date} data-selected={date === selected}>
+                      <td
+                        key={date}
+                        data-selected={date === selected}
+                        data-shift-worker={worker.id}
+                        data-shift-date={date}
+                      >
                         {day && (
                           <ShiftCell
                             worker={worker}

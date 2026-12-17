@@ -24,6 +24,9 @@ export function shiftAccess(user?: Viewer | null) {
     manager,
     update,
     create,
+    // A copy carries the source supervisor. The standard empty-day editor
+    // still needs a supervisor account because it has no owner to inherit.
+    copyCreate: (manager || supervisor) && can("schedule:create"),
     supervisorId: supervisor ? user?.id : undefined,
     edit: update || create,
     workers: can("workers:read"),

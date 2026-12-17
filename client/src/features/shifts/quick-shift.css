@@ -1,0 +1,337 @@
+/* Only the selected worker exposes the copy grip and quick clock. */
+.sv .sv-slot-edit {
+  position: relative;
+  isolation: isolate;
+  gap: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.sv .sv-slot-edit button {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+.sv-quick-clock,
+.sv-quick-detail {
+  width: 100%;
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  border-radius: 8px;
+  gap: 4px;
+  font-size: 11.5px;
+  min-height: 30px;
+  line-height: 1.45;
+}
+.sv-quick-clock {
+  justify-content: center;
+  padding: 5px 1px;
+  white-space: nowrap;
+  font-weight: 800;
+  background: #ffffff65;
+}
+.sv-quick-clock svg {
+  min-width: 0;
+}
+.sv-quick-detail {
+  flex-direction: column;
+  justify-content: center;
+  padding: 3px 10px;
+}
+.sv .sv-grid button.sv-quick-detail {
+  cursor: grab;
+}
+.sv .sv-slot-edit button.sv-fill-handle {
+  position: absolute;
+  bottom: -4px;
+  inset-inline-end: -4px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  cursor: crosshair;
+  border-radius: 50%;
+}
+.sv-fill-handle::before {
+  content: "";
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: currentColor;
+  width: 12px;
+  height: 12px;
+  box-shadow: 0 0 0 1px #25252526;
+}
+.sv-fill-handle:is(:hover, :focus-visible)::before {
+  transform: scale(1.25);
+}
+.sv-slot-edit[data-dragging="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+.sv-drop-preview {
+  position: absolute;
+  inset: 1px;
+  z-index: 2;
+  pointer-events: none;
+  background: #fff9dbf2;
+  border: 2px dashed #a37200;
+  border-radius: 10px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  color: #563e03;
+  font-weight: 700;
+  font-size: 12px;
+}
+.sv-cell[data-drop="blocked"] .sv-drop-preview {
+  background: #fff3f3ee;
+  border-color: #bb5a68;
+  color: #882534;
+}
+.sv-quick-dialog[data-slot="dialog-content"] {
+  width: min(448px, calc(100vw - 20px));
+  max-width: none;
+  max-height: min(92dvh, 860px);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 20px;
+  color: #272923;
+  background: #fff;
+  border: 1px solid #ebede4;
+  box-shadow: 0 16px 72px #20221830;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+.sv-q-head,
+.sv-q-foot,
+.sv-q-source,
+.sv-q-foot button,
+.sv-q-head button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sv-q-head,
+.sv-q-foot {
+  justify-content: space-between;
+  padding: 14px 17px;
+}
+.sv-q-head {
+  background: linear-gradient(110deg, #fff8d6, #f7f7f2);
+  border-bottom: 1px solid #ecece6;
+}
+.sv-q-head [data-slot="dialog-title"] {
+  font-size: 17px;
+  line-height: 1.5;
+}
+.sv-q-head [data-slot="dialog-description"] {
+  color: #53584f;
+  font-size: 12px;
+  margin-top: 3px;
+}
+.sv-q-head button,
+.sv-q-foot button {
+  justify-content: center;
+  border-radius: 12px;
+  min-height: 38px;
+  padding: 5px 11px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.sv-q-head button {
+  background: #ffffffc9;
+}
+.sv-quick-dialog button:not(:disabled) {
+  cursor: pointer;
+}
+.sv-quick-dialog button:disabled {
+  opacity: 0.5;
+}
+.sv-quick-dialog :is(button, input):focus-visible,
+.sv-slot-edit button:focus-visible {
+  outline: 2px solid #9d6500;
+  outline-offset: 1px;
+}
+.sv-q-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 17px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+.sv-q-scroll > * {
+  flex-shrink: 0;
+}
+.sv-q-source {
+  flex-wrap: wrap;
+  gap: 3px 9px;
+  color: #595d55;
+  font-size: 12px;
+}
+.sv-q-source bdi {
+  color: #22251f;
+  font-size: 14px;
+  font-weight: 750;
+}
+.sv-q-source small,
+.sv-q-scroll > small {
+  font-size: 11.5px;
+  color: #60635f;
+}
+.sv-q-dates {
+  display: grid;
+  gap: 5px;
+}
+.sv-q-dates label {
+  display: grid;
+  grid-template-columns: 18px minmax(80px, auto) minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  padding: 7px 9px;
+  min-height: 40px;
+  border-radius: 10px;
+  background: #f5f6f3;
+  border: 1px solid transparent;
+  font-weight: 650;
+  cursor: pointer;
+}
+.sv-q-dates label > span:last-child {
+  text-align: end;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.sv-q-dates label[data-selected="true"] {
+  background: #fff7d1;
+  border-color: #efda83;
+}
+.sv-q-dates label[data-current="true"] {
+  border-color: #615015;
+}
+.sv-q-dates label[data-disabled="true"] {
+  color: #676b65;
+  cursor: default;
+  font-weight: 500;
+}
+.sv-q-dates small {
+  display: block;
+  font-size: 11px;
+  color: #874421;
+}
+.sv-quick-dialog input[type="checkbox"] {
+  accent-color: #2e3029;
+  vertical-align: middle;
+  width: 16px;
+  height: 16px;
+}
+.sv-q-note,
+.sv-q-error {
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: #fff1ce;
+  color: #73460e;
+  font-size: 12px;
+}
+.sv-q-error {
+  color: #9c293b;
+  background: #ffeff1;
+}
+.sv-q-error button {
+  text-decoration: underline;
+  margin-inline-start: 6px;
+}
+.sv-q-totals {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: repeat(3, 1fr);
+  border-radius: 12px;
+  padding: 9px 2px;
+  background: #f4f5f1;
+}
+.sv-q-totals span {
+  font-size: 11px;
+  color: #565d54;
+  text-align: center;
+}
+.sv-q-totals bdi {
+  font-size: 15px;
+  font-weight: 750;
+  display: block;
+  color: #22261f;
+}
+.sv-q-reason {
+  font-weight: 650;
+}
+.sv-q-reason input {
+  margin-top: 4px;
+  border: 1px solid #d9ddd3;
+  border-radius: 10px;
+  padding: 7px 10px;
+  width: 100%;
+  min-height: 40px;
+  font-weight: 500;
+}
+.sv-q-foot {
+  border-top: 1px solid #e8eae2;
+  gap: 5px;
+  padding-block: 11px;
+}
+.sv-q-foot button {
+  gap: 5px;
+}
+.sv-q-foot button:enabled:hover {
+  background: #f3f3ed;
+}
+.sv-q-foot button.sv-q-save {
+  background: #ffdf68;
+  color: #302b1e;
+  flex: 1;
+  max-width: 55%;
+  min-height: 42px;
+}
+.sv-q-foot button.sv-q-save:enabled:hover {
+  background: #fad344;
+}
+@media (max-width: 480px) {
+  .sv-q-scroll,
+  .sv-q-foot,
+  .sv-q-head {
+    padding-inline: 12px;
+  }
+  .sv-q-reason input {
+    font-size: 16px;
+  }
+  .sv-q-foot button {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+  .sv-q-totals span {
+    font-size: 10.5px;
+  }
+  .sv-quick-dialog[data-slot="dialog-content"] {
+    max-height: 95dvh;
+  }
+}
+@media (pointer: coarse) {
+  .sv .sv-slot-edit button.sv-fill-handle {
+    width: 32px;
+    height: 32px;
+  }
+  .sv-fill-handle::before {
+    width: 15px;
+    height: 15px;
+  }
+  .sv-quick-clock,
+  .sv-quick-detail {
+    min-height: 36px;
+  }
+}

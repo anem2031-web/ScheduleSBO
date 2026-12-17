@@ -127,6 +127,19 @@ const dateStr = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "صيغة التاريخ yyyy-mm-dd");
 const timeStr = z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, "صيغة الوقت HH:MM");
+const snapshotTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/);
+const snapshotPeriod = z.object({
+  id: z.number().int().positive(),
+  supervisorId: z.number().int().positive(),
+  startTime: snapshotTime,
+  endTime: snapshotTime,
+  status: z.string().max(32),
+  breakMinutes: z.number().int().min(0),
+  costCenterId: z.number().int().positive().nullable(),
+  locationId: z.number().int().positive().nullable(),
+  departmentId: z.number().int().positive().nullable(),
+  jobTitleId: z.number().int().positive().nullable(),
+});
 
 export const schedulesRouter = router({
   shiftCorrections: protectedProcedure
@@ -255,24 +268,16 @@ export const schedulesRouter = router({
       z.object({
         weekStart: dateStr,
         supervisorId: z.number().int().positive().optional(),
+        quickEdit: z.boolean().optional(),
+        quickSource: z.object({ workDate: dateStr, period: snapshotPeriod }).optional(),
+        confirmedRestDates: z.array(dateStr).max(7).optional(),
         changes: z
           .array(
             z.object({
               workerId: z.number().int().positive(),
               workDate: dateStr,
               targetPeriodId: z.number().int().positive().nullable().optional(),
-              expectedPeriods: z.array(z.object({
-                id: z.number().int().positive(),
-                supervisorId: z.number().int().positive(),
-                startTime: timeStr,
-                endTime: timeStr,
-                status: z.string().max(32),
-                breakMinutes: z.number().int().min(0),
-                costCenterId: z.number().int().positive().nullable(),
-                locationId: z.number().int().positive().nullable(),
-                departmentId: z.number().int().positive().nullable(),
-                jobTitleId: z.number().int().positive().nullable(),
-              })).max(36).optional(),
+              expectedPeriods: z.array(snapshotPeriod).max(36).optional(),
               intervals: z
                 .array(
                   z.object({
