@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PencilLine } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import type { Language } from "@/lib/i18n";
@@ -8,8 +8,10 @@ import { shiftText } from "./shifts-format";
 
 type MakeupRef = { id: string; issueHash: string };
 type Period = Pick<ShiftPeriodView, "id" | "startTime" | "endTime">;
+type DraftChange = (id: number, state: "dirty" | "saving" | null) => void;
 
 export function ShiftReviewAction(props: {
+  onDraftChange?: DraftChange;
   workerId: number;
   period: ShiftPeriodView;
   language: Language;
@@ -28,11 +30,13 @@ export function ShiftReviewAction(props: {
 }
 
 function MakeupReview({
+  onDraftChange,
   workerId,
   period,
   language,
   date,
 }: {
+  onDraftChange?: DraftChange;
   workerId: number;
   period: ShiftPeriodView;
   language: Language;
@@ -97,6 +101,7 @@ function MakeupReview({
       {!cases.isPending &&
         (!matches || review.status === "awaiting_explanation") && (
           <ShiftCorrectionAction
+            onDraftChange={onDraftChange}
             key={matches ? review.issueHash : "unmatched"}
             workerId={workerId}
             period={period}
@@ -113,11 +118,13 @@ function MakeupReview({
 }
 
 export function ShiftCorrectionAction({
+  onDraftChange,
   workerId,
   period,
   language,
   makeup,
 }: {
+  onDraftChange?: DraftChange;
   workerId: number;
   period: Period;
   language: Language;
@@ -169,6 +176,24 @@ export function ShiftCorrectionAction({
   const sent = submit.data?.id;
   const pending =
     last?.status === "pending" || (sent != null && (!last || last.id < sent));
+  const dirty = open && !pending && (start !== originalStart || end !== originalEnd || remove || reason.length > 0);
+  const saving = Boolean(submit.isPending || confirm.isPending);
+  useEffect(() => {
+    onDraftChange?.(period.id, saving ? "saving" : dirty ? "dirty" : null);
+    return () => onDraftChange?.(period.id, null);
+  }, [period.id, dirty, saving, onDraftChange]);
+  const cancelDraft = () => {
+    if (saving || (dirty && !window.confirm(t(
+      "هل تريد تجاهل تعديلات الطلب؟",
+      "Discard the changes to this request?",
+      "درخواست میں تبدیلیاں ضائع کریں؟",
+    )))) return;
+    setStart(originalStart);
+    setEnd(originalEnd);
+    setRemove(false);
+    setReason("");
+    setOpen(false);
+  };
   const title = makeup
     ? t(
         "طلب تصحيح الدوام",
@@ -281,7 +306,8 @@ export function ShiftCorrectionAction({
           type="button"
           className="sp-correction-link inline-flex items-center gap-1 font-medium underline"
           aria-expanded={open}
-          onClick={() => setOpen(!open)}
+          disabled={saving}
+          onClick={() => open ? cancelDraft() : setOpen(true)}
         >
           <PencilLine size={14} aria-hidden="true" />
           {decision && !makeup
@@ -400,7 +426,7 @@ export function ShiftCorrectionAction({
             <button
               type="button"
               className="sp-button"
-              onClick={() => setOpen(false)}
+              onClick={cancelDraft}
             >
               {t("رجوع", "Back", "واپس")}
             </button>

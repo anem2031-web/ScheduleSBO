@@ -50,6 +50,27 @@ export function plannedSpan(
   return (end - start + 1440) % 1440;
 }
 
+/** A displayed day or week excludes hidden sites and counts paid breaks once. */
+export function rosterTotals(
+  workers: readonly Pick<ShiftsWorkerView, "days">[],
+  date?: string,
+) {
+  let planned = 0;
+  let recorded: number | null = null;
+  for (const worker of workers) {
+    for (const day of worker.days) {
+      if (date && day.date !== date) continue;
+      for (const period of day.periods) {
+        if (period.attendance.isTakeoverBackup) continue;
+        planned += plannedSpan(period);
+        if (period.attendance.actualMinutes != null)
+          recorded = (recorded ?? 0) + period.attendance.actualMinutes;
+      }
+    }
+  }
+  return { planned, recorded };
+}
+
 export function remainingShift(
   period: ShiftPeriodView,
   date: string,

@@ -51,6 +51,7 @@ function render(
   checkedIn = true,
   attendance = true,
   excluded = 0,
+  readOnly?: boolean,
 ) {
   vi.stubGlobal("React", React);
   const period: ShiftPeriodView = {
@@ -59,7 +60,7 @@ function render(
     supervisorName: "A",
     startTime: "15:00",
     endTime: "01:00",
-    plannedMinutes: 600,
+    plannedMinutes: 570,
     breakMinutes: 30,
     status: "confirmed",
     overtime: [],
@@ -108,6 +109,8 @@ function render(
         unmatchedPunches: 0,
       },
       selectedPeriodId: 11,
+      readOnly,
+      onEditDay: () => {},
       language: "ar",
       overtimeUnavailable: false,
       onClose: () => {},
@@ -123,6 +126,26 @@ function render(
   );
 }
 
+it("shows the full overnight span including the paid break in either role", () => {
+  for (const supervisorId of [undefined, 20]) {
+    const html = render(supervisorId, false);
+    expect(html).toContain("10 س");
+    expect(html).toContain("ضمن المدة");
+    expect(html).not.toContain("9.5 س");
+  }
+});
+it("keeps unselected shifts readable without edit actions or correction queries", () => {
+  const html = render(20, true, true, 30, true);
+  expect(html).toContain("data-shift-readonly");
+  expect(html).toContain("للاطلاع فقط");
+  expect(html).toContain("15:00");
+  expect(html).not.toContain("تعديل الفترة");
+  expect(html).not.toContain("تثبيت التأخير");
+  expect(html).not.toContain("طلب تصحيح الدوام");
+  expect(html).not.toContain("/schedules?");
+  expect(query).not.toHaveBeenCalled();
+  expect(render(20, false, true, 0, false)).toContain("تعديل الفترة");
+});
 it("offers both makeup actions only to the responsible supervisor and hides them during correction", () => {
   const html = render(20, true, true, 30);
   expect(html).toContain("محاولة تعويض تأخير");

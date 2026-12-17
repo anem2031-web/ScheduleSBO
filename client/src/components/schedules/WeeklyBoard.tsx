@@ -29,6 +29,7 @@ import {
   activeSupervisorLink,
   addCalendarDays,
   assertOperationalInterval,
+  isCalendarDate,
   riyadhToday,
   sundayOf,
   WEEK_DAY_NAMES,
@@ -59,15 +60,19 @@ import { workspaceEntry } from "@/lib/workspace-entry";
 export type { BoardWorker, BoardAssignment } from "./weekly-board-model";
 import type { BoardWorker, BoardAssignment } from "./weekly-board-model";
 import {ShiftCorrections} from "./ShiftCorrections";
+import {
+  dayEditChange, prepareDayEdit, stillSameDay, type DayEdit, type LockedDay,
+} from "./locked-day-editor";
 
 type Draft = RosterDraft;
 const cellKey = rosterCellKey;
 const PAGE_SIZE = 32;
 const EMPTY_ASSIGNMENTS: BoardAssignment[] = [];
 
-export function WeeklyBoard({ initial, onReturn }: {
+export function WeeklyBoard({ initial, onReturn, lockedDay }: {
   initial?: { weekStart:string; workerId?:number };
   onReturn?: () => void;
+  lockedDay?: LockedDay;
 } = {}) {
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) =>
@@ -109,7 +114,6 @@ export function WeeklyBoard({ initial, onReturn }: {
   const [supervisorId, setSupervisorId] = useState<number | undefined>(
     user?.role === "supervisor" ? user.id : undefined,
   );
-  const ownerId = user?.role === "supervisor" ? user.id : supervisorId;
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [selectedWorkers, setSelectedWorkers] = useState<number[]>([]);
   const [selectedDates, setSelectedDates] = useState<string[]>([]);
@@ -119,6 +123,7 @@ export function WeeklyBoard({ initial, onReturn }: {
     intervals: DirectInterval[];
     originalIntervals: DirectInterval[];
     endEdited: boolean[];
+    locked?: DayEdit;
   } | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -137,9 +142,15 @@ export function WeeklyBoard({ initial, onReturn }: {
   >("media");
   const [forceWeekly, setForceWeekly] = useState(false);
   const printFrame = useRef<HTMLIFrameElement>(null);
+  const validTarget = !lockedDay || (
+    !!onReturn && !!lockedDay.workerId && focusedWorkerId === lockedDay.workerId &&
+    isCalendarDate(lockedDay.date) && sundayOf(lockedDay.date) === weekStart
+  );
   const {
     data,
     isLoading,
+    isFetching,
+    isFetchedAfterMount,
     error: queryError,
     refetch: refreshBoard,
   } = trpc.schedules.getWeeklyBoardPage.useQuery({
@@ -149,16 +160,24 @@ export function WeeklyBoard({ initial, onReturn }: {
     offset,
     limit: PAGE_SIZE,
     workerIds: focusedWorkerId ? [focusedWorkerId] : undefined,
-  });
+  }, lockedDay ? { enabled: validTarget, refetchOnMount: "always" } : undefined);
+  const dayEdit = useMemo(() =>
+    lockedDay && validTarget && data && user && data.weekStart === weekStart
+      ? prepareDayEdit(lockedDay, user, data.assignments)
+      : undefined,
+    [lockedDay, validTarget, data, user, weekStart],
+  );
+  const ownerId = lockedDay ? dayEdit?.ownerId
+    : user?.role === "supervisor" ? user.id : supervisorId;
   const canEdit =
     permits(user?.permissions ?? [], "schedule:update") ||
     permits(user?.permissions ?? [], "schedule:create");
   const policyWeek =
     !!data?.policyControlsActive ||
     (data?.workers.some((worker) => worker.policyActiveDates?.length) ?? false);
-  const canApprove =
+  const canApprove = !lockedDay && (
     permits(user?.permissions ?? [], "schedule:approve") ||
-    (user?.role === "supervisor" && canEdit && policyWeek);
+    (user?.role === "supervisor" && canEdit && policyWeek));
   const canSendWholeWhatsAppTrial =
     canApprove &&
     user?.role !== "supervisor" &&
@@ -267,7 +286,8 @@ export function WeeklyBoard({ initial, onReturn }: {
     a=>a.workerId===workerId && a.workDate===date && a.supervisorId!==ownerId);
   const fits = (worker:BoardWorker, date:string, periods:DirectInterval[]) => {
     const slots=slotsFor(worker,date);
-    const plans=[...otherPeriods(worker.id,date),...periods.map((p,i)=>({...p,id:-1-i}))];
+    const mine = editor?.locked ? dayEditChange(editor.locked, periods[0]).intervals : periods;
+    const plans=[...otherPeriods(worker.id,date),...mine.map((p,i)=>({...p,id:-1-i}))];
     const required=worker.requiredMinutesByDate?.[date]??worker.requiredDailyMinutes;
     const backup=worker.policyActiveDates?.includes(date) && required && !workerRestLabel(worker,date)
       ? deriveMorningTakeover(plans,required,slots[0]??0)?.backupEveningPeriodIds : undefined;
@@ -309,6 +329,10 @@ export function WeeklyBoard({ initial, onReturn }: {
       utils.schedules.listAssignments.invalidate();
       utils.schedules.getWorkerTimeline.invalidate();
       utils.schedules.getPublishedWhatsAppTrialPreview.invalidate();
+      if (lockedDay) {
+        onReturn?.();
+        return;
+      }
       try {
         await refreshBoard({ throwOnError: true });
         setDrafts({});
@@ -390,7 +414,7 @@ export function WeeklyBoard({ initial, onReturn }: {
     );
   }, []);
   const editCell = useCallback(
-    (workerId: number, date: string, intervals: readonly DirectInterval[]) => {
+    (workerId: number, date: string, intervals: readonly DirectInterval[], locked?: DayEdit) => {
       setError("");
       setEditor({
         workerId,
@@ -398,12 +422,49 @@ export function WeeklyBoard({ initial, onReturn }: {
         intervals: intervals.map((interval) => ({ ...interval })),
         originalIntervals: intervals.map((interval) => ({ ...interval })),
         endEdited: intervals.map((interval) => !!interval.preserveEndTime),
+        locked,
       });
     },
     [],
   );
+  const targetWorker = visibleWorkers.find(worker => worker.id === lockedDay?.workerId);
+  const waitingForDay = !!lockedDay && validTarget && !queryError &&
+    (isFetching || !isFetchedAfterMount);
+  const dayAllowed = !!dayEdit && !!targetWorker && !weekLocked && !queryError &&
+    permits(user?.permissions ?? [], dayEdit.periodId == null ? "schedule:create" : "schedule:update") &&
+    editable(targetWorker, dayEdit.date) && !restBlocked(targetWorker, dayEdit.date);
+  const openedDay = useRef(false);
+  useEffect(() => {
+    if (openedDay.current || waitingForDay || !dayAllowed || !dayEdit) return;
+    openedDay.current = true;
+    editCell(dayEdit.workerId, dayEdit.date, [dayEdit.intervals[dayEdit.index]], dayEdit);
+  }, [waitingForDay, dayAllowed, dayEdit, editCell]);
+  const currentDay = !!editor?.locked && dayAllowed && stillSameDay(editor.locked, dayEdit);
+  const dayChanged = !!editor?.locked &&
+    JSON.stringify(directPeriod(editor.intervals[0])) !==
+      JSON.stringify(directPeriod(editor.originalIntervals[0]));
+  const needsDayReason = !!editor?.locked && editor.locked.periodId !== undefined;
+  const dirtyDay = !!editor?.locked && (dayChanged || !!correctionReason.trim());
+  useEffect(() => {
+    if (!dirtyDay) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirtyDay]);
+  const closeDay = () => {
+    if (!save.isPending && (!dirtyDay || window.confirm(text(
+      "لديك تعديلات لم تُحفظ. هل تريد تجاهلها والعودة إلى شفتات؟",
+      "Discard your unsaved changes and return to Shifts?",
+      "غیر محفوظ تبدیلیاں چھوڑ کر شفٹوں پر واپس جائیں؟",
+    )))) onReturn?.();
+  };
   const stageEditor = (bulk: boolean) => {
     if (!editor || !data) return;
+    if (lockedDay && (bulk || !currentDay || !dayChanged || waitingForDay || save.isPending ||
+      (needsDayReason && correctionReason.trim().length < 3))) return;
     try {
       editor.intervals.forEach((interval) =>
         editorPolicyActive
@@ -455,6 +516,16 @@ export function WeeklyBoard({ initial, onReturn }: {
           intervals: editor.intervals.map((interval) => ({ ...interval })),
         };
       }
+    if (lockedDay) {
+      if (!editor.locked || skipped || editor.intervals.length !== 1) return;
+      setError("");
+      save.mutate({
+        weekStart, supervisorId: editor.locked.ownerId,
+        changes: [dayEditChange(editor.locked, editor.intervals[0])],
+        reason: correctionReason.trim() || undefined,
+      });
+      return;
+    }
     setDrafts((current) => ({ ...current, ...changes }));
     setEditor(null);
     setError("");
@@ -560,6 +631,40 @@ export function WeeklyBoard({ initial, onReturn }: {
 
   return (
     <div className="space-y-5" dir={language === "en" ? "ltr" : "rtl"}>
+      {lockedDay ? (
+        !editor && (
+          <Dialog open onOpenChange={open => { if (!open) closeDay(); }}>
+            <DialogContent dir={language === "en" ? "ltr" : "rtl"} aria-describedby={undefined}>
+              <DialogTitle>{text("دوام العامل", "Worker shift", "ملازم کی شفٹ")}</DialogTitle>
+              {waitingForDay || dayAllowed ? (
+                <p role="status" className="flex items-center gap-2">
+                  <Loader2 className="size-4 animate-spin" />
+                  {text("جارٍ تحميل الفترة…", "Loading shift…", "شفٹ لوڈ ہو رہی ہے…")}
+                </p>
+              ) : (
+                <p role="alert">
+                  {queryError ? normalizeDigits(queryError.message) : text(
+                    "هذه الفترة غير متاحة للتعديل. راجع تاريخها وحالة الجدول والمشرف المسؤول.",
+                    "This shift cannot be edited. Check the date, schedule status and supervisor.",
+                    "شفٹ میں ترمیم ممکن نہیں۔ تاریخ، شیڈول کی حالت اور سپروائزر دیکھیں۔",
+                  )}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={closeDay}>
+                  {text("العودة إلى شفتات", "Back to shifts", "شفٹوں پر واپس")}
+                </Button>
+                {queryError && validTarget && (
+                  <Button onClick={() => void refreshBoard()} disabled={isFetching}>
+                    {text("إعادة المحاولة", "Retry", "دوبارہ کوشش کریں")}
+                  </Button>
+                )}
+              </div>
+            </DialogContent>
+          </Dialog>
+        )
+      ) : (
+      <>
       {onReturn && <Button variant="outline" disabled={save.isPending || copying || approve.isPending}
         onClick={()=>{
           if (!Object.keys(drafts).length || window.confirm(text("لديك تعديلات لم تُحفظ. هل تريد مغادرة الجدول وفقدها؟","Discard unsaved schedule changes?","غیر محفوظ تبدیلیاں ضائع کریں؟"))) onReturn();
@@ -1604,25 +1709,44 @@ export function WeeklyBoard({ initial, onReturn }: {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      </>
+      )}
       <Dialog
         open={!!editor}
         onOpenChange={(open) => {
-          if (!open) setEditor(null);
+          if (open) return;
+          if (lockedDay) closeDay();
+          else setEditor(null);
         }}
       >
         <DialogContent
           dir={language === "en" ? "ltr" : "rtl"}
           className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"
         >
-          <DialogHeader>
+          <DialogHeader className="sm:text-start">
             <DialogTitle>
-              {text("فترات العمل", "Work shifts", "کام کی شفٹیں")} ·{" "}
+              {lockedDay
+                ? lockedDay.periodId == null
+                  ? text("إضافة فترة", "Add shift", "شفٹ شامل کریں")
+                  : text("تعديل الفترة", "Edit shift", "شفٹ تبدیل کریں")
+                : text("فترات العمل", "Work shifts", "کام کی شفٹیں")} ·{" "}
               {normalizeDigits(
                 data?.workers.find((w) => w.id === editor?.workerId)?.name ??
                   "",
               )}
             </DialogTitle>
             <DialogDescription>
+              {lockedDay && (
+                <span className="flex flex-wrap items-center justify-center gap-x-2 font-medium text-foreground sm:justify-start">
+                  <bdi>{editingWorker?.employeeId}</bdi>
+                  {editingWorker?.supervisors.find(s => s.id === editor?.locked?.ownerId)?.name}
+                  {editor?.locked?.periodId !== undefined && (
+                    <bdi dir="ltr">
+                      {editor.originalIntervals[0].startTime} – {editor.originalIntervals[0].endTime}
+                    </bdi>
+                  )}
+                </span>
+              )}
               {editor?.date} ·{" "}
               {text(
                 "تعديل فترات المشرف المختار فقط. الأوقات قبل 04:30 تتبع اليوم التالي ضمن اليوم التشغيلي. (+1) تعني اليوم التالي.",
@@ -1631,10 +1755,10 @@ export function WeeklyBoard({ initial, onReturn }: {
               )}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
+          <fieldset className="min-w-0 space-y-3" disabled={!!lockedDay && save.isPending}>
             {editor?.intervals.map((interval, i) => (
               <div key={i} className="rounded-lg border p-3">
-                <div className="flex items-end gap-2">
+                <div className={lockedDay ? "grid grid-cols-2 items-end gap-2 sm:grid-cols-3" : "flex items-end gap-2"}>
                   <div className="flex-1 space-y-1">
                     <Label htmlFor={`start-${i}`}>
                       {text("من", "From", "سے")}
@@ -1711,7 +1835,7 @@ export function WeeklyBoard({ initial, onReturn }: {
                       }
                     />
                   </div>
-                  <div className="space-y-1">
+                  <div className={lockedDay ? "col-span-2 space-y-1 sm:col-span-1" : "space-y-1"}>
                     <Label htmlFor={`break-${i}`}>
                       {text("استراحة مدفوعة", "Paid break", "بااجرت وقفہ")}
                     </Label>
@@ -1759,7 +1883,7 @@ export function WeeklyBoard({ initial, onReturn }: {
                         <span className="block" key={a.id}>{a.supervisorName} · {a.startTime.slice(0,5)} · {a.breakMinutes} {text("دقيقة","min","منٹ")}</span>)}
                     </p>
                   </div>
-                  <Button
+                  {!lockedDay && <Button
                     size="icon"
                     variant="ghost"
                     aria-label={`حذف الفترة ${i + 1}`}
@@ -1782,7 +1906,7 @@ export function WeeklyBoard({ initial, onReturn }: {
                     }
                   >
                     <Trash2 className="h-4 w-4" />
-                  </Button>
+                  </Button>}
                 </div>
                 {editingWorker && (
                   <PeriodDestinationEditor
@@ -1805,6 +1929,36 @@ export function WeeklyBoard({ initial, onReturn }: {
                 )}
               </div>
             ))}
+            {lockedDay ? (
+              <>
+                {needsDayReason && (
+                  <div className="space-y-1">
+                    <Label htmlFor="shift-edit-reason">
+                      {text("سبب التعديل", "Reason for the change", "تبدیلی کی وجہ")}
+                    </Label>
+                    <Input id="shift-edit-reason" required minLength={3} maxLength={2000}
+                      placeholder={text("اكتب السبب في 3 أحرف على الأقل", "Enter at least 3 characters", "کم از کم 3 حروف لکھیں")}
+                      value={correctionReason} onChange={(event) => setCorrectionReason(event.target.value)}
+                    />
+                  </div>
+                )}
+                {period?.status === "published" && (
+                  <p className="text-sm text-amber-900">
+                    {text("سيعود جدول الأسبوع إلى مسودة عند الحفظ ويحتاج إلى إعادة الاعتماد.",
+                      "Saving returns the published week to draft for reapproval.",
+                      "محفوظ کرنے پر شائع شدہ ہفتہ دوبارہ منظوری کے لیے مسودہ بن جائے گا۔")}
+                  </p>
+                )}
+                {!currentDay && (
+                  <p role="alert" className="text-sm text-red-700">
+                    {text("تغيّر الجدول أو تعذّر التحقق منه. ارجع إلى شفتات وأعد فتح الفترة قبل الحفظ.",
+                      "The schedule changed or could not be verified. Reopen the shift before saving.",
+                      "شیڈول تبدیل ہو گیا یا اس کی تصدیق نہ ہو سکی۔ محفوظ کرنے سے پہلے شفٹ دوبارہ کھولیں۔")}
+                  </p>
+                )}
+              </>
+            ) : (
+            <>
             <Button
               variant="outline"
               disabled={(editor?.intervals.length ?? 0) >= 6}
@@ -1836,13 +1990,29 @@ export function WeeklyBoard({ initial, onReturn }: {
                 "تمام شفٹیں حذف کرنے سے اس دن کے لیے اس سپروائزر کا کام خالی ہو جائے گا۔ ایک جیسی شفٹیں گروپ پر لاگو کرنے کے لیے کارکن اور دن منتخب کریں۔",
               )}
             </p>
+            </>
+            )}
             {error && (
               <p role="alert" className="text-sm text-red-700">
                 {normalizeDigits(error)}
               </p>
             )}
-          </div>
+          </fieldset>
           <DialogFooter className="flex-wrap gap-2">
+            {lockedDay ? (
+              <>
+                <Button variant="outline" onClick={closeDay} disabled={save.isPending}>
+                  {text("العودة إلى شفتات", "Back to shifts", "شفٹوں پر واپس")}
+                </Button>
+                <Button onClick={() => stageEditor(false)}
+                  disabled={!currentDay || waitingForDay || !dayChanged || save.isPending ||
+                    (needsDayReason && correctionReason.trim().length < 3)}>
+                  {save.isPending ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+                  {text("حفظ الفترة", "Save shift", "شفٹ محفوظ کریں")}
+                </Button>
+              </>
+            ) : (
+            <>
             <Button
               variant="outline"
               disabled={!selectedWorkers.length || !selectedDates.length}
@@ -1862,6 +2032,8 @@ export function WeeklyBoard({ initial, onReturn }: {
                 "اس دن پر لاگو کریں",
               )}
             </Button>
+            </>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

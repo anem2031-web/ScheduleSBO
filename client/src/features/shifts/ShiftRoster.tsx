@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { Language } from "@/lib/i18n";
 import { WorkerPhoto } from "@/components/workers/WorkerPhoto";
+import { periodClockRange } from "@/components/schedules/period-destination";
 import type { ShiftDayView, ShiftsWorkerView } from "@shared/shifts";
 import { ShiftBreaks } from "./ShiftBreaks";
 import {
@@ -17,12 +18,14 @@ import {
   latestPunchPair,
   plannedSpan,
   remainingShift,
+  rosterTotals,
   weekProgress,
   type Sources,
-} from "./supervisor-model";
+} from "./roster-model";
 import {
   shiftText,
   shiftTimeLabel,
+  shiftAttendanceLabel,
   shiftWorkerName,
   shiftDayLabel,
   shiftTone,
@@ -36,10 +39,14 @@ export type WorkerActions = {
   openWorker: (worker: ShiftsWorkerView) => void;
 };
 export type RosterActions = WorkerActions & {
+  editWorkerId: number | null;
+  toggleWorker?: (id: number) => void;
   now: number;
   today: string;
   sources: Sources;
-  supervisorId: number;
+  supervisorId?: number;
+  detailed: boolean;
+  attendance: boolean;
   hasDay: (workerId: number, date: string) => boolean;
   select: (
     worker: ShiftsWorkerView,
@@ -71,7 +78,10 @@ export function Progress({
         {wk?.mode === "daily"
           ? t("احتساب يومي", "Daily calculation", "یومیہ حساب")
           : t("المخطط", "Planned", "منصوبہ")}{" "}
-        · <bdi>{balanceTime(wk?.plannedMinutes ?? worker.plannedMinutes)}</bdi>
+        ·{" "}
+        <bdi>
+          {balanceTime(wk?.plannedMinutes ?? rosterTotals([worker]).planned)}
+        </bdi>
       </small>
     );
   }
@@ -108,26 +118,93 @@ export function WorkerButton({
   actions,
 }: {
   worker: ShiftsWorkerView;
-  actions: WorkerActions;
+  actions: RosterActions;
 }) {
+  const { toggleWorker, editWorkerId, language } = actions;
+  const t = copyFor(language);
   const name = shiftWorkerName(worker, actions.language);
-  return (
-    <button
-      type="button"
-      className="sv-worker"
-      onClick={() => actions.openWorker(worker)}
-    >
-      <span className="sv-id">
-        <WorkerPhoto className="sv-avatar" name={name} jpeg={actions.photos[worker.id]} />
-        <span>
-          <strong>{name}</strong>
-          <small>
-            {worker.employeeId} · {worker.jobTitleName || worker.departmentName}
-          </small>
-        </span>
+  const identity = (
+    <span className="sv-id">
+      <WorkerPhoto
+        className="sv-avatar"
+        name={name}
+        jpeg={actions.photos[worker.id]}
+      />
+      <span>
+        <strong>{name}</strong>
+        <small>
+          {worker.employeeId} · {worker.jobTitleName || worker.departmentName}
+        </small>
       </span>
-      <Progress worker={worker} language={actions.language} />
-    </button>
+    </span>
+  );
+  const totals = actions.detailed ? rosterTotals([worker]) : undefined;
+  const progress = (
+    <>
+      <Progress worker={worker} language={language} />
+      {worker.requiredDailyMinutes == null && (
+        <small className="sv-missing">
+          {t(
+            "بطاقة الدوام غير مكتملة",
+            "Incomplete duty settings",
+            "ڈیوٹی کی ترتیبات نامکمل",
+          )}
+        </small>
+      )}
+      {totals && (
+        <small className="sv-week-hours">
+          {t("المخطط للأسبوع", "Week plan", "ہفتے کا منصوبہ")}{" "}
+          <bdi>{balanceTime(totals.planned)}</bdi>
+          {actions.attendance && (
+            <>
+              {" "}
+              · {t("المسجل", "Recorded", "درج شدہ")}{" "}
+              <bdi>{balanceTime(totals.recorded)}</bdi>
+            </>
+          )}
+        </small>
+      )}
+    </>
+  );
+  const openSummary = () => actions.openWorker(worker);
+  if (!toggleWorker) {
+    return (
+      <button type="button" className="sv-worker" onClick={openSummary}>
+        {identity}
+        {progress}
+      </button>
+    );
+  }
+  const select = t(
+    "تحديد العامل للتعديل",
+    "Select worker for editing",
+    "ترمیم کے لیے ملازم منتخب کریں",
+  );
+  const summary = t("ملخص العامل", "Worker summary", "ملازم کا خلاصہ");
+  return (
+    <div className="sv-worker-panel">
+      <button
+        type="button"
+        className="sv-worker"
+        aria-pressed={editWorkerId === worker.id}
+        aria-label={`${select} · ${name} · ${worker.employeeId}`}
+        title={select}
+        onClick={() => toggleWorker(worker.id)}
+      >
+        {identity}
+      </button>
+      <button
+        type="button"
+        className="sv-worker-summary"
+        title={summary}
+        onClick={openSummary}
+      >
+        <span className="sr-only">
+          {summary} · {name} · {worker.employeeId}
+        </span>
+        {progress}
+      </button>
+    </div>
   );
 }
 
@@ -140,7 +217,8 @@ export function ShiftCell({
   day: ShiftDayView;
   actions: RosterActions;
 }) {
-  const { language, sources, now, today, supervisorId } = actions,
+  const { language, sources, now, today, supervisorId, detailed, attendance } =
+      actions,
     t = copyFor(language);
   const dayFacts = facts(day, sources, now),
     active = dayFacts.break;
@@ -193,7 +271,7 @@ export function ShiftCell({
       )}
       {!displayState && !day.periods.length && (
         <button type="button" className="sv-off empty" onClick={() => open()}>
-          {day.movementCount ? (
+          {attendance && day.movementCount ? (
             <>
               <CircleAlert size={15} />
               {t("حركات دون شفت", "Unscheduled punches", "بغیر شفٹ اندراج")}
@@ -212,19 +290,36 @@ export function ShiftCell({
         const tone = shiftTone(period.startTime),
           Icon = tone === "morning" ? Sun : Moon;
         const place = periodPlace(period);
+        const range = periodClockRange(
+          period.startTime.slice(0, 5),
+          period.endTime.slice(0, 5),
+        );
+        const observed = period.attendance;
+        const destination = [period.costCenter, place]
+          .filter(Boolean)
+          .join(" · ");
         return (
           <button
             key={period.id}
             type="button"
             onClick={() => open(period.id)}
             className={"sv-slot " + tone}
-            title={[period.supervisorName, place].filter(Boolean).join(" · ")}
+            title={[range, destination, period.supervisorName]
+              .filter(Boolean)
+              .join(" · ")}
+            aria-label={[
+              shiftWorkerName(worker, language),
+              day.date,
+              range,
+              destination,
+              period.supervisorName,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           >
             <span>
               <Icon size={14} />
-              <bdi dir="ltr">
-                {period.startTime.slice(0, 5)} – {period.endTime.slice(0, 5)}
-              </bdi>
+              <bdi dir="ltr">{range}</bdi>
             </span>
             {period.attendance.isTakeoverBackup ? (
               <small>{t("احتياط", "Backup", "متبادل")}</small>
@@ -236,10 +331,30 @@ export function ShiftCell({
                 </small>
               )
             )}
-            {period.supervisorId !== supervisorId && (
+            {detailed && destination && (
+              <small className="sv-destination">{destination}</small>
+            )}
+            {(detailed || period.supervisorId !== supervisorId) && (
               <small>
                 {period.supervisorName ||
                   t("مشرف آخر", "Other supervisor", "دوسرا سپروائزر")}
+              </small>
+            )}
+            {detailed && attendance && (
+              <small className="sv-observed">
+                {shiftAttendanceLabel(observed.status, language)}
+                {(observed.checkInUtc || observed.checkOutUtc) && (
+                  <bdi dir="ltr">
+                    {shiftTimeLabel(observed.checkInUtc, language)} –{" "}
+                    {shiftTimeLabel(observed.checkOutUtc, language)}
+                  </bdi>
+                )}
+                {!!observed.earlyMinutes && observed.earlyMinutes > 0 && (
+                  <em>
+                    {t("خروج مبكر", "Left early", "جلد روانگی")} ·{" "}
+                    <bdi>{balanceTime(observed.earlyMinutes)}</bdi>
+                  </em>
+                )}
               </small>
             )}
           </button>
@@ -262,13 +377,44 @@ export function ShiftCell({
           </span>
         </button>
       )}
-      {(dayFacts.absent ||
+      {detailed &&
+        (day.permissions.length > 0 ||
+          (attendance &&
+            (day.unmatchedPunches > 0 || !!day.recordedDayStates?.length))) && (
+          <button className="sv-day-flags" type="button" onClick={() => open()}>
+            {attendance &&
+              day.recordedDayStates?.map((r) => (
+                <span key={r.id}>
+                  {r.status === "absent"
+                    ? t("غياب مسجل", "Recorded absence", "درج شدہ غیر حاضری")
+                    : t("إعفاء مسجل", "Recorded exemption", "درج شدہ معافی")}
+                </span>
+              ))}
+            {attendance && day.unmatchedPunches > 0 && (
+              <span>
+                {t(
+                  "حركات تحتاج مطابقة",
+                  "Unmatched punches",
+                  "غیر مطابق اندراجات",
+                )}{" "}
+                · {day.unmatchedPunches}
+              </span>
+            )}
+            {day.permissions.map((p) => (
+              <span key={p.id}>
+                {t("استئذان معتمد", "Approved time off", "منظور شدہ اجازت")}{" "}
+                <bdi dir="ltr">{periodClockRange(p.startTime, p.endTime)}</bdi>
+              </span>
+            ))}
+          </button>
+        )}
+      {((dayFacts.absent && !detailed) ||
         dayFacts.review ||
         dayFacts.late ||
         (dayFacts.closed && day.date === today) ||
-        day.permissions.length > 0) && (
+        (!detailed && day.permissions.length > 0)) && (
         <button type="button" className="sv-tags" onClick={() => open()}>
-          {dayFacts.absent && (
+          {!detailed && dayFacts.absent && (
             <span className="bad">{t("غياب مسجل", "Absent", "غیر حاضر")}</span>
           )}
           {dayFacts.review && (
@@ -280,7 +426,7 @@ export function ShiftCell({
           {dayFacts.closed && day.date === today && !dayFacts.review && (
             <span>{t("انصرف", "Out", "روانگی")}</span>
           )}
-          {!!day.permissions.length && (
+          {!detailed && !!day.permissions.length && (
             <span className="warn">{t("استئذان", "Permission", "اجازت")}</span>
           )}
         </button>
@@ -299,7 +445,7 @@ export function ShiftCell({
   );
 }
 
-export function SupervisorRoster({
+export function ShiftRoster({
   workers,
   actions,
   dates,
@@ -316,6 +462,15 @@ export function SupervisorRoster({
 }) {
   const { language, sources, now } = actions,
     t = copyFor(language);
+  const editHint = actions.toggleWorker && (
+    <small className="sv-edit-hint">
+      {t(
+        "اضغط الاسم للتعديل والرصيد للملخص",
+        "Select a name to edit or the balance for a summary",
+        "ترمیم کے لیے نام، خلاصے کے لیے بیلنس دبائیں",
+      )}
+    </small>
+  );
   const dayButton = (date: string) => (
     <button
       key={date}
@@ -346,6 +501,7 @@ export function SupervisorRoster({
         </p>
       ) : daily ? (
         <div className="sv-daylist">
+          {editHint}
           {workers.map((worker) => {
             const day = worker.days.find((d) => d.date === selected);
             if (!day) return null;
@@ -365,10 +521,14 @@ export function SupervisorRoster({
                         ? t("حاضر", "Present", "حاضر")
                         : null;
             return (
-              <div key={worker.id} className="sv-row">
+              <div
+                key={worker.id}
+                className="sv-row"
+                data-edit-selected={actions.editWorkerId === worker.id}
+              >
                 <WorkerButton worker={worker} actions={actions} />
                 <ShiftCell day={day} actions={actions} worker={worker} />
-                {sources.attendance !== "restricted" && (
+                {actions.attendance && (
                   <>
                     <div className="sv-punch">
                       <small>{t("الدخول", "In", "آمد")}</small>
@@ -401,11 +561,15 @@ export function SupervisorRoster({
         </div>
       ) : (
         <div className="sv-scroll">
-          <table className="sv-grid">
+          <table
+            className="sv-grid"
+            aria-label={t("شفتات الأسبوع", "Weekly shifts", "ہفتہ وار شفٹیں")}
+          >
             <thead>
               <tr>
                 <th>
                   {t("العامل · رصيد الأسبوع", "Worker · Week", "ملازم · ہفتہ")}
+                  {editHint}
                 </th>
                 {dates.map((d) => (
                   <th key={d} data-selected={d === selected}>
@@ -416,7 +580,10 @@ export function SupervisorRoster({
             </thead>
             <tbody>
               {workers.map((worker) => (
-                <tr key={worker.id}>
+                <tr
+                  key={worker.id}
+                  data-edit-selected={actions.editWorkerId === worker.id}
+                >
                   <td>
                     <WorkerButton worker={worker} actions={actions} />
                   </td>

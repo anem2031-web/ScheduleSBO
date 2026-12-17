@@ -12,11 +12,12 @@ import {
   latestPunchPair,
   plannedSpan,
   remainingShift,
+  rosterTotals,
   safeCSV,
   summaryRows,
   weekProgress,
   type Sources,
-} from "./supervisor-model";
+} from "./roster-model";
 
 const date = "2026-12-16";
 const stamp = (clock: string, next = false) =>
@@ -77,6 +78,38 @@ function day(changes: Partial<ShiftDayView> = {}): ShiftDayView {
     ...changes,
   };
 }
+
+it("counts shown periods with paid breaks once and excludes backup shifts", () => {
+  const rows = [
+    {
+      days: [
+        day({
+          periods: [
+            shift({ actualMinutes: 565 }),
+            shift({ isTakeoverBackup: true, actualMinutes: 60 }),
+          ],
+        }),
+        day({
+          date: "2026-12-17",
+          periods: [
+            shift(),
+            { ...shift(), startTime: "07:00", endTime: "12:00" },
+          ],
+        }),
+      ],
+    },
+  ];
+  expect(rosterTotals(rows)).toEqual({ planned: 1500, recorded: 565 });
+  expect(rosterTotals(rows, date)).toEqual({ planned: 600, recorded: 565 });
+  expect(rosterTotals(rows, "2026-12-17")).toEqual({
+    planned: 900,
+    recorded: null,
+  });
+  expect(
+    rosterTotals([{ days: [day({ periods: [shift({ actualMinutes: 0 })] })] }])
+      .recorded,
+  ).toBe(0);
+});
 
 function worker(id: number, ...days: ShiftDayView[]): ShiftsWorkerView {
   return {

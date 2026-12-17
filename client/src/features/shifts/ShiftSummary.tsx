@@ -4,12 +4,13 @@ import { Download, X } from "lucide-react";
 import { WorkerPhoto } from "@/components/workers/WorkerPhoto";
 import type { ShiftsWorkerView } from "@shared/shifts";
 import type { Language } from "@/lib/i18n";
+import { copyFor, type RosterActions, type WorkerActions } from "./ShiftRoster";
 import {
-  copyFor,
-  type RosterActions,
-  type WorkerActions,
-} from "./SupervisorRoster";
-import { balanceTime, plannedSpan, safeCSV } from "./supervisor-model";
+  balanceTime,
+  plannedSpan,
+  rosterTotals,
+  safeCSV,
+} from "./roster-model";
 import {
   shiftWorkerName,
   shiftDateLabel,
@@ -18,6 +19,13 @@ import {
 
 function reportColumns(language: Language, overtime: boolean) {
   const t = copyFor(language);
+  // The API only supplies the settlement snapshot with overtime access.
+  // Attendance-only viewers see the scheduled and observed periods in scope.
+  if (!overtime)
+    return [
+      [t("الدوام المخطط", "Planned hours", "مقررہ وقت"), "planned"],
+      [t("الحضور المسجل", "Recorded hours", "درج شدہ حاضری"), "recorded"],
+    ] as const;
   return [
     [t("مستهدف الأسبوع", "Week target", "ہفتے کا ہدف"), "targetMinutes"],
     [t("المخطط", "Planned", "منصوبہ"), "plannedMinutes"],
@@ -27,18 +35,11 @@ function reportColumns(language: Language, overtime: boolean) {
     [t("الرصيد", "Credited", "کل"), "creditedMinutes"],
     [t("المتبقي", "Left", "باقی"), "remainingMinutes"],
     [t("التأخير", "Late", "تاخیر"), "lateMinutes"],
-    ...(overtime
-      ? ([
-          [
-            t("زيادة مخططة", "Planned excess", "منصوبہ بند اضافہ"),
-            "plannedExtraMinutes",
-          ],
-          [
-            t("زيادة أسبوعية", "Weekly excess", "ہفتہ وار اضافہ"),
-            "extraMinutes",
-          ],
-        ] as const)
-      : []),
+    [
+      t("زيادة مخططة", "Planned excess", "منصوبہ بند اضافہ"),
+      "plannedExtraMinutes",
+    ],
+    [t("زيادة أسبوعية", "Weekly excess", "ہفتہ وار اضافہ"), "extraMinutes"],
   ] as const;
 }
 function reportFor(
@@ -62,11 +63,14 @@ function reportFor(
       : w
         ? t("أسبوعي", "Weekly", "ہفتہ وار")
         : "—";
-  const values = reportColumns(language, overtime).map(([, key]) =>
-    balanceTime(
+  const totals = !overtime ? rosterTotals([worker]) : undefined;
+  const values = reportColumns(language, overtime).map(([, key]) => {
+    if (key === "planned" || key === "recorded")
+      return balanceTime(totals?.[key]);
+    return balanceTime(
       key === "targetMinutes" && w?.mode === "daily" ? null : w?.[key],
-    ),
-  );
+    );
+  });
   return { worker, mode, state, values };
 }
 
@@ -82,7 +86,7 @@ function WeekNote({ language }: { language: Language }) {
   );
 }
 
-export function SupervisorReport({
+export function ShiftReport({
   workers,
   actions,
   weekStart,
@@ -102,8 +106,9 @@ export function SupervisorReport({
   const labels = [
     t("الرقم", "ID", "نمبر"),
     t("العامل", "Worker", "ملازم"),
-    t("الاحتساب", "Mode", "طریقہ"),
-    t("الحالة", "Status", "حالت"),
+    ...(overtime
+      ? [t("الاحتساب", "Mode", "طریقہ"), t("الحالة", "Status", "حالت")]
+      : []),
     ...columns.map((c) => c[0]),
   ];
   function download() {
@@ -115,8 +120,7 @@ export function SupervisorReport({
             weekStart,
             r.worker.employeeId,
             shiftWorkerName(r.worker, language),
-            r.mode,
-            r.state,
+            ...(overtime ? [r.mode, r.state] : []),
             ...r.values,
           ]),
         ]),
@@ -133,11 +137,17 @@ export function SupervisorReport({
     <>
       <div className="sv-tools">
         <strong>
-          {t(
-            "ساعات الأسبوع والتأخير",
-            "Weekly hours and lateness",
-            "ہفتہ وار اوقات اور تاخیر",
-          )}
+          {overtime
+            ? t(
+                "ساعات الأسبوع والتأخير",
+                "Weekly hours and lateness",
+                "ہفتہ وار اوقات اور تاخیر",
+              )
+            : t(
+                "ساعات الفترات المعروضة",
+                "Hours for visible shifts",
+                "ظاہر کردہ شفٹوں کے اوقات",
+              )}
         </strong>
         <Link href="/attendance" className="sv-btn">
           {t("تفاصيل الحضور", "Attendance", "حاضری")}
@@ -168,7 +178,10 @@ export function SupervisorReport({
               <tr key={worker.id}>
                 <td>{worker.employeeId}</td>
                 <td>
-                  <button className="flex items-center gap-2" onClick={() => actions.openWorker(worker)}>
+                  <button
+                    className="flex items-center gap-2"
+                    onClick={() => actions.openWorker(worker)}
+                  >
                     <WorkerPhoto
                       className="sv-avatar"
                       jpeg={actions.photos[worker.id]}
@@ -177,8 +190,12 @@ export function SupervisorReport({
                     {shiftWorkerName(worker, language)}
                   </button>
                 </td>
-                <td>{mode}</td>
-                <td>{state}</td>
+                {overtime && (
+                  <>
+                    <td>{mode}</td>
+                    <td>{state}</td>
+                  </>
+                )}
                 {values.map((v, i) => (
                   <td key={i}>
                     <bdi dir="ltr">{v}</bdi>
@@ -194,7 +211,7 @@ export function SupervisorReport({
           {t("لا توجد نتائج", "No results", "کوئی نتیجہ نہیں")}
         </p>
       )}
-      <WeekNote language={language} />
+      {overtime && <WeekNote language={language} />}
     </>
   );
 }
@@ -216,7 +233,7 @@ export function WorkerSummary({
   overtime: boolean;
   profile: boolean;
   children: React.ReactNode;
-  onOvertime: () => void;
+  onOvertime?: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -265,8 +282,18 @@ export function WorkerSummary({
           {attendance && (
             <>
               <h3>
-                {t("رصيد الأسبوع", "Week balance", "ہفتہ وار ریکارڈ")} · {mode}{" "}
-                · {state}
+                {overtime ? (
+                  <>
+                    {t("رصيد الأسبوع", "Week balance", "ہفتہ وار ریکارڈ")} ·{" "}
+                    {mode} · {state}
+                  </>
+                ) : (
+                  t(
+                    "ساعات الفترات المعروضة",
+                    "Hours for visible shifts",
+                    "ظاہر کردہ شفٹوں کے اوقات",
+                  )
+                )}
               </h3>
               <dl>
                 {reportColumns(language, overtime).map(
@@ -278,7 +305,7 @@ export function WorkerSummary({
                   ),
                 )}
               </dl>
-              <WeekNote language={language} />
+              {overtime && <WeekNote language={language} />}
             </>
           )}
           {children}
@@ -312,7 +339,7 @@ export function WorkerSummary({
               {t("بطاقة العامل", "Worker profile", "کارکن کی تفصیل")}
             </Link>
           )}
-          {overtime && (
+          {overtime && onOvertime && (
             <button className="sv-btn" onClick={onOvertime}>
               {t("مراجعة الإضافي", "Review overtime", "اوور ٹائم دیکھیں")}
             </button>

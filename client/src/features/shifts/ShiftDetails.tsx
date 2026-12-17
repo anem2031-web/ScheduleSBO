@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { Link } from "wouter";
 import { ArrowUpRight, X } from "lucide-react";
 import type { Language } from "@/lib/i18n";
@@ -11,7 +11,7 @@ import type {
 } from "@shared/shifts";
 import { sundayOf } from "@shared/weekly-schedule";
 import { ShiftReviewAction } from "./ShiftCorrectionAction";
-import { plannedSpan } from "./supervisor-model";
+import { plannedSpan } from "./roster-model";
 import {
   shiftAttendanceLabel,
   shiftDateLabel,
@@ -69,35 +69,71 @@ export function overtimeStatusLabel(
 }
 
 export function ShiftDetails({
-  supervisorTools,
-  supervisorFooter,
+  dayTools,
+  supervisorActions,
   worker,
   photo,
   day,
   selectedPeriodId,
+  readOnly,
+  onEditDay,
   language,
   access,
   overtimeUnavailable,
   onClose,
 }: {
-  supervisorTools?: React.ReactNode;
-  supervisorFooter?: React.ReactNode;
+  dayTools?: React.ReactNode;
+  supervisorActions?: React.ReactNode;
   worker: ShiftsWorkerView;
   photo?: string;
   day: ShiftDayView;
   selectedPeriodId?: number;
+  readOnly?: boolean;
+  onEditDay?: () => void;
   language: Language;
   access: Access;
   overtimeUnavailable: boolean;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const corrections = useRef(new Map<number, "dirty" | "saving">());
+  const onCorrectionChange = useCallback(
+    (id: number, state: "dirty" | "saving" | null) => {
+      if (state) corrections.current.set(id, state);
+      else corrections.current.delete(id);
+    },
+    [],
+  );
   const text = (ar: string, en: string, ur: string) =>
     shiftText(language, ar, en, ur);
+  const canLeave = () => {
+    if (Array.from(corrections.current.values()).includes("saving"))
+      return false;
+    return (
+      !corrections.current.size ||
+      window.confirm(
+        text(
+          "لديك طلب تعديل لم ترسله. هل تريد تجاهل التغييرات والمغادرة؟",
+          "Your change request has not been sent. Discard it and leave?",
+          "آپ کی درخواست نہیں بھیجی گئی۔ تبدیلیاں ضائع کر کے نکلیں؟",
+        ),
+      )
+    );
+  };
+  const close = () => {
+    if (canLeave()) onClose();
+  };
   useEffect(() => {
     const node = dialog.current;
     if (node && !node.open) node.showModal();
+    const protect = (event: BeforeUnloadEvent) => {
+      if (!corrections.current.size) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", protect);
     return () => {
+      window.removeEventListener("beforeunload", protect);
       if (node?.open) node.close();
     };
   }, []);
@@ -115,8 +151,11 @@ export function ShiftDetails({
       ref={dialog}
       className="sp-dialog"
       aria-labelledby="shift-detail-title"
-      onCancel={(event) => { if (event.target === event.currentTarget) onClose(); }}
-      onClose={(event) => { if (event.target === event.currentTarget) onClose(); }}
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        close();
+      }}
       onClick={(event) => {
         if (event.target === event.currentTarget) {
           const box = event.currentTarget.getBoundingClientRect();
@@ -126,12 +165,16 @@ export function ShiftDetails({
             event.clientY < box.top ||
             event.clientY > box.bottom
           )
-            onClose();
+            close();
         }
       }}
     >
       <header className="sp-detail-head">
-        <WorkerPhoto className="sp-avatar self-center" name={workerName} jpeg={photo} />
+        <WorkerPhoto
+          className="sp-avatar self-center"
+          name={workerName}
+          jpeg={photo}
+        />
         <div className="min-w-0 flex-1">
           <h2 id="shift-detail-title">{workerName}</h2>
           <p>
@@ -145,7 +188,7 @@ export function ShiftDetails({
         <button
           type="button"
           className="sp-button sp-icon-button"
-          onClick={onClose}
+          onClick={close}
           aria-label={text(
             "إغلاق التفاصيل",
             "Close details",
@@ -156,7 +199,16 @@ export function ShiftDetails({
         </button>
       </header>
       <div className="sp-detail-body">
-        {supervisorTools}
+        {readOnly && (
+          <p data-shift-readonly="" role="status" className="sp-day-summary">
+            {text(
+              "للاطلاع فقط. للتعديل، أغلق التفاصيل واضغط على اسم العامل أو صورته في الجدول.",
+              "View only. To edit, close details and select the worker’s name or photo in the roster.",
+              "صرف دیکھنے کے لیے۔ ترمیم کے لیے تفصیل بند کریں اور فہرست میں نام یا تصویر منتخب کریں۔",
+            )}
+          </p>
+        )}
+        {dayTools}
         {access.attendance && !!day.recordedDayStates?.length && (
           <section className="sp-day-records">
             <h3>
@@ -295,10 +347,11 @@ export function ShiftDetails({
                   )}
                 </dt>
                 <dd>
-                  {shiftDuration(supervisorTools ? plannedSpan(period) : period.plannedMinutes, language)} ·{" "}
+                  {shiftDuration(plannedSpan(period), language)} ·{" "}
                   {text("راحة", "Break", "وقفہ")} {period.breakMinutes}{" "}
                   {text("دقيقة", "min", "منٹ")}
-                  {supervisorTools && period.breakMinutes > 0 && text(" ضمن المدة", " included", " شامل")}
+                  {period.breakMinutes > 0 &&
+                    text(" ضمن المدة", " included", " شامل")}
                 </dd>
               </div>
               <div>
@@ -422,7 +475,12 @@ export function ShiftDetails({
                         {text("دقيقة", "min", "منٹ")}
                         {!!period.attendance.excludedMakeupMinutes && (
                           <>
-                            {" · "}{text("مستبعد من الإضافي", "Excluded from overtime", "اوور ٹائم سے خارج")}{" "}
+                            {" · "}
+                            {text(
+                              "مستبعد من الإضافي",
+                              "Excluded from overtime",
+                              "اوور ٹائم سے خارج",
+                            )}{" "}
                             {period.attendance.excludedMakeupMinutes}{" "}
                             {text("دقيقة", "min", "منٹ")}
                           </>
@@ -450,27 +508,52 @@ export function ShiftDetails({
             </dl>
             {access.attendance && !!period.attendance.observedBreakMinutes && (
               <div className="sp-detail-issue">
-                {text("الاستراحة المسجلة", "Recorded break", "درج شدہ وقفہ")} · {shiftDuration(period.attendance.observedBreakMinutes, language)}
-                {!!period.attendance.breakExcessMinutes && <> · {text("الزيادة", "Excess", "اضافہ")} {shiftDuration(period.attendance.breakExcessMinutes, language)}</>}
-                {!period.breakMinutes && <> · {text("خارج الفترة المعتمدة", "Unscheduled", "غیر مقررہ")}</>}
+                {text("الاستراحة المسجلة", "Recorded break", "درج شدہ وقفہ")} ·{" "}
+                {shiftDuration(
+                  period.attendance.observedBreakMinutes,
+                  language,
+                )}
+                {!!period.attendance.breakExcessMinutes && (
+                  <>
+                    {" "}
+                    · {text("الزيادة", "Excess", "اضافہ")}{" "}
+                    {shiftDuration(
+                      period.attendance.breakExcessMinutes,
+                      language,
+                    )}
+                  </>
+                )}
+                {!period.breakMinutes && (
+                  <>
+                    {" "}
+                    · {text("خارج الفترة المعتمدة", "Unscheduled", "غیر مقررہ")}
+                  </>
+                )}
               </div>
             )}
-            {access.attendance && !!period.attendance.breakWorkCandidateMinutes && (
-              <div className="sp-detail-issue">
-                {text("لم تُسجل استراحة. راجع قرار العمل خلالها في الإضافي والتبرير.", "No break recorded. See the decision in overtime reviews.", "وقفہ درج نہیں۔ اوور ٹائم میں فیصلہ دیکھیں۔")}
-              </div>
-            )}
-            {access.attendance && !period.attendance.breakWorkCandidateMinutes && period.attendance.issues.length > 0 && (
-              <div className="sp-detail-issue">
-                {Array.from(
-                  new Set(
-                    period.attendance.issues.map((issue) =>
-                      shiftIssueLabel(issue, language),
+            {access.attendance &&
+              !!period.attendance.breakWorkCandidateMinutes && (
+                <div className="sp-detail-issue">
+                  {text(
+                    "لم تُسجل استراحة. راجع قرار العمل خلالها في الإضافي والتبرير.",
+                    "No break recorded. See the decision in overtime reviews.",
+                    "وقفہ درج نہیں۔ اوور ٹائم میں فیصلہ دیکھیں۔",
+                  )}
+                </div>
+              )}
+            {access.attendance &&
+              !period.attendance.breakWorkCandidateMinutes &&
+              period.attendance.issues.length > 0 && (
+                <div className="sp-detail-issue">
+                  {Array.from(
+                    new Set(
+                      period.attendance.issues.map((issue) =>
+                        shiftIssueLabel(issue, language),
+                      ),
                     ),
-                  ),
-                ).join(" · ")}
-              </div>
-            )}
+                  ).join(" · ")}
+                </div>
+              )}
             {access.overtime && (
               <div className="sp-detail-overtime">
                 <strong>
@@ -494,18 +577,22 @@ export function ShiftDetails({
                       <li key={item.id}>
                         <span>
                           {item.workedBreak
-                            ? text("العمل خلال الاستراحة المعتمدة","Worked through a paid break","منظور شدہ وقفے میں کام")
-                            : item.kind === "actual"
                             ? text(
-                                "إضافي فعلي",
-                                "Actual overtime",
-                                "حقیقی اوور ٹائم",
+                                "العمل خلال الاستراحة المعتمدة",
+                                "Worked through a paid break",
+                                "منظور شدہ وقفے میں کام",
                               )
-                            : text(
-                                "إضافي مخطط",
-                                "Planned overtime",
-                                "منصوبہ بند اوور ٹائم",
-                              )}{" "}
+                            : item.kind === "actual"
+                              ? text(
+                                  "إضافي فعلي",
+                                  "Actual overtime",
+                                  "حقیقی اوور ٹائم",
+                                )
+                              : text(
+                                  "إضافي مخطط",
+                                  "Planned overtime",
+                                  "منصوبہ بند اوور ٹائم",
+                                )}{" "}
                           · {shiftDuration(item.requestedMinutes, language)}
                         </span>
                         <span>
@@ -529,11 +616,14 @@ export function ShiftDetails({
                 )}
               </div>
             )}
-            {access.attendance && access.correctionSupervisorId != null &&
+            {!readOnly &&
+              access.attendance &&
+              access.correctionSupervisorId != null &&
               access.correctionSupervisorId === period.supervisorId &&
               (selectedPeriodId == null || selectedPeriodId === period.id) &&
               period.attendance.checkInUtc && (
                 <ShiftReviewAction
+                  onDraftChange={onCorrectionChange}
                   date={day.date}
                   key={[period.id, period.startTime, period.endTime].join("/")}
                   workerId={worker.id}
@@ -682,57 +772,93 @@ export function ShiftDetails({
           )}
         </p>
       </div>
-      <footer className="sp-detail-footer">
-        {supervisorFooter ?? <>
-        <Link href={schedulesUrl} className="sp-button sp-button-primary">
-          <ArrowUpRight size={15} />
-          {access.scheduleEdit
-            ? text(
-                "فتح الجدول والتعديل",
-                "Open schedule / edit",
-                "شیڈول کھولیں / ترمیم کریں",
-              )
-            : text(
-                "فتح الجدول الأسبوعي",
-                "Open weekly schedule",
-                "ہفتہ وار شیڈول کھولیں",
-              )}
-        </Link>
-        {access.attendance && (
-          <Link href={attendanceUrl} className="sp-button">
-            {text("سجل الحضور", "Attendance record", "حاضری کا ریکارڈ")}
-          </Link>
-        )}
-        {access.attendance && (
-          <Link href={`/breaks?${context}&date=${day.date}`} className="sp-button">
-            {text("الاستراحات","Breaks","وقفے")}
-          </Link>
-        )}
-        {access.policyReviews && (
-          <Link href={`/policy-reviews?workerId=${worker.id}&fromDate=${day.date}&toDate=${day.date}`} className="sp-button">
-            {text("التفسيرات والتقارير", "Explanations and reports", "وضاحتیں اور رپورٹیں")}
-          </Link>
-        )}
-        {access.overtime && (
-          <Link href={`/overtime?${context}`} className="sp-button">
-            {text("العمل الإضافي", "Overtime", "اوور ٹائم")}
-          </Link>
-        )}
-        {access.leaves && (
-          <Link href={`/requests?${context}`} className="sp-button">
-            {text(
-              "الإجازات والاستئذان",
-              "Leave and time off",
-              "چھٹی اور عارضی چھٹی",
+      <footer
+        className="sp-detail-footer"
+        onClickCapture={(event) => {
+          if ((event.target as Element).closest("a, button") && !canLeave()) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+      >
+        {readOnly ? (
+          <button type="button" onClick={close} className="sp-button">
+            {text("العودة إلى شفتات", "Back to shifts", "شفٹوں پر واپس")}
+          </button>
+        ) : (
+          <>
+            {access.scheduleEdit && onEditDay && (
+              <button
+                type="button"
+                onClick={onEditDay}
+                className="sp-button sp-button-primary"
+              >
+                {text("تعديل الفترة", "Edit shift", "شفٹ میں ترمیم")}
+              </button>
             )}
-          </Link>
+            {supervisorActions ?? (
+              <>
+                {!access.scheduleEdit && (
+                  <Link
+                    href={schedulesUrl}
+                    className="sp-button sp-button-primary"
+                  >
+                    <ArrowUpRight size={15} />
+                    {text(
+                      "فتح الجدول الأسبوعي",
+                      "Open weekly schedule",
+                      "ہفتہ وار شیڈول کھولیں",
+                    )}
+                  </Link>
+                )}
+                {access.attendance && (
+                  <Link href={attendanceUrl} className="sp-button">
+                    {text("سجل الحضور", "Attendance record", "حاضری کا ریکارڈ")}
+                  </Link>
+                )}
+                {access.attendance && (
+                  <Link
+                    href={`/breaks?${context}&date=${day.date}`}
+                    className="sp-button"
+                  >
+                    {text("الاستراحات", "Breaks", "وقفے")}
+                  </Link>
+                )}
+                {access.policyReviews && (
+                  <Link
+                    href={`/policy-reviews?workerId=${worker.id}&fromDate=${day.date}&toDate=${day.date}`}
+                    className="sp-button"
+                  >
+                    {text(
+                      "التفسيرات والتقارير",
+                      "Explanations and reports",
+                      "وضاحتیں اور رپورٹیں",
+                    )}
+                  </Link>
+                )}
+                {access.overtime && (
+                  <Link href={`/overtime?${context}`} className="sp-button">
+                    {text("العمل الإضافي", "Overtime", "اوور ٹائم")}
+                  </Link>
+                )}
+                {access.leaves && (
+                  <Link href={`/requests?${context}`} className="sp-button">
+                    {text(
+                      "الإجازات والاستئذان",
+                      "Leave and time off",
+                      "چھٹی اور عارضی چھٹی",
+                    )}
+                  </Link>
+                )}
+                {access.workers && (
+                  <Link href={`/workers/${worker.id}`} className="sp-button">
+                    {text("بطاقة العامل", "Worker profile", "ملازم کی پروفائل")}
+                  </Link>
+                )}
+              </>
+            )}
+          </>
         )}
-        {access.workers && (
-          <Link href={`/workers/${worker.id}`} className="sp-button">
-            {text("بطاقة العامل", "Worker profile", "ملازم کی پروفائل")}
-          </Link>
-        )}
-        </>}
       </footer>
     </dialog>
   );

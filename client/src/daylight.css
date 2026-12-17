@@ -362,9 +362,7 @@ html:root .delivery-metrics button[aria-pressed=true] span { color: var(--primar
     background: transparent;
     padding: 0;
   }
-  html:root .shifts-page .sp-panel { border-radius: 24px; border-color: white; }
-  html:root .shifts-page :is(.sp-button,.sp-source,.sp-segmented,.sp-segmented button) { border-radius: 22px; }
-  html:root .shifts-page .sp-segmented button[aria-pressed=true] { color: white; background: #303030; }
+  html:root .shifts-page :is(.sp-button,.sp-source) { border-radius: 22px; }
   html:root .shifts-page .sp-button-primary { color: #292722; background: var(--primary); border-color: var(--primary); }
   html:root .shifts-page .sp-button-primary:hover:not(:disabled) { background: #f6ce45; }
 }

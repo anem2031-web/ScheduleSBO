@@ -260,6 +260,19 @@ export const schedulesRouter = router({
             z.object({
               workerId: z.number().int().positive(),
               workDate: dateStr,
+              targetPeriodId: z.number().int().positive().nullable().optional(),
+              expectedPeriods: z.array(z.object({
+                id: z.number().int().positive(),
+                supervisorId: z.number().int().positive(),
+                startTime: timeStr,
+                endTime: timeStr,
+                status: z.string().max(32),
+                breakMinutes: z.number().int().min(0),
+                costCenterId: z.number().int().positive().nullable(),
+                locationId: z.number().int().positive().nullable(),
+                departmentId: z.number().int().positive().nullable(),
+                jobTitleId: z.number().int().positive().nullable(),
+              })).max(36).optional(),
               intervals: z
                 .array(
                   z.object({

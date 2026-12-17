@@ -1,4 +1,4 @@
-/* Supervisor shifts: the clock and hours stay readable in both directions. */
+/* The schedule grid is shared across roles and writing directions. */
 .sv,
 .sv-workspace {
   color: #282a29;
@@ -311,10 +311,25 @@ html:root .executive-page .sv-head h1 {
   margin-inline-start: auto;
   position: relative;
 }
+.sv-detail-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  padding: 5px 10px;
+  font-weight: 700;
+  color: #414440;
+}
+.sv-detail-switch[aria-pressed="true"] {
+  color: #292722;
+  background: #ffed9f;
+  border-color: #f6db69;
+}
 .sv-guide summary {
   gap: 4px;
 }
-.sv-guide p {
+.sv-guide-copy {
   position: absolute;
   z-index: 7;
   inset-inline-end: 0;
@@ -327,6 +342,27 @@ html:root .executive-page .sv-head h1 {
   padding: 16px;
   border-radius: 15px;
   box-shadow: 0 6px 18px #0002;
+}
+.sv-guide-copy p + p {
+  margin-block-start: 8px;
+}
+.sv-totals {
+  display: flex;
+  gap: 6px 18px;
+  flex-wrap: wrap;
+  padding: 12px 5px 0;
+  align-items: center;
+  color: var(--dim);
+  font-size: 12px;
+}
+.sv-totals bdi {
+  margin-inline-start: 4px;
+  font-weight: 700;
+  color: #272925;
+}
+.sv-totals small {
+  margin-inline-start: auto;
+  font-size: 11px;
 }
 .sv-note,
 .sv-empty,
@@ -432,14 +468,31 @@ html:root .executive-page .sv-head h1 {
 .sv-grid .sv-date:hover {
   background: #0001;
 }
-.sv-worker {
+.sv-edit-hint {
+  display: block;
+  color: var(--dim);
+  font-size: 10px;
+  line-height: 1.45;
+}
+.sv-daylist .sv-edit-hint {
+  font-size: 11px;
+}
+.sv-worker,
+.sv-worker-summary {
   display: block;
   text-align: start;
   width: 100%;
   padding: 6px 0;
   border-radius: 9px;
 }
+.sv-worker-panel .sv-worker {
+  padding-bottom: 0;
+}
+.sv-worker-summary {
+  padding-top: 0;
+}
 .sv-worker:hover .sv-id strong,
+.sv-worker-summary:hover bdi,
 .sv-report button:hover {
   text-decoration: underline;
   text-underline-offset: 4px;
@@ -453,7 +506,8 @@ html:root .executive-page .sv-head h1 {
   display: block;
 }
 .sv-id small,
-.sv-worker > small {
+.sv-worker > small,
+.sv-worker-summary > small {
   display: block;
   font-size: 11px;
   color: var(--dim);
@@ -601,6 +655,50 @@ html:root .executive-page .sv-head h1 {
 .sv-slot > span bdi {
   white-space: nowrap;
 }
+.sv-slot > span {
+  max-width: 100%;
+}
+.sv-slot > span svg {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.sv-slot .sv-destination,
+.sv-slot .sv-observed,
+.sv-week-hours {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.sv-slot .sv-observed,
+.sv-day-flags {
+  display: grid;
+  justify-items: center;
+  border-radius: 7px;
+  padding: 3px 6px;
+  background: #ffffffa6;
+}
+.sv .sv-week-hours,
+.sv .sv-missing {
+  margin-top: 6px;
+}
+.sv .sv-missing,
+.sv-observed em,
+.sv-day-flags {
+  color: #913c0b;
+  font-size: 11px;
+  font-style: normal;
+}
+.sv-day-flags {
+  gap: 3px;
+  background: #fff2d6;
+}
+.sv-grid .sv-slot small {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.sv-grid .sv-slot > span {
+  font-size: 11.5px;
+}
 .sv-dot {
   position: absolute;
   inset-inline-end: 3px;
@@ -666,6 +764,10 @@ html:root .executive-page .sv-head h1 {
 }
 .sv-row .sv-cell {
   height: auto;
+}
+.sv-row[data-edit-selected="true"] {
+  outline: 1px solid #ce293d;
+  outline-offset: -1px;
 }
 .sv-state {
   font-weight: 700;
@@ -804,9 +906,11 @@ html:root .executive-page .sv-head h1 {
 }
 @media (max-width: 1050px) {
   .sv-stats {
-    grid-template-columns: repeat(3, 1fr);
+    display: flex;
+    flex-wrap: wrap;
   }
   .sv-stats button {
+    flex: 1 1 calc((100% - 24px) / 3);
     padding: 10px;
   }
   .sv-control > .sv-tools {
@@ -852,7 +956,6 @@ html:root .executive-page .sv-head h1 {
     gap: 0;
   }
   .sv-stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
     margin-bottom: 12px;
   }
@@ -954,6 +1057,17 @@ html:root .executive-page .sv-head h1 {
     font-size: 10px;
     gap: 5px 9px;
   }
+  .sv-detail-switch {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+  .sv-totals {
+    font-size: 11px;
+    gap: 6px 12px;
+  }
+  .sv-totals small {
+    width: 100%;
+  }
   .sv-guide span {
     gap: 3px;
   }
@@ -976,11 +1090,6 @@ html:root .executive-page .sv-head h1 {
   }
   .sv:has(.sv-daylist) .sv-guide > span {
     display: none;
-  }
-  .sv:has(.sv-daylist) .sv-key {
-    width: auto;
-    flex: 1;
-    order: 0;
   }
   .sv-guide summary {
     font-size: 0;
@@ -1025,6 +1134,7 @@ html:root .executive-page .sv-head h1 {
     padding: 10px 2px 14px;
   }
   .sv-row .sv-worker,
+  .sv-row .sv-worker-panel,
   .sv-row .sv-cell {
     grid-column: 1/-1;
   }
@@ -1042,7 +1152,7 @@ html:root .executive-page .sv-head h1 {
   }
   .sv-row .sv-cell {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     padding: 5px;
     min-height: 0;
   }
@@ -1056,6 +1166,13 @@ html:root .executive-page .sv-head h1 {
   .sv-row .sv-slot,
   .sv-row .sv-off {
     min-height: 43px;
+  }
+  .sv-row .sv-slot {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .sv-row .sv-slot > span {
+    font-size: 11px;
   }
   .sv-row .sv-punch {
     font-size: 11px;
@@ -1093,6 +1210,13 @@ html:root .executive-page .sv-head h1 {
   .sv .sv-details .sp-detail-footer,
   .sv-person .sv-tools {
     padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-height: 640px) {
+  .sv .sv-details .sp-detail-footer {
+    overflow-y: auto;
+    max-height: 36dvh;
+    flex-shrink: 0;
   }
 }
 @media (max-width: 375px) {

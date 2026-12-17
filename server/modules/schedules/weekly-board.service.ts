@@ -45,6 +45,7 @@ import {
   validateApprovedPermissionOverlap,
 } from "../leaves/approved-absence";
 import { syncScheduleExcess } from "../overtime/schedule-excess";
+import { sameShiftDay, shiftDaySnapshot, type ShiftDaySnapshot } from "../../../shared/shift-day-snapshot";
 import { operationalDate } from "../../../shared/operational-day";
 import {
   advanceScheduledStart,
@@ -143,6 +144,8 @@ export async function getWeeklyBoard(actor: Actor, weekStart: string) {
 export type WeeklyCellChange = {
   workerId: number;
   workDate: string;
+  expectedPeriods?: ShiftDaySnapshot;
+  targetPeriodId?: number | null;
   intervals: DirectInterval[];
 };
 
@@ -329,9 +332,41 @@ async function persistWeeklyCells(
         ),
       )
       .for("update");
+    // Compare the full day after taking the worker/assignment locks. Saving a
+    // stale modal must never erase a period added by another scheduler.
+    const targetPeriodId = input.changes[0].targetPeriodId;
+    for (const cell of input.changes) {
+      if (cell.targetPeriodId !== undefined &&
+          (input.changes.length !== 1 || !cell.expectedPeriods || correction))
+        fail("اختر فترة واحدة من يوم العامل المحدد فقط.");
+      if (!cell.expectedPeriods) continue;
+      const current = all.filter(a =>
+        a.workerId === cell.workerId && ds(a.workDate) === cell.workDate &&
+        activeStatuses.includes(a.status as (typeof activeStatuses)[number]),
+      ).map(a => ({ ...a, ...resolveStoredDestination(a, primaries.get(a.workerId)!) }));
+      const snapshot = shiftDaySnapshot(current);
+      if (!sameShiftDay(cell.expectedPeriods, snapshot))
+        fail("تغيّر جدول هذا اليوم منذ فتحه. حدّث شفتات وراجع الفترات قبل الحفظ.", "CONFLICT");
+      if (targetPeriodId === null) {
+        if (snapshot.length || cell.intervals.length !== 1)
+          fail("اليوم لم يعد فارغًا، راجع الجدول قبل الإضافة.", "CONFLICT");
+      } else if (targetPeriodId !== undefined) {
+        // Keep every other period (including completed shifts) out of the
+        // replacement set, even when it belongs to this same supervisor.
+        const mine = snapshot.filter(p => p.supervisorId === ownerId);
+        const index = mine.findIndex(p => p.id === targetPeriodId);
+        if (index < 0 || mine.length !== cell.intervals.length ||
+            mine[index].status === "completed")
+          fail("الفترة المحددة لا تتبع المشرف أو لم تعد قابلة للتعديل.", "CONFLICT");
+        cell.intervals = [cell.intervals[index]];
+      }
+      // Do not persist caller-provided snapshots in schedule audit data.
+      delete cell.expectedPeriods;
+    }
     const old = all.filter(
       (a) =>
         (!correction || a.id === correction.assignmentId) &&
+        (targetPeriodId === undefined || a.id === targetPeriodId) &&
         a.supervisorId === ownerId &&
         seen.has(`${a.workerId}:${ds(a.workDate)}`) &&
         activeStatuses.includes(a.status as any),
@@ -816,6 +851,9 @@ async function persistWeeklyCells(
         if(correction && matchingSlot && matchingSlot.id!==correction.assignmentId)
           fail("يوجد سجل آخر بنفس بداية الفترة. راجع الموعد قبل الاعتماد","CONFLICT");
         const slot = correction ? old[0] : matchingSlot;
+        if (targetPeriodId !== undefined && slot && !oldIds.has(slot.id) &&
+            slot.status !== "cancelled")
+          fail("وقت البداية مستخدم لفترة أخرى، راجع الفترات.", "CONFLICT");
         const values = {
           periodId: period.id,
           workerId: cell.workerId,
