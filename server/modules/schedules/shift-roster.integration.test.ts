@@ -13,14 +13,15 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
     const actor = { id: 2200, role: "supervisor" as const };
     const week = "2031-01-05";
     const effectiveFrom = new Date(week);
+    // Alef variants sort together at the start and within a name.
     // The two identical Arabic names straddle the page boundary.
     const staff = [
-      "بدر",
-      "تامر",
-      "ثامر",
-      "جمال",
-      "حاتم",
-      "خالد",
+      "ابراهيم",
+      "أحمد",
+      "إسماعيل",
+      "آمال",
+      "حسن احمد",
+      "حسن إقبال",
       "داود",
       "رامي",
       "زيد",

@@ -23,7 +23,13 @@ export function shiftRosterOrder(
   const displayName = sql`convert(coalesce(${sql.join(
     columns.map((column) => sql`nullif(trim(${column}), '')`),
     sql`, `,
-  )}, '') using utf8mb4) collate utf8mb4_unicode_ci`;
+  )}, '') using utf8mb4)`;
+  // Arabic readers sort alef variants together, including in compound names.
+  // Fold only the sort key, leaving the spelling on the card untouched.
+  const sortName =
+    language === "ar"
+      ? sql`replace(replace(replace(${displayName}, 'أ', 'ا'), 'إ', 'ا'), 'آ', 'ا')`
+      : displayName;
 
   const management = sql`(trim(${departments.nameAr}) in ('إدارة المطاعم', 'ادارة المطاعم')
     or lower(trim(${departments.nameEn})) = 'restaurant management')`;
@@ -52,5 +58,8 @@ export function shiftRosterOrder(
     when ${sql.identifier(leadsTeam.fieldAlias)} or (${manager} and not (${assistant})) then 0
     when ${management} or ${manager} or ${supervisor} then 1
     else 2 end`;
-  return { leadsTeam, order: [priority, displayName, workers.id] };
+  return {
+    leadsTeam,
+    order: [priority, sql`${sortName} collate utf8mb4_unicode_ci`, workers.id],
+  };
 }
