@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, RotateCcw, Save, X } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -13,7 +14,12 @@ import { shiftDaySnapshot } from "@shared/shift-day-snapshot";
 import { trpc } from "@/lib/trpc";
 import type { Language } from "@/lib/i18n";
 import { QuickTimeControls } from "./QuickTimeControls";
-import { inDropRange, quickPlan, type QuickSession } from "./quick-shift-model";
+import {
+  inDropRange,
+  isShiftDrop,
+  quickPlan,
+  type QuickSession,
+} from "./quick-shift-model";
 import { shiftDateLabel, shiftText, shiftWorkerName } from "./shifts-format";
 import { balanceTime } from "./roster-model";
 import type { ShiftAccess } from "./shift-access";
@@ -39,6 +45,7 @@ export function ShiftQuickEdit({
     shiftText(language, ar, en, ur);
   const { period, request, worker } = session;
   const editing = request.mode === "edit";
+  const dropping = isShiftDrop(request);
   const weekStart = sundayOf(request.sourceDate);
   const dates = useMemo(
     () => Array.from({ length: 7 }, (_, i) => addCalendarDays(weekStart, i)),
@@ -127,18 +134,40 @@ export function ShiftQuickEdit({
     .filter((c) => plan?.rows.some((r) => r.date === c.workDate && r.rest))
     .map((c) => c.workDate);
   const needsReason = batch.some((c) => c.targetPeriodId !== null);
+  const changeReason = dropping
+    ? `نسخ فترة ${request.sourceDate} بالسحب والإفلات`
+    : reason.trim();
   const allowed =
     !problem &&
     active &&
     !board.isFetching &&
     !busy &&
     batch.length > 0 &&
-    (!needsReason || reason.trim().length >= 3) &&
-    (!restDates.length || restConfirmed);
+    (!needsReason || changeReason.length >= 3) &&
+    (!restDates.length || restConfirmed || dropping);
   const changed =
     times.startTime !== original.startTime ||
     times.endTime !== original.endTime;
-  const dirty = changed || !!pending.length || !!reason.trim();
+  const dirty = !dropping && (changed || !!pending.length || !!reason.trim());
+  const dropProblem =
+    problem ||
+    error ||
+    (plan &&
+      !pending.length &&
+      plan.rows.find((row) => selected.includes(row.date))?.blocked);
+  useEffect(() => {
+    if (!dropping || busy) return;
+    if (dropProblem) {
+      toast.info(dropProblem, { id: "shift-drop-problem" });
+      onClose();
+      return;
+    }
+    const cancelDrop = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !sending.current) onClose();
+    };
+    window.addEventListener("keydown", cancelDrop);
+    return () => window.removeEventListener("keydown", cancelDrop);
+  }, [dropping, dropProblem, busy, onClose]);
   useEffect(() => {
     if (!dirty && !busy) return;
     const warn = (e: BeforeUnloadEvent) => {
@@ -189,7 +218,7 @@ export function ShiftQuickEdit({
             },
         changes: batch,
         confirmedRestDates: restDates,
-        reason: needsReason ? reason.trim() : undefined,
+        reason: needsReason || dropping ? changeReason : undefined,
       });
       const done = [...saved, ...batch.map((c) => c.workDate)];
       setSaved(done);
@@ -208,13 +237,14 @@ export function ShiftQuickEdit({
       void utils.overtime.list.invalidate();
       void utils.shifts.board.invalidate();
       if (pending.length === batch.length) {
-        toast.success(
-          t(
-            "حُفظت التعديلات كمسودة بانتظار الاعتماد",
-            "Saved as a draft for approval",
-            "منظوری کے لیے مسودہ محفوظ ہو گیا",
-          ),
-        );
+        if (!dropping)
+          toast.success(
+            t(
+              "حُفظت التعديلات كمسودة بانتظار الاعتماد",
+              "Saved as a draft for approval",
+              "منظوری کے لیے مسودہ محفوظ ہو گیا",
+            ),
+          );
         onClose();
       }
     } catch (err) {
@@ -222,6 +252,57 @@ export function ShiftQuickEdit({
     } finally {
       sending.current = false;
     }
+  }
+  if (dropping) {
+    if (dropProblem) return null;
+    const rows = plan?.rows.filter((row) =>
+      batch.some((change) => change.workDate === row.date),
+    );
+    const datesText =
+      selected.length > 1
+        ? batch
+            .map((change) => dateLabel(change.workDate))
+            .join(language === "en" ? ", " : "، ")
+        : "";
+    const warning = rows?.find((row) => row.warning)?.warning;
+    // For a rest day the same Yes action explicitly confirms rest-day work.
+    const question = restDates.length
+      ? t(
+          "هل توافق على الاستبدال والعمل في يوم الراحة؟",
+          "Replace and schedule work on the rest day?",
+          "کیا آپ تبدیلی اور چھٹی کے دن کام کی منظوری دیتے ہیں؟",
+        )
+      : t(
+          "هل توافق على الاستبدال؟",
+          "Confirm replacement?",
+          "کیا آپ تبدیلی منظور کرتے ہیں؟",
+        );
+    return createPortal(
+      <div
+        className="sv-drop-confirm"
+        role="alertdialog"
+        aria-labelledby="sv-drop-question"
+        dir={language === "en" ? "ltr" : "rtl"}
+      >
+        <span id="sv-drop-question" aria-live="polite">
+          {!plan
+            ? t("جارٍ التحقق…", "Checking…", "جانچ جاری ہے…")
+            : [datesText, warning, question].filter(Boolean).join(" · ")}
+        </span>
+        <button type="button" disabled={!allowed} onClick={() => void submit()}>
+          {t("نعم", "Yes", "ہاں")}
+        </button>
+        <button
+          type="button"
+          autoFocus
+          disabled={busy}
+          onClick={() => close(true)}
+        >
+          {t("لا", "No", "نہیں")}
+        </button>
+      </div>,
+      document.body,
+    );
   }
   const cancel = t("إلغاء", "Cancel", "منسوخ");
   const reset = t("تراجع", "Reset", "واپس");

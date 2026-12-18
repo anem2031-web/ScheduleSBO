@@ -68,6 +68,7 @@ import { useShiftDrag } from "./useShiftDrag";
 import { ShiftQuickEdit } from "./ShiftQuickEdit";
 import {
   canCopyFrom,
+  isShiftDrop,
   quickTimeAllowed,
   type QuickRequest,
   type QuickSession,
@@ -463,7 +464,11 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
   ).length;
   return (
     <>
-      <div className="sv" inert={!!lockedDay} dir={rtl ? "rtl" : "ltr"}>
+      <div
+        className="sv"
+        inert={!!lockedDay || (!!quick && isShiftDrop(quick.request))}
+        dir={rtl ? "rtl" : "ltr"}
+      >
         <header className="sv-head">
           <div>
             <h1>

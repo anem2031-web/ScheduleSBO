@@ -41,6 +41,11 @@ export type QuickSession = {
 };
 export type Clocks = Pick<DirectInterval, "startTime" | "endTime">;
 
+// A tap on the fill handle opens the manual picker with no target day yet.
+export function isShiftDrop(request: QuickRequest) {
+  return request.mode !== "edit" && request.sourceDate !== request.targetDate;
+}
+
 export function inDropRange(drag: ShiftDrag, date: string) {
   if (date === drag.sourceDate) return false;
   if (drag.mode === "copy") return date === drag.targetDate;

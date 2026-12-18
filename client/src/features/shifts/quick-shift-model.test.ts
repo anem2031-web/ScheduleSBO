@@ -9,7 +9,12 @@ import type {
   BoardAssignment,
   BoardWorker,
 } from "@/components/schedules/weekly-board-model";
-import { inDropRange, quickPlan, quickTimeAllowed } from "./quick-shift-model";
+import {
+  inDropRange,
+  isShiftDrop,
+  quickPlan,
+  quickTimeAllowed,
+} from "./quick-shift-model";
 import { shiftAccess } from "./shift-access";
 
 const dates = Array.from({ length: 7 }, (_, i) =>
@@ -122,6 +127,16 @@ function fixture(...others: BoardAssignment[]): Input {
 }
 
 describe("drag and quick-edit scope", () => {
+  it("uses simple confirmation only for a drop onto another day", () => {
+    const { request } = fixture().session;
+    expect(isShiftDrop(request)).toBe(true);
+    expect(isShiftDrop({ ...request, mode: "fill" })).toBe(true);
+    expect(isShiftDrop({ ...request, mode: "edit" })).toBe(false);
+    expect(isShiftDrop({ ...request, targetDate: request.sourceDate })).toBe(
+      false,
+    );
+  });
+
   it("copies to one day or fills inclusively in either direction without writing the source", () => {
     const drag = {
       workerId: 7,

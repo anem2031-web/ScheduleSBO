@@ -91,6 +91,57 @@
   border-color: #bb5a68;
   color: #882534;
 }
+.sv-drop-confirm {
+  position: fixed;
+  z-index: 100;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 7px;
+  padding-inline-start: 18px;
+  border-radius: 22px;
+  background: #282923;
+  color: #fff;
+  box-shadow: 0 6px 22px #22251d33;
+  font-size: 14px;
+  line-height: 1.6;
+  font-weight: 650;
+}
+.sv-drop-confirm span {
+  max-width: 34em;
+  margin-inline-end: 6px;
+}
+.sv-drop-confirm button {
+  flex: none;
+  min-width: 54px;
+  min-height: 42px;
+  border-radius: 16px;
+  background: #484943;
+  font-weight: 750;
+  cursor: pointer;
+}
+.sv-drop-confirm button:first-of-type {
+  background: #ffdf68;
+  color: #282923;
+}
+.sv-drop-confirm button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.sv-drop-confirm button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+@media (max-width: 767px) {
+  .sv-drop-confirm {
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+}
 .sv-quick-dialog[data-slot="dialog-content"] {
   width: min(448px, calc(100vw - 20px));
   max-width: none;
