@@ -8,12 +8,13 @@ import type {
 import { addCalendarDays } from "../../../shared/weekly-schedule";
 import { operationalDate } from "../../../shared/operational-day";
 import { rosterLabels } from "./roster-labels";
+import { createHash } from "node:crypto";
 import { getOperationalShiftsPage } from "../schedules/schedules.read-model";
 import {
   listAttendanceForWorkers,
-  readShiftsBiometricEvidence,
   type ShiftsBiometricEvidence,
 } from "../attendance/attendance.read-model";
+import { cachedShiftPunches } from "../attendance/shift-punch-cache";
 import { readShiftsOvertime } from "../overtime/overtime.read-model";
 import {
   hasPermission,
@@ -51,13 +52,12 @@ const unknown = (issue: string): ShiftAttendanceView => ({
 const dependencies = {
   board: getOperationalShiftsPage,
   attendance: listAttendanceForWorkers,
-  biometric: readShiftsBiometricEvidence,
+  biometric: cachedShiftPunches,
   overtime: readShiftsOvertime,
   now: () => Date.now(),
 };
 
-// A slow optional read must not hide the authorized schedule. The biometric
-// reader has its own 8s deadline and can keep its progressive cursor.
+// Bound optional database reads independently of the authorized schedule.
 async function readSource<T>(
   name: string,
   read: () => Promise<T>,
@@ -79,11 +79,24 @@ async function readSource<T>(
   }
 }
 
+/** Publish the authorized plan first and reuse its exact snapshot for enrichment. */
+export async function* progressiveShiftsBoard(
+  actor: ShiftsActor, input: ShiftsBoardInput, deps = dependencies,
+) {
+  const board = await deps.board(actor, input.weekStart, input);
+  const sameSnapshot = { ...deps, board: async () => board };
+  if (board.workers.length && (hasPermission(actor, ATTENDANCE_READ) || hasPermission(actor, "overtime:read"))) {
+    yield await getShiftsBoard(actor, input, sameSnapshot, true);
+  }
+  yield await getShiftsBoard(actor, input, sameSnapshot);
+}
+
 /** Integrates existing authorized read models; it never writes attendance, leave or overtime. */
 export async function getShiftsBoard(
   actor: ShiftsActor,
   input: ShiftsBoardInput,
   deps = dependencies,
+  planOnly = false,
 ): Promise<ShiftsBoardView> {
   const board = await deps.board(actor, input.weekStart, input);
   const labels = rosterLabels(board.destinations, input.language, board.rosterAliases);
@@ -122,8 +135,8 @@ export async function getShiftsBoard(
     throw new ShiftsAccessError();
   const ids = board.workers.map((worker) => worker.id),
     now = deps.now();
-  const attendanceAllowed = hasPermission(actor, ATTENDANCE_READ),
-    overtimeAllowed = hasPermission(actor, "overtime:read");
+  const attendanceAllowed = !planOnly && hasPermission(actor, ATTENDANCE_READ),
+    overtimeAllowed = !planOnly && hasPermission(actor, "overtime:read");
   const from = addCalendarDays(board.weekStart, -1);
   const to = addCalendarDays(board.weekEnd, 1);
   const [attendanceRowsForPage, biometricResult, overtimeRows] = await Promise.all([
@@ -167,6 +180,8 @@ export async function getShiftsBoard(
   for (const worker of board.workers)
     counts.set(worker.employeeId, (counts.get(worker.employeeId) ?? 0) + 1);
   const sources: ShiftsBoardView["sources"] = {
+    ...(planOnly ? { pending: true } : {}),
+    ...(attendanceAllowed && evidence.checkedAtUtc ? { checkedAtUtc: evidence.checkedAtUtc } : {}),
     ...(policyEvaluations ? {} : { policyUnavailable: true }),
     biometric: biometric.state,
     attendance: attendanceState,
@@ -230,7 +245,7 @@ export async function getShiftsBoard(
     (!input.center || period.costCenterId === centerId) &&
     (!input.locationId || period.locationId === input.locationId) &&
     (!input.departmentId || period.departmentId === input.departmentId);
-  return {
+  const view: ShiftsBoardView = {
     weekStart: board.weekStart,
     weekEnd: board.weekEnd,
     totalWorkers: board.totalWorkers,
@@ -497,4 +512,10 @@ export async function getShiftsBoard(
     sources,
     updatedAtUtc: new Date(now).toISOString(),
   };
+  if (!planOnly) {
+    view.rowKeys = view.workers.map(worker => createHash("sha256")
+      .update(JSON.stringify(worker, (key, value) => key === "asOfUtc" ? undefined : value))
+      .digest("hex").slice(0, 32));
+  }
+  return view;
 }

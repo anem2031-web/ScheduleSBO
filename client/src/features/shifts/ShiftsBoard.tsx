@@ -264,7 +264,7 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
     !reports && workers.length
       ? rosterTotals(workers, daily ? date : undefined)
       : undefined;
-  const rowEditing = edit && !reports && (!pane || !!lockedDay);
+  const rowEditing = edit && !data?.sources.pending && !reports && (!pane || !!lockedDay);
   const { editWorkerId, toggleWorker, clear } = useShiftEditRow({
     userId: user?.id,
     weekStart,
@@ -478,10 +478,12 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
             </h1>
             <div className="sv-sync">
               <b>{shiftDateLabel(date, language, { weekday: "long" })}</b>
-              {data && (
+              {data && !data.sources.pending && (
                 <span>
-                  {timeLabel}{" "}
-                  <bdi>{shiftTimeLabel(data.updatedAtUtc, language)}</bdi>
+                  {data.sources.checkedAtUtc
+                    ? t("آخر مزامنة للبصمة", "Last clock sync", "آخری حاضری ہم وقت سازی")
+                    : timeLabel}{" "}
+                  <bdi>{shiftTimeLabel(data.sources.checkedAtUtc ?? data.updatedAtUtc, language)}</bdi>
                 </span>
               )}
               <button
@@ -830,7 +832,12 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
               </details>
             </div>
           )}
-          {query.isPending || term !== search.trim() ? (
+          {data?.sources.pending && (
+            <p className="sv-note" role="status">
+              {t("جارٍ تحديث الحضور والأرصدة…", "Updating attendance and balances…", "حاضری اور بقایا اوقات تازہ ہو رہے ہیں…")}
+            </p>
+          )}
+          {(!data && query.isPending) || term !== search.trim() ? (
             loading
           ) : !data || !actions ? (
             <div className="sv-empty" role="alert">

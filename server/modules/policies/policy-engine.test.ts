@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { calculateShiftDay } from "./shift-day-cache";
 import {
   DEFAULT_POLICY_RULES,
   countedDifference,
@@ -41,6 +42,19 @@ const base = (): PolicySimulationInput => ({
     },
   ],
   punches: regular(),
+});
+it("keeps memoized Shifts days equivalent at boundaries and after late punches and edits", () => {
+  const input = { ...base(), punches: regular().slice(0, 1), now: Date.parse(at("16:00")) };
+  const estimate = calculateShiftDay(888, input);
+  estimate.issues.length = 0;
+  estimate.trace.push("request-only");
+  expect(calculateShiftDay(888, input)).toEqual(calculatePolicyDay(input));
+  input.now = Date.parse(at("01:01", "2026-12-04"));
+  expect(calculateShiftDay(888, input)).toEqual(calculatePolicyDay(input));
+  input.punches = regular();
+  expect(calculateShiftDay(888, input)).toEqual(calculatePolicyDay(input));
+  input.periods[0].startTime = "14:30";
+  expect(calculateShiftDay(888, input)).toEqual(calculatePolicyDay(input));
 });
 const split = (): PolicySimulationInput => ({
   workDate: day,

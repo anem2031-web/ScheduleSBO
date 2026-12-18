@@ -2,21 +2,24 @@
 export const OPERATIONAL_DAY_START_MINUTES = 4 * 60 + 30;
 export const RIYADH_TIME_ZONE = "Asia/Riyadh";
 
+// Build ICU time-zone data once, not for every punch on every work date.
+const riyadhClock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: RIYADH_TIME_ZONE,
+  numberingSystem: "latn",
+  calendar: "gregory",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
 export function riyadhParts(value: Date | string | number = new Date()) {
   const date = value instanceof Date ? value : new Date(value);
   if (!Number.isFinite(date.getTime())) throw new Error("تاريخ غير صالح");
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: RIYADH_TIME_ZONE,
-    numberingSystem: "latn",
-    calendar: "gregory",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
+  const parts = riyadhClock.formatToParts(date);
   const get = (type: string) => parts.find((part) => part.type === type)!.value;
   return {
     date: `${get("year")}-${get("month")}-${get("day")}`,

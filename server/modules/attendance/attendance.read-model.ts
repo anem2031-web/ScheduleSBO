@@ -10,6 +10,7 @@ import {
 
 export { listAttendanceForWorkers };
 export type ShiftsBiometricEvidence = {
+  checkedAtUtc?: string;
   state: "ready" | "not_configured" | "unavailable" | "partial";
   items: BiometricSourcePage["items"];
   linkedEmployeeIds: string[];

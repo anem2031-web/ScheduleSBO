@@ -9,7 +9,8 @@ vi.mock("../attendance/attendance.read-model", () => ({
 vi.mock("../overtime/overtime.read-model", () => ({
   readShiftsOvertime: vi.fn(),
 }));
-import { getShiftsBoard } from "./shifts.service";
+import { getShiftsBoard, progressiveShiftsBoard } from "./shifts.service";
+import { mergeShiftChanges } from "../../../shared/shifts";
 import { rosterNameKey } from "./roster-labels";
 const date = "2026-11-29";
 const worker = {
@@ -108,6 +109,36 @@ function fixture() {
   };
 }
 describe("integrated Shifts read model", () => {
+  it("yields an authorized plan before reading punches and reuses its exact page", async () => {
+    const { deps } = fixture();
+    const feed = progressiveShiftsBoard({ id: 1, role: "admin" }, { weekStart: date }, deps as never);
+    const first = await feed.next();
+    expect(first.value).toMatchObject({
+      sources: { pending: true, biometric: "restricted" },
+      workers: [{ id: 7, actualMinutes: null }],
+    });
+    expect(deps.biometric).not.toHaveBeenCalled();
+    expect(deps.overtime).not.toHaveBeenCalled();
+    const next = await feed.next();
+    expect(next.value).toMatchObject({ sources: { biometric: "not_configured" } });
+    expect(deps.board).toHaveBeenCalledTimes(1);
+    expect(deps.biometric).toHaveBeenCalledTimes(1);
+    expect((await feed.next()).done).toBe(true);
+  });
+
+  it("refreshes only changed rows, never retaining a removed worker or the old order", async () => {
+    const { read, board } = fixture();
+    const previous = await read();
+    const unchanged = await read();
+    expect(unchanged.rowKeys).toEqual(previous.rowKeys);
+    expect(mergeShiftChanges(previous, { ...unchanged, workers: [] }).workers[0]).toBe(previous.workers[0]);
+    board.assignments[0].startTime = "09:00";
+    const changed = await read();
+    expect(changed.rowKeys).not.toEqual(previous.rowKeys);
+    expect(mergeShiftChanges(previous, changed)).toEqual(changed);
+    expect(mergeShiftChanges(previous, { ...changed, workers: [], rowKeys: [] }).workers).toEqual([]);
+    expect(() => mergeShiftChanges(previous, { ...changed, workers: [] })).toThrow("Incomplete");
+  });
   it("localizes only the displayed roster data, including location and supervisor aliases", async () => {
     const { board, read } = fixture();
     Object.assign(board.workers[0], { departmentId: 5 });

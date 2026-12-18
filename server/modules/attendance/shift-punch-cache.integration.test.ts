@@ -1,0 +1,147 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { fixtureDb } from "../../shared/isolated-qa";
+import {
+  shiftPunchCache,
+  shiftPunchSync,
+  workerBiometricLinks,
+  workers,
+} from "../../../drizzle/schema";
+import { syncShiftPunches, cachedShiftPunches } from "./shift-punch-cache";
+
+let fx: Awaited<ReturnType<typeof fixtureDb>>;
+vi.mock("../../shared/db", () => ({ getDb: async () => fx.db }));
+const streamId = "72010410-08ab-44ef-9068-1158b3bfe2d1";
+const date = "2031-01-05";
+const fetchSource = vi.fn<typeof fetch>();
+const link = (workerId: number, pin: string) => ({
+  id: String(workerId),
+  workerId,
+  streamId,
+  pin,
+  identityId: pin,
+  createdBy: 4600,
+  deviceName: "Clock",
+  createdAtUtc: "2031-01-01 00:00:00.000000",
+});
+const punch = (hex: string, pin = "1", time = date + "T07:00:00Z") => ({
+  sourceEventId: hex.repeat(64),
+  sourceDeviceId: "5",
+  sourceDeviceUserId: pin,
+  sourceIdentityId: pin,
+  eventType: "check_in",
+  rawState: "0",
+  eventTimeUtc: time,
+});
+const respond = (items: ReturnType<typeof punch>[], nextCursor: string) =>
+  fetchSource.mockResolvedValueOnce(
+    Response.json({
+      schemaVersion: 1,
+      streamId,
+      nextCursor,
+      items,
+      hasMore: false,
+    }),
+  );
+const read = (id: number) => cachedShiftPunches([id], date, date);
+const position = async () =>
+  (await fx.db.select().from(shiftPunchSync))[0].cursor;
+
+describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
+  "local-only clock mirror",
+  () => {
+    beforeAll(async () => {
+      fx = await fixtureDb();
+      vi.stubEnv("BIOMETRIC_SOURCE_STREAM_ID", streamId);
+      vi.stubEnv("BIOMETRIC_SOURCE_API_TOKEN", "x".repeat(43));
+      vi.stubGlobal("fetch", fetchSource);
+      await fx.db.insert(workers).values(
+        [4600, 4601, 4602].map((id) => ({
+          id,
+          employeeId: "QA" + id,
+          nameAr: "اختبار",
+          jobTitleId: 1,
+          departmentId: 1,
+        })),
+      );
+      await fx.db
+        .insert(workerBiometricLinks)
+        .values([link(4600, "1"), link(4601, "2")]);
+    });
+    afterAll(async () => {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      await fx.pool.end();
+    });
+    it("does not wait for or call the source on page visits, including cold start", async () => {
+      expect((await read(4600)).state).toBe("partial");
+      respond(
+        [
+          punch("a"),
+          punch("b", "2"),
+          punch("d", "9"),
+          punch("c", "1", "2031-01-06T01:30:00Z"),
+        ],
+        "4",
+      );
+      await syncShiftPunches();
+      expect((await fx.db.select().from(shiftPunchCache)).length).toBe(3);
+      for (const id of [4600, 4601, 4600]) {
+        const out = await read(id);
+        expect(out.state).toBe("ready");
+        expect(out.items.map((row) => row.employeeId)).toEqual(["QA" + id]);
+      }
+      expect(fetchSource).toHaveBeenCalledTimes(1);
+    });
+    it("resumes after the committed cursor and includes late and overnight punches", async () => {
+      respond(
+        [
+          punch("e", "1", "2031-01-06T01:29:59.999999Z"),
+          punch("f", "1", date + "T04:00:00Z"),
+        ],
+        "6",
+      );
+      await syncShiftPunches();
+      expect(String(fetchSource.mock.calls.at(-1)![0])).toContain("after_id=4");
+      expect((await read(4600)).items.map((p) => p.id[0])).toEqual([
+        "f",
+        "a",
+        "e",
+      ]);
+      expect(await position()).toBe("6");
+    });
+    it("rolls back conflicting batches and marks old evidence provisional on outage", async () => {
+      respond([punch("a", "1", date + "T09:00:00Z")], "7");
+      await expect(syncShiftPunches()).rejects.toThrow("Source event changed");
+      expect(await position()).toBe("6");
+      await fx.db
+        .update(shiftPunchSync)
+        .set({ checked: new Date(Date.now() - 90_000) });
+      fetchSource.mockRejectedValueOnce(new Error("offline"));
+      await expect(syncShiftPunches()).rejects.toThrow();
+      const stale = await read(4600);
+      expect(stale.state).toBe("partial");
+      expect(stale.items).toHaveLength(3);
+      expect(stale.checkedAtUtc).toBeDefined();
+    });
+    it("hides revoked links immediately and never reassigns old movements after a replay", async () => {
+      await fx.db
+        .update(workerBiometricLinks)
+        .set({ revokedAtUtc: "2031-01-07 00:00:00.000000" })
+        .where(eq(workerBiometricLinks.workerId, 4600));
+      await fx.db
+        .insert(workerBiometricLinks)
+        .values({
+          ...link(4602, "1"),
+          createdAtUtc: "2031-01-08 00:00:00.000000",
+        });
+      expect((await read(4600)).items).toHaveLength(0);
+      expect((await read(4602)).items).toHaveLength(0);
+      respond([punch("a"), punch("b", "2")], "6");
+      await syncShiftPunches();
+      expect(String(fetchSource.mock.calls.at(-1)![0])).toContain("after_id=0");
+      expect((await read(4602)).items).toHaveLength(0);
+      expect((await read(4601)).items).toHaveLength(1);
+    });
+  },
+);

@@ -24,6 +24,7 @@ import {
   type PolicyRules,
 } from "../../../shared/work-policy";
 import { getDb } from "../../shared/db";
+import { calculateShiftDay } from "./shift-day-cache";
 import {
   listAttendanceForWorkers,
   readShiftsBiometricEvidence,
@@ -397,7 +398,7 @@ export async function evaluateWorkersForRange(
           biometric.state === "ready" || biometric.state === "partial",
         attendanceAvailable: evidence?.attendanceAvailable ?? true,
       };
-      const dayResult = calculatePolicyDay(input);
+      const dayResult = planning ? calculateShiftDay(person.id, input) : calculatePolicyDay(input);
       if (
         officialState?.status === "absent" &&
         (input.punches.some(

@@ -166,6 +166,8 @@ export interface ShiftsBoardInput {
 }
 
 export interface ShiftsBoardView {
+  /** Ordered, scoped row fingerprints for incremental UI refreshes. */
+  rowKeys?: string[];
   weekStart: string;
   weekEnd: string;
   totalWorkers: number;
@@ -178,6 +180,8 @@ export interface ShiftsBoardView {
   };
   workers: ShiftsWorkerView[];
   sources: {
+    pending?: boolean;
+    checkedAtUtc?: string;
     biometric: "ready" | "not_configured" | "unavailable" | "partial" | "restricted";
     attendance: "ready" | "restricted" | "unavailable";
     overtime: "ready" | "restricted" | "unavailable";
@@ -185,4 +189,20 @@ export interface ShiftsBoardView {
     policyUnavailable?: boolean;
   };
   updatedAtUtc: string;
+}
+
+/** The server recomputes membership. Never keep rows missing from its current page. */
+export function mergeShiftChanges(previous: ShiftsBoardView, changes: ShiftsBoardView): ShiftsBoardView {
+  const byKey = new Map(previous.rowKeys?.map((key, i) => [key, previous.workers[i]]));
+  let index = 0;
+  if (!changes.rowKeys) return changes;
+  const workers = changes.rowKeys.map(key => {
+    const existing = byKey.get(key);
+    if (existing) return existing;
+    const worker = changes.workers[index++];
+    if (!worker) throw new Error("Incomplete shifts refresh");
+    return worker;
+  });
+  if (index !== changes.workers.length) throw new Error("Unexpected shifts refresh");
+  return { ...changes, workers };
 }

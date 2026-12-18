@@ -498,7 +498,9 @@ async function loadWeeklyBoard(
         )
         .leftJoin(departments, eq(departments.id, workers.departmentId))
         .where(filteredScope),
-      db
+      // Shifts already loads its scoped destinations and assigned supervisors.
+      // Only the planner and export use these three additional lists.
+      operational ? [] : db
         .selectDistinct({ branch: workerScheduleSettings.branch })
         .from(workers)
         .leftJoin(
@@ -506,7 +508,7 @@ async function loadWeeklyBoard(
           eq(workerScheduleSettings.workerId, workers.id),
         )
         .where(scope),
-      db
+      operational ? [] : db
         .selectDistinct({
           id: users.id,
           name: users.name,
@@ -530,7 +532,7 @@ async function loadWeeklyBoard(
           ),
         )
         .orderBy(users.name, users.id),
-      db
+      operational ? [] : db
         .select()
         .from(schedulePeriods)
         .where(
@@ -542,6 +544,9 @@ async function loadWeeklyBoard(
         ),
     ]);
   const ids = selectedWorkers.map(({ worker }) => worker.id);
+  const policyDates = Array.from({ length: 7 }, (_, index) =>
+    addCalendarDays(weekStart, index),
+  );
   const [
     links,
     assignments,
@@ -553,6 +558,9 @@ async function loadWeeklyBoard(
     orgDepartments,
     orgJobTitles,
     rosterAliases,
+    datedPolicies,
+    settingsByWorker,
+    breakBook,
   ] = await Promise.all([
     ids.length
       ? db
@@ -623,6 +631,20 @@ async function loadWeeklyBoard(
           inArray(translations.entityType, ["shift_center", "shift_location", "shift_supervisor"]),
         ))
       : [],
+    Promise.all((ids.length ? policyDates : []).map(
+      async day => [day, await getPolicyForDate(day)] as const,
+    )).then(rows => new Map(rows)),
+    getWorkerSettingsByDate(
+      db,
+      selectedWorkers.map(({ worker, settings }) => ({
+        workerId: worker.id,
+        requiredMinutes: Math.round(Number(settings?.requiredHoursPerDay ?? 0) * 60),
+        weeklyRestDay: settings?.weeklyRestDay ?? null,
+        breakMinutes: settings?.breakMinutes ?? null,
+      })),
+      policyDates,
+    ),
+    readBreakBook(db, ids, weekStart, weekEnd),
   ]);
   // Calendar changes append history. Only the latest dated decision is operative.
   const latestCalendar = new Map<string, (typeof calendarRows)[number]>();
@@ -635,18 +657,6 @@ async function loadWeeklyBoard(
       latestCalendar.set(key, row);
   }
   const calendar = [...latestCalendar.values()];
-  const policyDates = Array.from({ length: 7 }, (_, index) =>
-    addCalendarDays(weekStart, index),
-  );
-  const datedPolicies = new Map(
-    ids.length
-      ? await Promise.all(
-          policyDates.map(
-            async (day) => [day, await getPolicyForDate(day)] as const,
-          ),
-        )
-      : [],
-  );
   const policyActiveDates = policyDates.filter(
     (day) => !!datedPolicies.get(day),
   );
@@ -656,17 +666,6 @@ async function loadWeeklyBoard(
     !!(datedPolicies.has(today)
       ? datedPolicies.get(today)
       : await getPolicyForDate(today));
-  const settingsByWorker = await getWorkerSettingsByDate(
-    db,
-    selectedWorkers.map(({ worker, settings }) => ({
-      workerId: worker.id,
-      requiredMinutes: Math.round(Number(settings?.requiredHoursPerDay ?? 0) * 60),
-      weeklyRestDay: settings?.weeklyRestDay ?? null,
-      breakMinutes: settings?.breakMinutes ?? null,
-    })),
-    policyDates,
-  );
-  const breakBook = await readBreakBook(db, ids, weekStart, weekEnd);
   const slotsByWorker = new Map<number, Record<string, number[]>>();
   const requiredByWorker = new Map<number, Map<string, number>>();
   const restDaysByWorker = new Map<number, Map<string, number | null>>();

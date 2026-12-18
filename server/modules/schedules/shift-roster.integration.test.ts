@@ -3,6 +3,11 @@ import { eq } from "drizzle-orm";
 import * as s from "../../../drizzle/schema";
 import { fixtureDb } from "../../shared/isolated-qa";
 import { getOperationalShiftsPage } from "./weekly-board-page.service";
+import { createTRPCClient, httpBatchStreamLink } from "@trpc/client";
+import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
+import { QueryClient } from "@tanstack/react-query";
+import superjson from "superjson";
+import { shiftsRouter } from "../shifts/shifts.router";
 
 let fx: Awaited<ReturnType<typeof fixtureDb>>;
 vi.mock("../../shared/db", () => ({ getDb: async () => fx.db }));
@@ -120,6 +125,46 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
         );
       },
     );
+    it("streams a plan then its balances, reuses the next page and only returns changed rows", async () => {
+      let requests = 0;
+      const client = createTRPCClient<typeof shiftsRouter>({
+        links: [httpBatchStreamLink({
+          url: "http://localhost/api/trpc", transformer: superjson,
+          fetch: async (input, init) => {
+            requests++;
+            return fetchRequestHandler({
+              endpoint: "/api/trpc",
+              req: new Request(input, init),
+              router: shiftsRouter,
+              createContext: () => ({ user: { ...actor, permissions: ["schedule:read", "attendance:read"] } } as never),
+            });
+          },
+        })],
+      });
+      const start = performance.now();
+      const stream = await client.progressive.query({ weekStart: week, limit: 15 });
+      const frames = [];
+      for await (const page of stream) frames.push(page);
+      expect(frames).toHaveLength(2);
+      expect(frames[0].sources.pending).toBe(true);
+      expect(frames[1].sources.pending).toBeUndefined();
+      expect(frames[0].workers.map(w => w.id)).toEqual(frames[1].workers.map(w => w.id));
+      expect(frames[1].workers).toHaveLength(15);
+      const loaded = performance.now();
+      const cache = new QueryClient();
+      const next = { queryKey: ["board", 15], staleTime: 15_000,
+        queryFn: () => client.board.query({ weekStart: week, offset: 15, limit: 15 }) };
+      await cache.prefetchQuery(next);
+      const before = performance.now();
+      const second = await cache.fetchQuery(next);
+      const after = performance.now();
+      expect(second.workers).toHaveLength(2);
+      expect(requests).toBe(2);
+      const updates = await client.changes.query({ page: { weekStart: week, limit: 15 }, known: frames[1].rowKeys! });
+      expect(updates.workers).toHaveLength(0);
+      console.info("Shifts isolated timings (ms)", { first: loaded-start, prefetch: before-loaded, cached: after-before });
+      cache.clear();
+    });
     it("keeps a self-supervising manager first on a legacy card without a linked account", async () => {
       await fx.db
         .update(s.workers)

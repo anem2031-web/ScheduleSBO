@@ -97,6 +97,7 @@ async function main() {
         "run",
         "--no-file-parallelism",
         "server/modules/attendance/attendance.test.ts",
+        "server/modules/attendance/shift-punch-cache.integration.test.ts",
         ...(process.argv.includes("--workforce-only")
           ? []
           : [

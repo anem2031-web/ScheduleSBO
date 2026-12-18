@@ -314,6 +314,28 @@ export const workers = mysqlTable(
 export type Worker = typeof workers.$inferSelect;
 export type InsertWorker = typeof workers.$inferInsert;
 
+export const shiftPunchSync = mysqlTable("shift_punch_sync", {
+  streamId: char("stream_id", { length: 36 }).primaryKey(),
+  linkSet: json("link_set").$type<string[]>().notNull(),
+  cursor: varchar("cursor_id", { length: 20 }).notNull(),
+  revision: int("revision").notNull(),
+  complete: boolean("complete").notNull(),
+  checked: datetime("checked_utc", { fsp: 3 }).notNull(),
+});
+
+export const shiftPunchCache = mysqlTable("shift_punch_cache", {
+  streamId: char("stream_id", { length: 36 }).notNull(),
+  eventId: char("event_id", { length: 64 }).notNull(),
+  workerId: int("worker_id").notNull(),
+  linkKey: char("link_key", { length: 64 }).notNull(),
+  eventUtc: char("event_utc", { length: 27 }).notNull(),
+  eventType: varchar("event_type", { length: 16 })
+    .$type<"check_in" | "check_out" | "break_out" | "break_in" | "overtime_in" | "overtime_out">().notNull(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.streamId, t.eventId] }),
+  byWorker: index("idx_shift_punch_worker").on(t.streamId, t.workerId, t.eventUtc),
+}));
+
 export const workerBiometricLinks = mysqlTable(
   "worker_biometric_links",
   {

@@ -12,7 +12,12 @@ import "@fontsource/inter/700.css";
 import { trpc } from "@/lib/trpc";
 import { COOKIE_NAME, UNAUTHED_ERR_MSG } from "@shared/const";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { httpBatchLink, TRPCClientError } from "@trpc/client";
+import {
+  httpBatchLink,
+  httpBatchStreamLink,
+  splitLink,
+  TRPCClientError,
+} from "@trpc/client";
 import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import { displayLanguage } from "@shared/display-format";
@@ -38,10 +43,16 @@ try {
 }
 
 // Vite's build mode remains "production" even on hosts with NODE_ENV=development in .env.
-if (import.meta.env.MODE === "production" && window.isSecureContext && "serviceWorker" in navigator) {
-  void navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {
-    // Some private browsing modes disable service workers. Keep the online application usable.
-  });
+if (
+  import.meta.env.MODE === "production" &&
+  window.isSecureContext &&
+  "serviceWorker" in navigator
+) {
+  void navigator.serviceWorker
+    .register("/sw.js", { updateViaCache: "none" })
+    .catch(() => {
+      // Some private browsing modes disable service workers. Keep the online application usable.
+    });
 }
 
 const queryClient = new QueryClient({
@@ -95,46 +106,52 @@ queryClient.getMutationCache().subscribe((event) => {
   }
 });
 
+const transport = {
+  url: "/api/trpc",
+  transformer: superjson,
+
+  headers(): Record<string, string> {
+    try {
+      const raw = sessionStorage.getItem("manus-cookie");
+
+      if (!raw) {
+        return {};
+      }
+
+      const prefix = `${COOKIE_NAME}=`;
+
+      const cookiePair = raw
+        .split(";")
+        .find((value) => value.trim().startsWith(prefix));
+
+      const token = cookiePair?.trim().slice(prefix.length);
+
+      if (!token) {
+        return {};
+      }
+
+      return {
+        Authorization: `Bearer ${token}`,
+      };
+    } catch {
+      return {};
+    }
+  },
+
+  fetch(input: RequestInfo | URL, init?: RequestInit) {
+    return globalThis.fetch(input, {
+      ...(init ?? {}),
+      credentials: "include",
+    });
+  },
+};
+
 const trpcClient = trpc.createClient({
   links: [
-    httpBatchLink({
-      url: "/api/trpc",
-      transformer: superjson,
-
-      headers() {
-        try {
-          const raw = sessionStorage.getItem("manus-cookie");
-
-          if (!raw) {
-            return {};
-          }
-
-          const prefix = `${COOKIE_NAME}=`;
-
-          const cookiePair = raw
-            .split(";")
-            .find((value) => value.trim().startsWith(prefix));
-
-          const token = cookiePair?.trim().slice(prefix.length);
-
-          if (!token) {
-            return {};
-          }
-
-          return {
-            Authorization: `Bearer ${token}`,
-          };
-        } catch {
-          return {};
-        }
-      },
-
-      fetch(input, init) {
-        return globalThis.fetch(input, {
-          ...(init ?? {}),
-          credentials: "include",
-        });
-      },
+    splitLink({
+      condition: (op) => op.path === "shifts.progressive",
+      true: httpBatchStreamLink(transport),
+      false: httpBatchLink(transport),
     }),
   ],
 });

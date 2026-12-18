@@ -15,6 +15,7 @@ import { handleDailyLockdownCallback } from "../routers/scheduled-tasks";
 import { createApiDeliveryMiddleware } from "./api-delivery";
 import { registerWhatsAppWebhook } from "../modules/notifications/whatsapp-webhook";
 import { startPolicyScheduler } from "../modules/policies/policy-scheduler";
+import { startShiftPunchSync } from "../modules/attendance/shift-punch-cache";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -90,6 +91,7 @@ async function startServer() {
   server.listen(port, () => {
     console.log(`Server running on http://localhost:${port}/`);
     startPolicyScheduler();
+    startShiftPunchSync();
   });
 }
 

@@ -304,7 +304,8 @@ export async function readCurrentBiometricIdentity(
 
 export async function readBiometricSourcePage(
   input: z.infer<typeof biometricSourcePageInput>,
-  options: BiometricSourceOptions & { resolveLinks: (streamId: string) => Promise<BiometricWorkerLink[]>; maxScanPages?: number; collectPages?: boolean },
+  options: BiometricSourceOptions & { resolveLinks: (streamId: string) => Promise<BiometricWorkerLink[]>; maxScanPages?: number; collectPages?: boolean;
+    onMatch?: (eventId: string, identityId: string) => void },
 ): Promise<BiometricSourcePage> {
   const parsed = biometricSourcePageInput.safeParse(input);
   if (!parsed.success) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
@@ -339,6 +340,7 @@ export async function readBiometricSourcePage(
         const eventUtc = punch.eventTimeUtc.replace(/(?:\.(\d+))?Z$/, (_, fraction = "") => `.${fraction.padEnd(6, "0")}Z`);
         if (link.eventFloorUtc && eventUtc < link.eventFloorUtc) continue;
         if (bounds && (eventUtc < bounds.start || eventUtc >= bounds.endExclusive)) continue;
+        options.onMatch?.(punch.sourceEventId, link.identityId);
         pageStartCursor ??= nextCursor;
         items.push({
           id: punch.sourceEventId, pin: link.pin, deviceName: link.deviceName,
