@@ -7,6 +7,7 @@ import type {
 } from "../../../shared/shifts";
 import { addCalendarDays } from "../../../shared/weekly-schedule";
 import { operationalDate } from "../../../shared/operational-day";
+import { rosterLabels } from "./roster-labels";
 import { getOperationalShiftsPage } from "../schedules/schedules.read-model";
 import {
   listAttendanceForWorkers,
@@ -85,6 +86,7 @@ export async function getShiftsBoard(
   deps = dependencies,
 ): Promise<ShiftsBoardView> {
   const board = await deps.board(actor, input.weekStart, input);
+  const labels = rosterLabels(board.destinations, input.language, board.rosterAliases);
   const selectedCenter = input.center
     ? board.destinations.centers.find((center) =>
         [String(center.id), center.code, center.nameAr].includes(input.center!),
@@ -237,15 +239,15 @@ export async function getShiftsBoard(
     filters: {
       centers: board.destinations.centers.map((row) => ({
         id: row.id,
-        name: row.nameAr,
+        name: labels.centers.get(row.id) ?? row.nameAr,
       })),
       locations: filteredLocations.map((row) => ({
         id: row.id,
-        name: row.nameAr,
+        name: labels.locations.get(row.id) ?? row.nameAr,
       })),
       departments: filteredDepartments.map((row) => ({
         id: row.id,
-        name: row.nameAr,
+        name: labels.departments.get(row.id) ?? row.nameAr,
       })),
     },
     workers: board.workers.map((worker) => {
@@ -321,7 +323,7 @@ export async function getShiftsBoard(
         const periods: ShiftPeriodView[] = allPeriods.map((period) => ({
             id: period.id,
             supervisorId: period.supervisorId,
-            supervisorName: period.supervisorName,
+            supervisorName: labels.supervisor(period.supervisorId, period.supervisorName),
             startTime: period.startTime,
             endTime: period.endTime,
             breakMinutes:
@@ -340,11 +342,11 @@ export async function getShiftsBoard(
             locationId: period.locationId,
             departmentId: period.departmentId,
             jobTitleId: period.jobTitleId,
-            costCenter: period.costCenter,
-            locationName: period.locationName,
-            departmentName: period.departmentName,
-            jobTitleName:
-              period.jobTitleId === null ? null : period.jobTitleName,
+            costCenter: labels.centers.get(period.costCenterId ?? 0) ?? labels.fallback(period.costCenter),
+            locationName: labels.locations.get(period.locationId ?? 0) ?? labels.fallback(period.locationName),
+            departmentName: labels.departments.get(period.departmentId ?? 0) ?? labels.fallback(period.departmentName),
+            jobTitleName: period.jobTitleId === null ? null :
+              labels.jobs.get(period.jobTitleId) ?? labels.fallback(period.jobTitleName),
             attendance: !attendanceAllowed
               ? unknown("attendance_restricted")
               : !inDateScope
@@ -476,8 +478,8 @@ export async function getShiftsBoard(
         nameEn: worker.nameEn,
         nameUr: worker.nameUr,
         rosterSupervisor: worker.rosterSupervisor,
-        departmentName: worker.departmentName,
-        jobTitleName: worker.jobTitleName,
+        departmentName: labels.departments.get(worker.departmentId ?? 0) ?? labels.fallback(worker.departmentName),
+        jobTitleName: labels.fallback(worker.jobTitleName),
         requiredDailyMinutes: worker.requiredDailyMinutes,
         plannedMinutes: periods.reduce(
           (sum, period) =>

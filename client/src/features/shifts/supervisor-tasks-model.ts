@@ -1,3 +1,5 @@
+import { localizedName } from "@/lib/localized-data";
+import type { Language } from "@/lib/i18n";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../../server/routers";
 import type { OvertimeRow } from "@/components/overtime/overtime-model";
@@ -51,10 +53,10 @@ export function taskWindow(date = operationalDate()) {
 
 function worker({
   workerId,
-  name,
+  name, nameEn, nameUr,
   employeeId,
-}: Pick<TaskBase, "workerId" | "name" | "employeeId">) {
-  return { workerId, name, employeeId };
+}: Pick<TaskBase, "workerId" | "name" | "employeeId"> & { nameEn?: string | null; nameUr?: string | null }, language: Language) {
+  return { workerId, name: localizedName({ nameAr: name, nameEn, nameUr }, language), employeeId };
 }
 
 export function buildTasks(
@@ -63,6 +65,7 @@ export function buildTasks(
   rest: Pick<Policies["rest"]["list"], "items" | "ready"> | undefined,
   overtime: OvertimeRow[],
   corrections: readonly { assignmentId: number | null; status: string }[] = [],
+  language: Language = "ar",
 ) {
   const tasks = new Map<string, SupervisorTask>();
   const pending = new Set(
@@ -79,7 +82,7 @@ export function buildTasks(
         type: "explain",
         key,
         row,
-        ...worker(row),
+        ...worker(row, language),
         workDate: row.workDate,
         dates: [row.workDate],
       });
@@ -97,7 +100,7 @@ export function buildTasks(
         type: "rest",
         key,
         row,
-        ...worker(row),
+        ...worker(row, language),
         workDate: row.originalDate,
         dates: [row.originalDate, row.replacementDate],
       });
@@ -131,7 +134,7 @@ export function buildTasks(
         type: "overtime",
         key,
         rows: [row],
-        ...worker(row),
+        ...worker(row, language),
         workDate: row.workDate,
         dates: [row.workDate],
       });

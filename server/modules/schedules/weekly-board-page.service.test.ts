@@ -650,6 +650,17 @@ describe("server-paged destination-aware weekly roster", () => {
     await getOperationalShiftsPage({ id: 1, role: "admin" }, week);
     expect(empty.some(r => r.table === "worker_policy_hours")).toBe(false);
   });
+  it("uses the worker's translated title in Shifts and falls back to Arabic", async () => {
+    const actor = { id: 1, role: "admin" as const };
+    fixture([row], {
+      job_titles: [{ ...jobs[1], titleAr: "مدير الإشراف", titleEn: "Supervisory Manager" }],
+    });
+    const en = await getOperationalShiftsPage(actor, week, { language: "en" });
+    expect(en.workers[0].jobTitleName).toBe("Supervisory Manager");
+    const ur = await getOperationalShiftsPage(actor, week, { language: "ur" });
+    expect(ur.workers[0].jobTitleName).toBe("مدير الإشراف");
+  });
+
   it("applies operational destination filters together before both pagination and counts", async () => {
     const records = fixture();
     const board = await getOperationalShiftsPage(

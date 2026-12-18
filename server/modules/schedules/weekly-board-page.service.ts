@@ -26,6 +26,7 @@ import {
   schedulePeriods,
   shiftAssignments,
   supervisorAssignments,
+  translations,
   users,
   workerCalendar,
   workers,
@@ -334,6 +335,7 @@ export function weeklyWorkerFilterCondition(
           workers.nameUr,
           workers.employeeId,
           departments.nameAr,
+          ...(mode === "operational" ? [departments.nameEn, departments.nameUr] : []),
         ].map((column) => sql`locate(${search}, lower(${column})) > 0`),
       )!,
     );
@@ -550,6 +552,7 @@ async function loadWeeklyBoard(
     absences,
     orgDepartments,
     orgJobTitles,
+    rosterAliases,
   ] = await Promise.all([
     ids.length
       ? db
@@ -614,6 +617,12 @@ async function loadWeeklyBoard(
       : new Map<number, ApprovedAbsence>(),
     db.select().from(departments),
     db.select().from(jobTitles),
+    rosterLanguage && rosterLanguage !== "ar"
+      ? db.select().from(translations).where(and(
+          eq(translations.language, rosterLanguage),
+          inArray(translations.entityType, ["shift_center", "shift_location", "shift_supervisor"]),
+        ))
+      : [],
   ]);
   // Calendar changes append history. Only the latest dated decision is operative.
   const latestCalendar = new Map<string, (typeof calendarRows)[number]>();
@@ -767,6 +776,7 @@ async function loadWeeklyBoard(
     // Internal only: Shifts projects its own response and can evaluate this
     // same authorized week without reloading the plan or its dated settings.
     ...(operational ? {
+      rosterAliases,
       evaluationInputs: {
         people: selectedWorkers.map(({ worker }) => ({ id: worker.id, employeeId: worker.employeeId })),
         policies: datedPolicies,
@@ -805,6 +815,9 @@ async function loadWeeklyBoard(
     destinations: authorizedDestinations(actor, catalog),
     supervisors,
     workers: selectedWorkers.map(({ worker, settings, departmentName, leadsTeam }) => {
+      const job = orgJobTitles.find((item) => item.id === worker.jobTitleId);
+      const translatedTitle =
+        rosterLanguage === "en" ? job?.titleEn : rosterLanguage === "ur" ? job?.titleUr : null;
       const center = orgBranches.find((item) =>
         centerKeys(item).includes(settings?.branch ?? ""),
       );
@@ -836,9 +849,7 @@ async function loadWeeklyBoard(
         costCenterId: center?.id ?? null,
         locationId: primariesByWorker.get(worker.id)!.locationId,
         jobTitleId: worker.jobTitleId,
-        jobTitleName:
-          orgJobTitles.find((item) => item.id === worker.jobTitleId)?.titleAr ??
-          "مهمة غير محددة",
+        jobTitleName: translatedTitle?.trim() || job?.titleAr || "مهمة غير محددة",
         costCenter: centerLabel(settings?.branch ?? null, orgBranches),
         locationName:
           explicitLocation?.nameAr ??

@@ -47,6 +47,17 @@ const extra = (key: string, overrides: Partial<OvertimeRow> = {}) =>
   }) as OvertimeRow;
 
 describe("supervisor shift task queue", () => {
+  it("uses the worker's selected language for every type of task, even off the current page", () => {
+    const names = { name: "عامل", nameEn: "Worker", nameUr: "کارکن" };
+    const reviews = { ready: true, canExplain: true, items: [review(names)] };
+    const rest = { ready: true, items: [move(names)] };
+    const rows = [extra("a", names)];
+    for (const [language, label] of [["ur", names.nameUr], ["en", names.nameEn], ["ar", names.name]] as const) {
+      const tasks = buildTasks(reviews, rest, rows, [], language);
+      expect(tasks.items.map(item => item.name)).toEqual([label, label, label]);
+      expect([...tasks.workerIds]).toEqual([worker.workerId]);
+    }
+  });
   it("only reads queues available to the signed-in supervisor", () => {
     const all = { role: "supervisor", permissions: ["*"] };
     expect(taskSources(false, all).active).toBe(false);

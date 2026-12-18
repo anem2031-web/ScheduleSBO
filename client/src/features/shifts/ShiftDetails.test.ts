@@ -133,6 +133,9 @@ it("keeps the job title separate from supervision and shows the role only once",
   expect(shiftWorkerTitle(admin, "ar")).toBe("إداري مطاعم");
   expect(shiftWorkerTitle(lead, "ar")).toBe("إداري مطاعم · مشرف");
   expect(shiftWorkerTitle({ ...lead, jobTitleName: "مشرف مطاعم" }, "ar")).toBe("مشرف مطاعم");
+  expect(shiftWorkerTitle({ ...lead, jobTitleName: "مدير الإشراف" }, "ar")).toBe("مدير الإشراف");
+  expect(shiftWorkerTitle({ ...lead, jobTitleName: "Supervisory Manager" }, "en")).toBe("Supervisory Manager");
+  expect(shiftWorkerTitle({ ...lead, jobTitleName: "سپروائزری مینیجر" }, "ur")).toBe("سپروائزری مینیجر");
 });
 
 it("shows the full overnight span including the paid break in either role", () => {

@@ -25,25 +25,14 @@ export const translationsRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
       try {
-        let query = db
+        return await db
           .select()
           .from(translations)
-          .where(eq(translations.fieldName, input.fieldName));
-
-        if (input.language) {
-          query = db
-            .select()
-            .from(translations)
-            .where(
-              and(
-                eq(translations.fieldName, input.fieldName),
-                eq(translations.language, input.language)
-              )
-            );
-        }
-
-        const result = await query;
-        return result;
+          .where(and(
+            eq(translations.entityType, "field"),
+            eq(translations.fieldName, input.fieldName),
+            input.language ? eq(translations.language, input.language) : undefined,
+          ));
       } catch (error) {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
@@ -119,6 +108,7 @@ export const translationsRouter = router({
           .delete(translations)
           .where(
             and(
+              eq(translations.entityType, "field"),
               eq(translations.fieldName, input.fieldName),
               eq(translations.language, input.language)
             )

@@ -119,7 +119,7 @@ type Pane =
       kind: "rest" | "leave" | "overtime";
       date: string;
       workerId: number;
-      name: string;
+      person: Pick<ShiftsWorkerView, "name" | "nameEn" | "nameUr">;
     };
 
 export function ShiftsBoard({ access }: { access: ShiftAccess }) {
@@ -352,7 +352,7 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
     enter({
       kind,
       workerId: w.id,
-      name: shiftWorkerName(w, language),
+      person: { name: w.name, nameEn: w.nameEn, nameUr: w.nameUr },
       date: day?.date ?? date,
     });
   const loading = (
@@ -379,7 +379,7 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
                 <ArrowRight size={17} />
                 {t("العودة لشفتات", "Back to shifts", "واپس")}
               </button>
-              <strong>{pane.name}</strong>
+              <strong>{shiftWorkerName(pane.person, language)}</strong>
               <bdi>{pane.date}</bdi>
             </div>
             {pane.kind === "leave" ? (

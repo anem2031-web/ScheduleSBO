@@ -25,6 +25,8 @@ export type OvertimeRow = {
   assignmentId: number | null;
   workerId: number;
   name: string;
+  nameEn?: string | null;
+  nameUr?: string | null;
   employeeId: string;
   workDate: string;
   kind: "planned" | "actual";
@@ -219,6 +221,8 @@ export function overtimeRows(data: OvertimeList | undefined): OvertimeRow[] {
     assignmentId: item.assignmentId,
     workerId: item.workerId,
     name: item.name,
+    nameEn: item.nameEn,
+    nameUr: item.nameUr,
     employeeId: item.employeeId,
     workDate: item.overtimeDate,
     kind: item.overtimeKind,
@@ -253,6 +257,8 @@ export function overtimeRows(data: OvertimeList | undefined): OvertimeRow[] {
     assignmentId: candidate.assignmentId,
     workerId: candidate.workerId,
     name: candidate.name,
+    nameEn: candidate.nameEn,
+    nameUr: candidate.nameUr,
     employeeId: candidate.employeeId,
     workDate: candidate.workDate,
     kind: "actual",

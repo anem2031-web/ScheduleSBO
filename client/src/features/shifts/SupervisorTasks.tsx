@@ -39,6 +39,7 @@ const options = {
 
 export function useSupervisorTasks(enabled: boolean, weekStart?: string) {
   const { user } = useAuth();
+  const { language } = useLanguage();
   const { client } = trpc.useUtils();
   const sources = taskSources(enabled, user);
   const permissions = user?.permissions ?? [];
@@ -110,8 +111,8 @@ export function useSupervisorTasks(enabled: boolean, weekStart?: string) {
   });
   const pending = checkCorrections ? corrections.data : undefined;
   const index = useMemo(
-    () => buildTasks(reviews, rest, overtimeRows(extra), pending),
-    [reviews, rest, extra, pending],
+    () => buildTasks(reviews, rest, overtimeRows(extra), pending, language),
+    [reviews, rest, extra, pending, language],
   );
   const queries = [
     ...(sources.reviews ? [cases] : []),

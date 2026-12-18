@@ -14,7 +14,10 @@ export const shiftText = (
   en: string,
   ur: string,
 ) => ({ ar, en, ur })[language];
-export const shiftWorkerName = (worker: ShiftsWorkerView, language: Language) =>
+export const shiftWorkerName = (
+  worker: Pick<ShiftsWorkerView, "name" | "nameEn" | "nameUr">,
+  language: Language,
+) =>
   localizedName(
     { nameAr: worker.name, nameEn: worker.nameEn, nameUr: worker.nameUr },
     language,
@@ -25,7 +28,7 @@ export function shiftWorkerTitle(
   language: Language,
 ) {
   const title = worker.jobTitleName || worker.departmentName;
-  if (!worker.rosterSupervisor || /مشرف|supervisor|سپروائزر/i.test(title))
+  if (!worker.rosterSupervisor || /مشرف|مديرة? ال[إا]شراف|supervisor|سپروائزر/i.test(title))
     return title;
   return [title, shiftText(language, "مشرف", "Supervisor", "سپروائزر")]
     .filter(Boolean)
@@ -156,6 +159,7 @@ export function shiftDayLabel(day: ShiftDayView, language: Language) {
     UNPAID_LEAVE: ["إجازة بدون راتب", "Unpaid leave", "بلا معاوضہ چھٹی"],
     HOLIDAY: ["إجازة رسمية", "Public holiday", "عام تعطیل"],
     PUBLIC_HOLIDAY: ["إجازة رسمية", "Public holiday", "عام تعطیل"],
+    WORKDAY_OVERRIDE: ["يوم عمل بدل الراحة", "Workday replacing a day off", "چھٹی کے بدلے کام کا دن"],
   };
   const label = day.calendarCode && labels[day.calendarCode.toUpperCase()];
   return label

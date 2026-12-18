@@ -10,6 +10,7 @@ vi.mock("../overtime/overtime.read-model", () => ({
   readShiftsOvertime: vi.fn(),
 }));
 import { getShiftsBoard } from "./shifts.service";
+import { rosterNameKey } from "./roster-labels";
 const date = "2026-11-29";
 const worker = {
   id: 7,
@@ -107,6 +108,46 @@ function fixture() {
   };
 }
 describe("integrated Shifts read model", () => {
+  it("localizes only the displayed roster data, including location and supervisor aliases", async () => {
+    const { board, read } = fixture();
+    Object.assign(board.workers[0], { departmentId: 5 });
+    Object.assign(board.assignments[0], { jobTitleId: 3, jobTitleName: "فني" });
+    Object.assign(board.destinations, {
+      jobTitles: [{ id: 3, titleAr: "فني", titleEn: "Technician", titleUr: "ٹیکنیشن" }],
+    });
+    Object.assign(board.destinations.centers[0], { nameEn: "Center" });
+    Object.assign(board.destinations.departments[0], { nameEn: "Kitchen", nameUr: "باورچی خانہ" });
+    const alias = (entityType: string, entityId: number, source: string, value: string) =>
+      ({ id: 1, entityType, entityId, fieldName: rosterNameKey(source), language: "ur", value });
+    Object.assign(board, { rosterAliases: [
+      alias("shift_center", 1, "مركز", "مرکز"),
+      alias("shift_location", 11, "موقع", "مقام"),
+      alias("shift_supervisor", 12, "مشرف", "نگران"),
+      alias("shift_supervisor", 13, "مشرف", "wrong user"),
+      alias("shift_center", 2, "قديم", "stale label"),
+    ] });
+    const ur = await read(undefined, { language: "ur", center: "مركز" });
+    expect(ur.filters.centers).toEqual([{ id: 1, name: "مرکز" }, { id: 2, name: "آخر" }]);
+    expect(ur.filters.locations).toEqual([{ id: 11, name: "مقام" }]);
+    expect(ur.filters.departments).toEqual([{ id: 5, name: "باورچی خانہ" }]);
+    expect(ur.workers[0].departmentName).toBe("باورچی خانہ");
+    expect(ur.workers[0].days[0].periods[0]).toMatchObject({
+      costCenter: "مرکز", locationName: "مقام", departmentName: "باورچی خانہ",
+      supervisorId: 12, supervisorName: "نگران", jobTitleId: 3, jobTitleName: "ٹیکنیشن",
+    });
+    expect(ur).not.toHaveProperty("rosterAliases");
+    const en = await read(undefined, { language: "en", center: "1" });
+    expect(en.workers[0].days[0].periods[0]).toMatchObject({
+      costCenter: "Center", locationName: "موقع", departmentName: "Kitchen",
+      supervisorName: "مشرف", jobTitleName: "Technician",
+    });
+    const ar = await read();
+    expect(ar.workers[0].days[0].periods[0]).toMatchObject({
+      costCenter: "مركز", departmentName: "قسم", supervisorName: "مشرف", jobTitleName: "فني",
+    });
+    await expect(read(undefined, { language: "en", center: "Center" })).rejects.toThrow("نطاق");
+  });
+
   it("counts an overnight punch on its work date without crediting a standby period during policy fallback", async () => {
     const { board, deps, read } = fixture();
     Object.assign(board, {

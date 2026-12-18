@@ -220,6 +220,8 @@ export async function overtimePeriodOptions(
       .select({
         assignment: shiftAssignments,
         name: workers.nameAr,
+        nameEn: workers.nameEn,
+        nameUr: workers.nameUr,
         employeeId: workers.employeeId,
         primaryBranch: workerScheduleSettings.branch,
       })
@@ -267,7 +269,7 @@ export async function overtimePeriodOptions(
     ]),
   );
   const items = entries.flatMap(
-    ({ assignment, name, employeeId, primaryBranch }) => {
+    ({ assignment, name, nameEn, nameUr, employeeId, primaryBranch }) => {
       const costCenterId =
         assignment.costCenterId ??
         centers.find((center) =>
@@ -286,6 +288,8 @@ export async function overtimePeriodOptions(
           id: assignment.id,
           workerId: assignment.workerId,
           name,
+          nameEn,
+          nameUr,
           employeeId,
           startTime: assignment.startTime.slice(0, 5),
           endTime: assignment.endTime.slice(0, 5),
@@ -355,6 +359,8 @@ export async function listOvertime(
       .select({
         overtime: overtimes,
         name: workers.nameAr,
+        nameEn: workers.nameEn,
+        nameUr: workers.nameUr,
         employeeId: workers.employeeId,
         assignment: shiftAssignments,
         primaryBranch: workerScheduleSettings.branch,
@@ -382,6 +388,8 @@ export async function listOvertime(
       .select({
         punch: attendance,
         name: workers.nameAr,
+        nameEn: workers.nameEn,
+        nameUr: workers.nameUr,
         employeeId: workers.employeeId,
       })
       .from(attendance)
@@ -398,6 +406,8 @@ export async function listOvertime(
       .select({
         assignment: shiftAssignments,
         workerName: workers.nameAr,
+        nameEn: workers.nameEn,
+        nameUr: workers.nameUr,
         employeeId: workers.employeeId,
         primaryBranch: workerScheduleSettings.branch,
       })
@@ -576,7 +586,7 @@ export async function listOvertime(
       if(summary?.exempt)weeklyRows.set(k,{...summary,workerId:member.id,name:member.name,costCenterId:center.id});
     }
   }
-  const settlementCandidates = assignments.flatMap(({assignment,primaryBranch,workerName,employeeId})=>{
+  const settlementCandidates = assignments.flatMap(({assignment,primaryBranch,workerName,nameEn,nameUr,employeeId})=>{
     if(!["confirmed","completed"].includes(assignment.status)) return [];
     const workDate=key(assignment.workDate);
     const week=weeks?.evidence.get(assignment.id);
@@ -591,12 +601,12 @@ export async function listOvertime(
       if(evidence[part]<=0 || actualRecords.some(({overtime})=>{
         const event=actualSettlementEvent(eventsById.get(overtime.id)??[]); return !event || event.settlementPart===part;
       }))return [];
-      return [{attendanceId:null,assignmentId:assignment.id,workerId:assignment.workerId,name:workerName??person?.name??`عامل #${assignment.workerId}`,employeeId:employeeId??person?.employeeId??String(assignment.workerId),workDate,
+      return [{attendanceId:null,assignmentId:assignment.id,workerId:assignment.workerId,nameEn,nameUr,name:workerName??person?.name??`عامل #${assignment.workerId}`,employeeId:employeeId??person?.employeeId??String(assignment.workerId),workDate,
         plannedEnd:assignment.startTime.slice(0,5),actualEnd:riyadhParts(new Date(evidence.checkOutUtc)).minutes,minutes:evidence[part],totalMinutes:evidence[part],settlementPart:part,...origin,canCreate:capabilities.canCreate,
         canReview:capabilities.canReview && (!["weekly","independent","break_work"].includes(part) || actor.id === assignment.supervisorId)}];
     });
   });
-  const candidates = punches.flatMap(({ punch, name, employeeId }) => {
+  const candidates = punches.flatMap(({ punch, name, nameEn, nameUr, employeeId }) => {
     if (!punch.checkInTime || !punch.checkOutTime) return [];
     const workDate = key(punch.attendanceDate);
     if(evaluations?.get(punch.workerId)?.has(workDate)) return [];
@@ -632,6 +642,8 @@ export async function listOvertime(
         assignmentId: assignment.id,
         workerId: punch.workerId,
         name,
+        nameEn,
+        nameUr,
         employeeId,
         workDate,
         plannedEnd: assignment.endTime.slice(0, 5),

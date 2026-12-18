@@ -87,13 +87,13 @@ export async function previewRestAttendance(actor: PolicyActor, input: { workerI
 export async function listRestMoves(actor: PolicyActor, input: { workerId?: number; fromDate: string; toDate: string }) {
   requirePolicyRead(actor);
   const importWindow = restImportWindow(actor.role);
-  const base = { ready: false, items: [] as (RestMove & ReturnType<typeof restReview> & { name: string; employeeId: string })[], canRequest: canRequestRest(actor), canDecide: canDecideRest(actor), truncated: false };
+  const base = { ready: false, items: [] as (RestMove & ReturnType<typeof restReview> & { name: string; nameEn?: string | null; nameUr?: string | null; employeeId: string })[], canRequest: canRequestRest(actor), canDecide: canDecideRest(actor), truncated: false };
   const db = await getDb(); if (!db) return { ...base, importWindow };
   const ids = await getScopedWorkerIdsInRange(actor, input.fromDate, input.toDate);
   if (input.workerId && ids && !ids.includes(input.workerId)) throw new TRPCError({ code: "FORBIDDEN", message: "العامل خارج نطاق صلاحيات حسابك" });
   if (ids && !ids.length) return { ...base, importWindow, ready: true };
   try {
-    const rows = await db.select({ move: workPolicyRestMoves, name: workers.nameAr, employeeId: workers.employeeId }).from(workPolicyRestMoves).innerJoin(workers, eq(workers.id, workPolicyRestMoves.workerId)).where(and(
+    const rows = await db.select({ move: workPolicyRestMoves, name: workers.nameAr, nameEn: workers.nameEn, nameUr: workers.nameUr, employeeId: workers.employeeId }).from(workPolicyRestMoves).innerJoin(workers, eq(workers.id, workPolicyRestMoves.workerId)).where(and(
       sql`(${workPolicyRestMoves.originalDate} BETWEEN ${input.fromDate} AND ${input.toDate} OR ${workPolicyRestMoves.replacementDate} BETWEEN ${input.fromDate} AND ${input.toDate})`,
       actor.role === "supervisor" ? sql`EXISTS (
         SELECT 1 FROM ${supervisorAssignments}

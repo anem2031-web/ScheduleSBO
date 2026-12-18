@@ -78,14 +78,14 @@ export async function listPolicyReviews(actor: PolicyActor, input: { fromDate: s
         AND policy_owned_assignment.workerId = ${workPolicyReviews.workerId}
         AND policy_owned_assignment.supervisorId = ${actor.id}
     ))`) : undefined;
-    const rows = await db.select({ review: workPolicyReviews, name: workers.nameAr, employeeId: workers.employeeId }).from(workPolicyReviews).innerJoin(workers, eq(workers.id, workPolicyReviews.workerId)).where(and(gte(workPolicyReviews.workDate, input.fromDate), lte(workPolicyReviews.workDate, input.toDate), input.kind ? eq(workPolicyReviews.kind, input.kind) : undefined, input.status ? eq(workPolicyReviews.status, input.status) : undefined, input.workerId !== undefined ? eq(workPolicyReviews.workerId,input.workerId) : undefined, ids ? inArray(workPolicyReviews.workerId, ids) : undefined, ownPeriod)).orderBy(desc(workPolicyReviews.workDate), desc(workPolicyReviews.createdAt)).limit(501);
+    const rows = await db.select({ review: workPolicyReviews, name: workers.nameAr, nameEn: workers.nameEn, nameUr: workers.nameUr, employeeId: workers.employeeId }).from(workPolicyReviews).innerJoin(workers, eq(workers.id, workPolicyReviews.workerId)).where(and(gte(workPolicyReviews.workDate, input.fromDate), lte(workPolicyReviews.workDate, input.toDate), input.kind ? eq(workPolicyReviews.kind, input.kind) : undefined, input.status ? eq(workPolicyReviews.status, input.status) : undefined, input.workerId !== undefined ? eq(workPolicyReviews.workerId,input.workerId) : undefined, ids ? inArray(workPolicyReviews.workerId, ids) : undefined, ownPeriod)).orderBy(desc(workPolicyReviews.workDate), desc(workPolicyReviews.createdAt)).limit(501);
     const page = rows.slice(0, 500);
     const attempts = hasPermission(actor, ATTENDANCE_READ)
       ? await makeupByReview(db, page.map(r => r.review)) : null;
     return { ...base, ready: true, items: page.map(({ review, ...worker }) => ({ ...review, ...worker, makeup: attempts?.get(review.id) ?? null })), truncated: rows.length > 500 };
   } catch (error) { if (isPolicySchemaMissing(error)) return base; throw error; }
 }
-export type PolicyReviewItem = typeof workPolicyReviews.$inferSelect & { name: string; employeeId: string; makeup: ReturnType<typeof makeupEvidence> };
+export type PolicyReviewItem = typeof workPolicyReviews.$inferSelect & { name: string; nameEn?: string | null; nameUr?: string | null; employeeId: string; makeup: ReturnType<typeof makeupEvidence> };
 
 export async function explainPolicyReview(actor: PolicyActor, input: { id: string; reason: string; attendanceClaim?: "present" | "absent"; departureAuthorization?: "authorized" | "unauthorized" }) {
   requirePolicyExplanation(actor);
