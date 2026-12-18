@@ -16,6 +16,7 @@ import { createApiDeliveryMiddleware } from "./api-delivery";
 import { registerWhatsAppWebhook } from "../modules/notifications/whatsapp-webhook";
 import { startPolicyScheduler } from "../modules/policies/policy-scheduler";
 import { startShiftPunchSync } from "../modules/attendance/shift-punch-cache";
+import { sessionEvents } from "../modules/auth/session-events";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -41,6 +42,7 @@ async function startServer() {
   const server = createServer(app);
   app.get("/manifest.webmanifest", serveAppManifest);
   app.use("/api", createApiDeliveryMiddleware());
+  app.get("/api/session/events", sessionEvents);
   registerWhatsAppWebhook(app);
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));

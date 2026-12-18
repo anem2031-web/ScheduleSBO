@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { AccountDialog } from "@/features/auth/components/AccountDialog";
 import "./supervisor-navigation.css";
 import {ManagementNav,ManagementTools,ManagementTabs} from "./ManagementNav";
 import {ManagementProvider} from "./ManagementQueue";
@@ -14,6 +15,7 @@ import {
   Fingerprint,
   Timer,
   LogOut,
+  KeyRound,
   MessageCircle,
   MoreHorizontal,
   UserRound,
@@ -113,6 +115,8 @@ function WorkspaceLayout({
   const navigationLocation = search ? `${location}?${search}` : location;
   const isMobile = useIsMobile();
   const { logout } = useAuth();
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   const roleLabel = roleLabels[user.role]?.[language] ?? user.role;
@@ -208,7 +212,7 @@ function WorkspaceLayout({
         <div className="wardia-tools">
           {management&&<ManagementTools {...props} roleLabel={roleLabel}/>}
           <LanguageSwitcher />
-          <Popover>
+          <Popover open={accountOpen} onOpenChange={setAccountOpen}>
             <PopoverTrigger asChild>
               <Button variant="ghost" size="icon" aria-label={text("حسابي", "My account", "میرا اکاؤنٹ")}>
                 <UserRound />
@@ -220,13 +224,20 @@ function WorkspaceLayout({
                 <a className="rounded-lg p-2 text-sm hover:bg-muted" href="/dashboard?view=daily">{text("ملخص اليوم","Daily overview","روزانہ خلاصہ")}</a>
                 {teamLinks.map(item=><a key={item.key} className="rounded-lg p-2 text-sm hover:bg-muted" href={item.path}>{navLabel(item.key,item.label)}</a>)}
               </div>}
-              <Button variant="secondary" className="mt-4 w-full" onClick={signOut}>
+              <Button variant="outline" className="mt-4 w-full" onClick={() => {
+                setAccountOpen(false);
+                setPasswordOpen(true);
+              }}>
+                <KeyRound />{text("تغيير كلمة المرور", "Change password", "پاس ورڈ تبدیل کریں")}
+              </Button>
+              <Button variant="secondary" className="mt-2 w-full" onClick={signOut}>
                 <LogOut />{text("تسجيل الخروج", "Sign out", "سائن آؤٹ")}
               </Button>
             </PopoverContent>
           </Popover>
         </div>
       </header>
+      {passwordOpen && <AccountDialog onClose={() => setPasswordOpen(false)} />}
       <div className="executive-page mx-auto w-full max-w-[1600px] min-w-0 p-4 pb-12 lg:p-6">
         {management&&<ManagementTabs {...props}/>}
         {children}

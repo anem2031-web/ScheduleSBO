@@ -1,5 +1,6 @@
 import { COOKIE_NAME } from "@shared/const";
-import { createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { nextSessionDeadline } from "../../../shared/session-deadline";
 import bcrypt from "bcrypt";
 import type { Request } from "express";
 import { jwtVerify, SignJWT } from "jose";
@@ -34,8 +35,7 @@ const SALT_ROUNDS = 10;
 const ACCESS_TOKEN_EXPIRY = "15m";
 const REFRESH_TOKEN_EXPIRY = "7d";
 /** مدة جلسة الكوكي */
-export const SESSION_EXPIRY = "7d";
-export const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const LEGACY_SESSION_SECONDS = 7 * 24 * 60 * 60;
 
 export class AuthError extends Error {
   constructor(
@@ -94,24 +94,38 @@ export async function createRefreshToken(userId: number): Promise<string> {
 }
 
 /** توكن الجلسة المحفوظ في الكوكي */
-export async function createSessionToken(userId: number): Promise<string> {
-  return new SignJWT({ userId, type: "session" })
+export async function createSessionToken(userId: number, sessionVersion = 0, now = Date.now()): Promise<string> {
+  return new SignJWT({ userId, type: "session", sessionVersion })
     .setProtectedHeader({ alg: "HS256" })
-    .setExpirationTime(SESSION_EXPIRY)
+    .setIssuedAt(Math.floor(now / 1000))
+    .setExpirationTime(nextSessionDeadline(now) / 1000)
     .sign(getSecret());
 }
 
 /** Verify and decode JWT token */
 export async function verifyToken(
   token: string
-): Promise<{ userId: number } | null> {
+): Promise<{ userId: number; type?: string; sessionVersion: number; expiresAt?: number } | null> {
   try {
     const { payload } = await jwtVerify(token, getSecret(), {
       algorithms: ["HS256"],
     });
-    return { userId: payload.userId as number };
-  } catch (error) {
-    console.error("[Auth] Token verification failed:", error);
+    if (!Number.isSafeInteger(payload.userId)) return null;
+    let expiresAt = payload.exp && payload.exp * 1000;
+    if (payload.type === "session") {
+      if (!payload.exp) return null;
+      // Pre-upgrade sessions had no iat and a fixed seven-day lifetime.
+      const issuedAt = (payload.iat ?? payload.exp - LEGACY_SESSION_SECONDS) * 1000;
+      expiresAt = Math.min(payload.exp * 1000, nextSessionDeadline(issuedAt));
+      if (Date.now() >= expiresAt) return null;
+    }
+    return {
+      userId: payload.userId as number,
+      type: payload.type as string | undefined,
+      sessionVersion: (payload.sessionVersion ?? 0) as number,
+      expiresAt,
+    };
+  } catch {
     return null;
   }
 }
@@ -144,11 +158,11 @@ export async function authenticateRequest(req: Request): Promise<AuthorizedUser 
   if (!token) return null;
 
   const decoded = await verifyToken(token);
-  if (!decoded) return null;
+  if (decoded?.type !== "session") return null;
 
   const { getUserById } = await import("../users/users.repository");
   const user = await getUserById(decoded.userId);
-  if (!user || !user.isActive) return null;
+  if (!user || !user.isActive || user.sessionVersion !== decoded.sessionVersion) return null;
 
   const principal: AuthorizedUser = await loadUserAccess(user);
   if (user.role === "worker") {
@@ -181,9 +195,8 @@ export async function registerUser(params: {
   }
 
   const passwordHash = await hashPassword(params.password);
-  // The unique openId also guards simultaneous sign-ups with the same email.
-  // The separate unique username key protects registrations without an email.
-  const openId = "local_" + createHash("sha256").update(email ?? username).digest("base64url");
+  // Account identity stays independent of editable usernames and email.
+  const openId = "local_" + randomUUID();
 
   const inserted = await insertLocalUser({
     openId,
@@ -208,7 +221,7 @@ export async function registerUser(params: {
 export async function loginUser(
   identifier: string,
   password: string
-): Promise<{ user: User; sessionToken: string }> {
+): Promise<{ user: User; sessionToken: string; expiresAt: number }> {
   const user = identifier.includes("@")
     ? await getUserByEmail(identifier)
     : await getUserByLogin(normalizeUsername(identifier));
@@ -227,20 +240,21 @@ export async function loginUser(
     throw new AuthError("UNAUTHORIZED", "هذا الحساب معطّل — تواصل مع المسؤول");
   }
 
-  const sessionToken = await createSessionToken(user.id);
+  const now = Date.now();
+  const sessionToken = await createSessionToken(user.id, user.sessionVersion, now);
 
   // تحديث آخر تسجيل دخول (لا يفشل الدخول لو تعذّر)
   try {
     await upsertUser({ openId: user.openId, lastSignedIn: new Date() });
   } catch {}
 
-  return { user, sessionToken };
+  return { user, sessionToken, expiresAt: nextSessionDeadline(now) };
 }
 
 /** Refresh access token using refresh token */
 export async function refreshAccessToken(refreshToken: string): Promise<string> {
   const decoded = await verifyToken(refreshToken);
-  if (!decoded) {
+  if (decoded?.type !== "refresh") {
     throw new AuthError("UNAUTHORIZED", "Invalid refresh token");
   }
   return createAccessToken(decoded.userId);

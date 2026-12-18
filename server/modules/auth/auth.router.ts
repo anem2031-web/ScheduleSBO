@@ -1,12 +1,13 @@
 import { COOKIE_NAME } from "@shared/const";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { MIN_PASSWORD_LENGTH, PASSWORD_LENGTH_MESSAGE, USERNAME_MESSAGE, USERNAME_PATTERN, normalizeUsername } from "../../../shared/access-control";
+import { MIN_PASSWORD_LENGTH, PASSWORD_LENGTH_MESSAGE } from "../../../shared/access-control";
 import { getSessionCookieOptions } from "../../_core/cookies";
-import { protectedProcedure, publicProcedure, router } from "../../_core/trpc";
+import { adminProcedure, protectedProcedure, publicProcedure, router } from "../../_core/trpc";
 import * as rbac from "../../shared/rbac";
 import * as service from "./auth.service";
-import { AuthError, SESSION_MAX_AGE_MS } from "./auth.service";
+import { AuthError } from "./auth.service";
+import { accountEdit, contactEmail, loginName, newPassword, personalChange, saveAccountChange } from "./account-changes";
 
 /**
  * ============================================================================
@@ -50,7 +51,7 @@ export const authRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       try {
-        const { user, sessionToken } = await service.loginUser(
+        const { user, sessionToken, expiresAt } = await service.loginUser(
           input.email.trim().toLowerCase(),
           input.password
         );
@@ -58,7 +59,7 @@ export const authRouter = router({
         const cookieOptions = getSessionCookieOptions(ctx.req);
         ctx.res.cookie(COOKIE_NAME, sessionToken, {
           ...cookieOptions,
-          maxAge: SESSION_MAX_AGE_MS,
+          expires: new Date(expiresAt),
         });
 
         return { success: true, user: toSafeUser(user) } as const;
@@ -76,14 +77,22 @@ export const authRouter = router({
     } as const;
   }),
 
+  editAccount: adminProcedure.input(accountEdit).mutation(({ ctx, input }) =>
+    saveAccountChange(ctx.user, input)),
+
+  changePassword: protectedProcedure.input(personalChange).mutation(async ({ ctx, input }) => {
+    const result = await saveAccountChange(ctx.user, input);
+    ctx.res.clearCookie(COOKIE_NAME, getSessionCookieOptions(ctx.req));
+    return result;
+  }),
+
   /** إنشاء مستخدم جديد — للمسؤولين فقط (لا تسجيل ذاتي) */
   register: protectedProcedure
     .input(
       z.object({
-        email: z.string().trim().max(320).transform(value => value || undefined)
-          .pipe(z.string().email("صيغة البريد الإلكتروني غير صحيحة").optional()).nullish(),
-        username: z.string().transform(normalizeUsername).pipe(z.string().regex(USERNAME_PATTERN, USERNAME_MESSAGE)),
-        password: z.string().min(MIN_PASSWORD_LENGTH, PASSWORD_LENGTH_MESSAGE),
+        email: contactEmail,
+        username: loginName,
+        password: newPassword,
         name: z.string().min(2, "الاسم مطلوب"),
         role: z
           .enum([

@@ -10,6 +10,7 @@ import {
   updateUserStatus,
 } from "./users.repository";
 import { createAuditLog } from "../../shared/audit";
+import { disconnectAccount } from "../auth/session-events";
 import * as rbac from "../../shared/rbac";
 import { PERMISSION_CATALOG } from "../../../shared/access-control";
 import { assignAccessRoles, getAccountRoleIds, listAccessRoles, loadUserAccess, saveAccountAccess } from "./access.repository";
@@ -115,6 +116,7 @@ export const usersRouter = router({
           message: "تغيرت حالة الحساب. حدّث القائمة ثم أعد المحاولة",
         });
       }
+      disconnectAccount(input.userId, supervisor.sessionVersion);
       await createAuditLog(
         "users",
         input.userId,
@@ -269,9 +271,11 @@ export const usersRouter = router({
       const target = await getUserById(input.userId);
       if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "الحساب غير موجود" });
       if (target.role === "admin") throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن تعطيل حساب مسؤول النظام من هذا الإجراء" });
+      if (target.isActive === input.isActive) return { success: true, message: "حالة الحساب لم تتغير" };
 
       try {
         await updateUserStatus(input.userId, input.isActive);
+        if (!input.isActive) disconnectAccount(input.userId, target.sessionVersion);
 
         // تسجيل العملية في سجل التدقيق
         await createAuditLog(

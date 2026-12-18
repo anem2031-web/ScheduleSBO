@@ -4,7 +4,7 @@ vi.mock("../../_core/env", () => ({
   ENV: { cookieSecret: "inactive-account-unit-test-secret" },
 }));
 vi.mock("jose", () => ({
-  jwtVerify: vi.fn(async () => ({ payload: { userId: 2 } })),
+  jwtVerify: vi.fn(async () => ({ payload: { userId: 2, type: "session", iat: Math.floor(Date.now()/1000), exp: Math.floor(Date.now()/1000)+3600 } })),
   SignJWT: vi.fn(),
 }));
 vi.mock("bcrypt", () => ({ default: { compare: vi.fn(async () => true) } }));
@@ -55,7 +55,7 @@ describe("Archived account access", () => {
   });
 
   it("continues to allow an active account with the same session", async () => {
-    const activeUser = { id: 2, role: "supervisor", isActive: true } as any;
+    const activeUser = { id: 2, role: "supervisor", isActive: true, sessionVersion: 0 } as any;
     vi.mocked(getUserById).mockResolvedValue(activeUser);
     await expect(authenticateRequest(requestWithExistingToken)).resolves.toBe(
       activeUser,

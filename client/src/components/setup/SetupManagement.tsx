@@ -38,6 +38,7 @@ import { MIN_PASSWORD_LENGTH, USERNAME_PATTERN, normalizeUsername, permits } fro
 import { useLanguage } from "@/lib/i18n";
 import { localizedName, localizedJobTitle } from "@/lib/localized-data";
 import { setupManagementText, setupRoleLabels } from "./setup-management-text";
+import { AccountDialog, type AccountProfile } from "@/features/auth/components/AccountDialog";
 
 export function SimpleCatalogCard({
   title,
@@ -430,6 +431,9 @@ export function UsersTab({ allAccounts = false }: { allAccounts?: boolean }) {
 
   const canManage = currentUser?.role === "admin";
   const [showArchived, setShowArchived] = useState(false);
+  const [editing, setEditing] = useState<AccountProfile | null>(null);
+  const [disable, setDisable] = useState<AccountProfile | null>(null);
+  const label = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   const [supervisorToArchive, setSupervisorToArchive] = useState<{
     id: number;
     name: string | null;
@@ -474,6 +478,7 @@ export function UsersTab({ allAccounts = false }: { allAccounts?: boolean }) {
 
   const updateStatus = trpc.users.updateStatus.useMutation({
     onSuccess: (_result, input) => {
+      setDisable(null);
       invalidate();
       toast.success(
         input.isActive ? text.restored : text.disabled,
@@ -674,7 +679,12 @@ export function UsersTab({ allAccounts = false }: { allAccounts?: boolean }) {
                       )}
                       {u.email && <bdi className="text-xs text-gray-500">{u.email}</bdi>}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {canManage && (
+                        <Button size="sm" variant="outline" onClick={() => setEditing(u)}>
+                          {label("تعديل الحساب", "Edit account", "اکاؤنٹ میں تبدیلی")}
+                        </Button>
+                      )}
                       {allAccounts && (
                         <Select
                           value={u.role}
@@ -700,31 +710,15 @@ export function UsersTab({ allAccounts = false }: { allAccounts?: boolean }) {
                           </SelectContent>
                         </Select>
                       )}
-                      <button
-                        className="text-xs"
-                        aria-label={normalizeDigits(
-                          u.isActive
-                            ? `${text.deactivate} ${u.name}`
-                            : `${text.restore} ${u.name}`,
-                        )}
-                        disabled={
-                          !canManage || isSelf || updateStatus.isPending
-                        }
-                        onClick={() =>
-                          updateStatus.mutate({
-                            userId: u.id,
-                            isActive: !u.isActive,
-                          })
-                        }
-                      >
-                        <Badge variant={u.isActive ? "default" : "outline"}>
-                          {u.isActive
-                            ? text.active
-                            : canManage
-                              ? text.archivedRestore
-                              : text.archived}
-                        </Badge>
-                      </button>
+                      <Badge variant={u.isActive ? "default" : "outline"}>
+                        {u.isActive ? text.active : text.archived}
+                      </Badge>
+                      {canManage && !isSelf && u.role !== "admin" && (
+                        <Button size="sm" variant="outline" disabled={updateStatus.isPending}
+                          onClick={() => u.isActive ? setDisable(u) : updateStatus.mutate({ userId: u.id, isActive: true })}>
+                          {u.isActive ? label("تعطيل الحساب", "Disable account", "اکاؤنٹ غیر فعال کریں") : text.activate}
+                        </Button>
+                      )}
                       {canManage &&
                         !isSelf &&
                         u.role === "supervisor" &&
@@ -753,6 +747,28 @@ export function UsersTab({ allAccounts = false }: { allAccounts?: boolean }) {
       </Card>
       {allAccounts && <MyAccountAccess />}
       {allAccounts && canManage && data && <AccountAccess accounts={data} />}
+      {canManage && editing && <AccountDialog account={editing} isSelf={editing.id === currentUser?.id}
+        onClose={() => setEditing(null)} />}
+      <AlertDialog open={!!disable} onOpenChange={open => { if (!open && !updateStatus.isPending) setDisable(null); }}>
+        <AlertDialogContent dir={language === "en" ? "ltr" : "rtl"}>
+          <AlertDialogHeader className="text-start sm:text-start">
+            <AlertDialogTitle>{label("تعطيل الحساب", "Disable account", "اکاؤنٹ غیر فعال کریں")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              <bdi className="block font-semibold">{disable?.name} ({disable?.username || disable?.email})</bdi>
+              {label("سيتم تسجيل خروج المستخدم من جميع الأجهزة فورًا ومنع دخوله حتى إعادة تفعيل الحساب.",
+                "The user will be signed out on all devices immediately and cannot sign in until reactivated.",
+                "صارف کو فوری طور پر تمام آلات سے سائن آؤٹ کر دیا جائے گا۔ اکاؤنٹ دوبارہ فعال ہونے تک سائن ان نہیں ہو سکے گا۔")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={updateStatus.isPending}>{text.cancel}</AlertDialogCancel>
+            <Button variant="destructive" disabled={updateStatus.isPending || !disable}
+              onClick={() => disable && updateStatus.mutate({ userId: disable.id, isActive: false })}>
+              {text.deactivate}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog
         open={supervisorToArchive !== null}
         onOpenChange={(open) => {

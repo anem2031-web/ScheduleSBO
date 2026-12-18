@@ -6,6 +6,7 @@ import { Route, Switch } from "wouter";
 
 import ErrorBoundary from "./components/ErrorBoundary";
 import { InstallBanner } from "./components/InstallBanner";
+import { SessionMonitor } from "./features/auth/SessionMonitor";
 import { useLanguage } from "./lib/i18n";
 
 const AIAssistant = lazy(() => import("./pages/AIAssistant"));
@@ -112,6 +113,7 @@ function App() {
       <TooltipProvider delayDuration={0}>
         <Toaster position="top-left" richColors closeButton />
         <InstallBanner />
+        <SessionMonitor />
 
         <Suspense fallback={<PageLoading />}>
           <Router />

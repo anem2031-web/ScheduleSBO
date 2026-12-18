@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("./auth.service", () => ({
   AuthError: class extends Error {},
-  SESSION_MAX_AGE_MS: 604800000,
   loginUser: vi.fn(),
   registerUser: vi.fn(),
 }));
@@ -12,7 +11,7 @@ const context = (role = "admin", permissions?: string[]) => ({ user: { id: 1, ro
 describe("Username and seven-character credentials", () => {
   beforeEach(() => vi.resetAllMocks());
   it("accepts ADMIN as an identifier and a seven-digit password without exposing its hash", async () => {
-    vi.mocked(loginUser).mockResolvedValue({ user: { id: 1, username: "admin", passwordHash: "private" } as any, sessionToken: "session" });
+    vi.mocked(loginUser).mockResolvedValue({ user: { id: 1, username: "admin", passwordHash: "private" } as any, sessionToken: "session", expiresAt: Date.now() + 60000 });
     const ctx = context();
     const result = await authRouter.createCaller(ctx).login({ email: " ADMIN ", password: "1234567" });
     expect(loginUser).toHaveBeenCalledWith("admin", "1234567");

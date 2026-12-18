@@ -46,6 +46,7 @@ export const users = mysqlTable(
     username: varchar("username", { length: 64 }).unique(),
     loginMethod: varchar("loginMethod", { length: 64 }),
     passwordHash: text("passwordHash"),
+    sessionVersion: int("sessionVersion").notNull().default(0),
     role: mysqlEnum("role", [
       "admin",
       "hr_admin",
@@ -66,6 +67,7 @@ export const users = mysqlTable(
   },
   (table) => ({
     openIdIdx: index("openId_idx").on(table.openId),
+    uniqueEmail: uniqueIndex("uq_users_email").on(table.email),
     roleIdx: index("role_idx").on(table.role),
   })
 );

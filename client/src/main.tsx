@@ -10,7 +10,7 @@ import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
 
 import { trpc } from "@/lib/trpc";
-import { COOKIE_NAME, UNAUTHED_ERR_MSG } from "@shared/const";
+import { UNAUTHED_ERR_MSG } from "@shared/const";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   httpBatchLink,
@@ -25,7 +25,7 @@ import { currentLanguage } from "./lib/i18n";
 import { productSignature } from "@shared/brand";
 
 import App from "./App";
-import { startLogin } from "./const";
+import { returnToLogin, sessionHeaders } from "./lib/session";
 import "./index.css";
 
 const documentElement = document.documentElement;
@@ -83,7 +83,7 @@ const redirectToLoginIfUnauthorized = (error: unknown) => {
     return;
   }
 
-  startLogin();
+  returnToLogin();
 };
 
 queryClient.getQueryCache().subscribe((event) => {
@@ -110,33 +110,7 @@ const transport = {
   url: "/api/trpc",
   transformer: superjson,
 
-  headers(): Record<string, string> {
-    try {
-      const raw = sessionStorage.getItem("manus-cookie");
-
-      if (!raw) {
-        return {};
-      }
-
-      const prefix = `${COOKIE_NAME}=`;
-
-      const cookiePair = raw
-        .split(";")
-        .find((value) => value.trim().startsWith(prefix));
-
-      const token = cookiePair?.trim().slice(prefix.length);
-
-      if (!token) {
-        return {};
-      }
-
-      return {
-        Authorization: `Bearer ${token}`,
-      };
-    } catch {
-      return {};
-    }
-  },
+  headers: sessionHeaders,
 
   fetch(input: RequestInfo | URL, init?: RequestInit) {
     return globalThis.fetch(input, {

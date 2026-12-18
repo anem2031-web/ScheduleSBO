@@ -153,7 +153,10 @@ export async function updateUserStatus(userId: number, isActive: boolean) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
-  await db.update(users).set({ isActive }).where(eq(users.id, userId));
+  await db.update(users).set({
+    isActive,
+    ...(!isActive && { sessionVersion: sql`${users.sessionVersion} + 1` }),
+  }).where(eq(users.id, userId));
 }
 
 /** Preserve all historical references while removing a supervisor from active use. */
@@ -163,7 +166,7 @@ export async function archiveSupervisor(userId: number): Promise<boolean> {
 
   const [result] = await db
     .update(users)
-    .set({ isActive: false })
+    .set({ isActive: false, sessionVersion: sql`${users.sessionVersion} + 1` })
     .where(
       and(
         eq(users.id, userId),
