@@ -59,7 +59,8 @@ function DailyDashboard() {
   const canSetup = ["admin", "hr_admin"].includes(role) && allowed("org_structure:read", "users:read", "workers:create");
   const query = trpc.operations.dailyOverview.useQuery(
     { date },
-    { enabled: canDaily && Boolean(date), refetchInterval: 60_000 },
+    { enabled: canDaily && Boolean(date), refetchInterval: q =>
+        q.state.status !== "error" && q.state.data?.source === "partial" ? 2500 : 60_000 },
   );
   const rows = useMemo(
     () =>
@@ -73,13 +74,14 @@ function DailyDashboard() {
             (filter === "attended" && row.attended) ||
             (filter === "late" && row.isLate) ||
             (filter === "onSite" && row.onSite) ||
-            (filter === "noPunch" && !row.attended) ||
+            (filter === "noPunch" && !row.attended && !row.conflict && !row.checkIn && !row.checkOut) ||
             (filter === "unplanned" && (row.remainingToSchedule ?? 0) > 0))
         );
       }),
     [query.data, search, filter],
   );
-  const summary = query.data?.summary;
+  const scanning = query.data?.source === "partial";
+  const summary = query.data?.summary.attended == null ? undefined : query.data.summary;
   const pageSize = 50;
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   const visibleRows = rows.slice((page - 1) * pageSize, page * pageSize);
@@ -222,6 +224,8 @@ function DailyDashboard() {
                 </Button>
               </div>
             )}
+            {scanning && <p role="status">{text("جارٍ استكمال قراءة البصمات قبل عرض الإحصائيات.", "Reading all punches before showing totals.", "اعداد دکھانے سے پہلے تمام حاضری پڑھی جا رہی ہے۔")}</p>}
+            {query.data && !scanning && query.data.source !== "ready" && <p role="alert">{text("مصدر البصمة غير متاح. النتائج من سجلات وردية فقط.", "Biometric source unavailable. Wardia records only.", "بائیومیٹرک ذریعہ دستیاب نہیں۔ صرف وردیہ ریکارڈ۔")}</p>}
             <div className={management?"hidden":"daily-metrics grid grid-cols-2 gap-3 xl:grid-cols-4"}>
               {[
                 { label: text("العمال", "Workers", "کارکنان"), value: summary?.workers, Icon: Users },
@@ -303,7 +307,7 @@ function DailyDashboard() {
                   </select>
                 </div>
                 {rows.length > 0 && <nav aria-label={text("صفحات المتابعة اليومية", "Daily overview pages", "روزانہ جائزے کے صفحات")} className="flex flex-wrap items-center justify-between gap-2 text-sm"><p>{text(`عرض ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, rows.length)} من ${rows.length} عامل`, `Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, rows.length)} of ${rows.length} workers`, `${rows.length} میں سے ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, rows.length)} کارکن` )}</p><div className="flex items-center gap-2"><Button variant="outline" size="sm" disabled={page === 1} onClick={() => setPage(current => current - 1)}>{text("السابق", "Previous", "پچھلا")}</Button><span>{text(`صفحة ${page} من ${pageCount}`, `Page ${page} of ${pageCount}`, `صفحہ ${page} از ${pageCount}`)}</span><Button variant="outline" size="sm" disabled={page === pageCount} onClick={() => setPage(current => current + 1)}>{text("التالي", "Next", "اگلا")}</Button></div></nav>}
-                {query.isLoading ? (
+                {query.isLoading || (scanning && !query.isError) ? (
                   <div className="flex justify-center p-12">
                     <Loader2 className="h-6 w-6 animate-spin" />
                   </div>
@@ -362,7 +366,9 @@ function DailyDashboard() {
                             </td>
                             <td className="px-3 py-4">
                               <Badge variant="outline">
-                                {row.onSite
+                                {row.conflict ? text("تعارض حضور وغياب", "Attendance conflict", "حاضری میں تضاد")
+                                  : row.review && (row.attended || row.checkIn || row.checkOut) ? text("حضور للمراجعة", "Check attendance", "حاضری کا جائزہ")
+                                  : row.onSite
                                   ? text("على رأس العمل", "On site", "کام پر موجود")
                                   : row.attended
                                     ? text("انصرف", "Checked out", "روانہ ہو گیا")
@@ -374,6 +380,9 @@ function DailyDashboard() {
                                           ? text("عطلة", "Holiday", "تعطیل")
                                           : text("لا يوجد حضور", "Not checked in", "حاضری درج نہیں")}
                               </Badge>
+                              {row.isLate && <small className="block">{row.provisionalLate
+                                ? text("تأخير مبدئي", "Provisional late", "ابتدائی تاخیر")
+                                : text("تأخير", "Late", "تاخیر")}</small>}
                             </td>
                             <td className="whitespace-nowrap px-3 py-4">
                               {riyadhTime(row.checkIn)}

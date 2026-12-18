@@ -4,11 +4,19 @@ import {
   buildTasks,
   taskSources,
   taskWindow,
+  tasksInWeek,
   type Explanation,
   type RestMove,
 } from "./supervisor-tasks-model";
 
 const worker = { workerId: 27, name: "Worker", employeeId: "1042" };
+it("counts a cross-week transfer once in either relevant roster week", () => {
+  const task = { ...worker, key: "transfer", type: "rest" as const, row: {} as RestMove,
+    workDate: "2026-12-12", dates: ["2026-12-12", "2026-12-13"] };
+  expect(tasksInWeek([task], "2026-12-06")).toEqual([task]);
+  expect(tasksInWeek([task], "2026-12-19")).toEqual([task]);
+  expect(tasksInWeek([task], "2026-12-20")).toEqual([]);
+});
 const review = (overrides: Partial<Explanation> = {}) =>
   ({
     ...worker,

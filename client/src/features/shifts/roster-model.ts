@@ -151,8 +151,8 @@ export function facts(day: ShiftDayView, sources: Sources, now: number) {
     observed &&
     day.recordedDayStates?.some((r) => r.status === "absent") === true;
   const late =
-    observed &&
-    day.periods.some((p) => {
+    observed && !recordedAbsent &&
+    (day.displayLate != null ? day.displayLate > 0 : day.periods.some((p) => {
       const a = p.attendance;
       if (a.checkInUtc && !real(a.checkInUtc)) return false;
       if (a.lateMinutes != null) return a.lateMinutes > 0;
@@ -162,7 +162,7 @@ export function facts(day: ShiftDayView, sources: Sources, now: number) {
         Date.parse(day.date + "T00:00:00+03:00") +
         operationalClockMinutes(p.startTime) * 60_000;
       return Date.parse(a.checkInUtc) - start >= 60_000;
-    });
+    }));
   const pause = observed ? getShiftBreakHistory(day, sources, now) : null;
   const review =
     observed &&

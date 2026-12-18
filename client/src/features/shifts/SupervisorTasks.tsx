@@ -25,6 +25,7 @@ import {
   buildTasks,
   taskSources,
   taskWindow,
+  tasksInWeek,
   type SupervisorTask,
 } from "./supervisor-tasks-model";
 import { SupervisorTaskForm } from "./SupervisorTaskForms";
@@ -136,6 +137,7 @@ export function useSupervisorTasks(enabled: boolean, weekStart?: string) {
   }
   return {
     ...index,
+    rosterWeek: sundayOf(weekStart ?? operationalDate()),
     range,
     sources,
     incomplete,
@@ -205,6 +207,9 @@ function QueuePanel({
   const heading = useId();
   const [key, setKey] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [weekOnly, setWeekOnly] = useState(false);
+  const weekItems = tasksInWeek(items, tasks.rosterWeek);
+  const visible = weekOnly ? weekItems : items;
   const busy =
     useIsMutating({
       predicate: (mutation) => {
@@ -216,10 +221,10 @@ function QueuePanel({
         );
       },
     }) > 0;
-  const selected = items.find((item) => item.key === key);
+  const selected = visible.find((item) => item.key === key);
   const current = sundayOf(operationalDate());
   const groups = new Map<string, SupervisorTask[]>();
-  for (const item of items) {
+  for (const item of visible) {
     const week = sundayOf(item.workDate);
     const rows = groups.get(week) ?? [];
     rows.push(item);
@@ -257,7 +262,7 @@ function QueuePanel({
   const taskLink =
     selected?.type === "overtime" ? "/overtime" : "/policy-reviews";
   const back = () => setKey(null);
-  const noItems = !items.length && !tasks.loading && !tasks.partial;
+  const noItems = !visible.length && !tasks.loading && !tasks.partial;
   const missing = [
     tasks.incomplete.policy && t("المراجعات", "Reviews", "جائزے"),
     tasks.incomplete.rest &&
@@ -331,15 +336,22 @@ function QueuePanel({
               ·{" "}
               <bdi>
                 {tasks.partial || tasks.loading
-                  ? items.length
-                    ? items.length + "+"
+                  ? visible.length
+                    ? visible.length + "+"
                     : "—"
-                  : items.length}
+                  : visible.length}
               </bdi>
             </strong>
             <bdi>
-              {date ?? tasks.range.fromDate + " – " + tasks.range.toDate}
+              {weekOnly ? tasks.rosterWeek + " – " + addCalendarDays(tasks.rosterWeek, 6)
+                        : date ?? tasks.range.fromDate + " – " + tasks.range.toDate}
             </bdi>
+            {!date && (
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={weekOnly} onChange={e => setWeekOnly(e.target.checked)} />
+                {t("أسبوع الجدول فقط", "Roster week only", "صرف شیڈول کا ہفتہ")} ({weekItems.length}{tasks.partial || tasks.loading ? "+" : ""})
+              </label>
+            )}
           </div>
         )}
         {busy && (
@@ -524,7 +536,7 @@ function Trigger({ tasks, workerId, date }: Context) {
         date ? "Day tasks" : "Worker tasks",
         date ? "دن کے کام" : "کارکن کے کام",
       )
-    : shiftText(language, "مهامي", "My tasks", "میرے کام");
+    : shiftText(language, "مهامي · ٥ أسابيع", "My tasks · 5 weeks", "میرے کام · ۵ ہفتے");
   return (
     <>
       <button

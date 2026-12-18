@@ -8,6 +8,7 @@ import * as reader from "../attendance/attendance.read-model";
 import { scanLatePunches } from "./late-punches";
 import { refreshWorkerBalances } from "./policy-actions";
 import { timeReport } from "../operations/attendance-report";
+import { listBreakReport } from "./break-report";
 
 let fx: Awaited<ReturnType<typeof fixtureDb>>;
 vi.mock("../../shared/db", () => ({ getDb: async () => fx.db }));
@@ -92,6 +93,19 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
       vi.unstubAllEnvs();
       await fx?.pool.end();
     });
+    it("loads only assigned breaks for a scoped supervisor before a persisted evaluation", async () => {
+      const input = { fromDate: date, toDate: date };
+      const supervisor = { role: "supervisor" as const, id: workerId, accessScope: { costCenterIds: [workerId] } };
+      expect((await listBreakReport(supervisor, input)).items).toHaveLength(0);
+      await fx.db.insert(schema.supervisorAssignments).values({
+        supervisorId: workerId, workerId, effectiveFrom: new Date(date),
+      });
+      const report = await listBreakReport(supervisor, input);
+      expect(report.evidenceUnavailable).toBe(false);
+      expect(report.items).toMatchObject([
+        { workerId, workDate: date, scheduled: 30, status: "waiting" },
+      ]);
+    });
     it("resumes the source cursor, defers partial evidence, and counts the late punch once", async () => {
       const scan = vi
         .spyOn(source, "readBiometricSourcePage")
@@ -165,6 +179,18 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
         approved: 0,
         pending: false,
       });
+      const [snapshot] = await results();
+      await fx.db.insert(schema.workPolicyEvaluations).values({
+        ...snapshot, id: "00000000-0000-0000-0000-000000000710",
+        createdAt: new Date(date), resultSnapshot: {},
+      });
+      const breaks = await listBreakReport({id:workerId,role:"admin"}, {
+        fromDate: date, toDate: date, workerId,
+      });
+      expect(breaks.evidenceUnavailable).toBe(false);
+      expect(breaks.items).toMatchObject([{
+        workerId, observed: 30, scheduled: 30, status: "matched",
+      }]);
     });
   },
 );

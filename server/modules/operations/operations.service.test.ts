@@ -9,6 +9,10 @@ vi.mock("./operations.repository", () => ({
   monthOvertimes: vi.fn(),
 }));
 import * as repo from "./operations.repository";
+import * as evidence from "./attendance-evidence";
+import { attendanceReport } from "./attendance-report";
+import type { PolicyDayEvaluation } from "../policies/policy-evaluation";
+import { calculatePolicyDay } from "../policies/policy-engine";
 vi.mock("../leaves/approved-absence", async (original) => ({
   ...await original<typeof import("../leaves/approved-absence")>(),
   approvedAbsencesForWorkers: vi.fn(),
@@ -50,6 +54,38 @@ beforeEach(() => {
 });
 
 describe("daily operational scope", () => {
+  it("shows an unassigned check-in in both reports without inventing a checkout or active shift", async () => {
+    const viewer = {id:44, role:"supervisor" as const};
+    const date = "2026-12-18";
+    vi.mocked(repo.supervisorWorkerIds).mockResolvedValue([worker.id]);
+    vi.mocked(repo.dayWorkers).mockResolvedValue([worker]);
+    vi.mocked(repo.dayAttendance).mockResolvedValue([]);
+    vi.mocked(repo.dayAssignments).mockResolvedValue([]);
+    vi.mocked(repo.dayCalendar).mockResolvedValue([]);
+    const entry = "2026-12-18T11:59:00Z";
+    const input: PolicyDayEvaluation["input"] = {
+      workDate: date, requiredMinutes: 540, periods: [],
+      now: Date.parse("2026-12-18T15:00:00Z"), biometricComplete: true,
+      punches: [{id:"unmatched",eventType:"check_in",eventTimeUtc:entry}],
+    };
+    const day = { input, result: calculatePolicyDay(input) } as PolicyDayEvaluation;
+    const scan = vi.spyOn(evidence, "reportEvidence")
+      .mockResolvedValueOnce({source:"partial",data:new Map()})
+      .mockResolvedValue({source:"ready",data:new Map([[worker.id,new Map([[date,day]])]])});
+    try {
+      expect(await dailyOverview(viewer,date)).toMatchObject({
+        source:"partial",rows:[],summary:{attended:null,late:null,onSite:null},
+      });
+      const overview = await dailyOverview(viewer,date);
+      expect(overview.summary).toMatchObject({attended:1,onSite:0,late:0});
+      expect(overview.rows[0]).toMatchObject({review:true,checkIn:new Date(entry),checkOut:null});
+      expect((await attendanceReport(viewer,date,"today")).rows[0]).toMatchObject({
+        first:entry,last:null,status:"present",review:true,
+      });
+      day.officialAbsent = true;
+      expect((await dailyOverview(viewer,date)).rows[0]).toMatchObject({attended:false,conflict:true});
+    } finally { scan.mockRestore(); }
+  });
   it("rejects roles without operational access before querying data", async () => {
     await expect(
       scopeFor({ id: 1, role: "worker" }, "2026-10-18"),

@@ -49,7 +49,7 @@ export default function AttendanceReport({
     return (
       key === "all" ||
       x.status === key ||
-      (key === "late" && x.late > 0) ||
+      (key === "late" && x.displayLate > 0) ||
       (key === "review" && x.review)
     );
   }
@@ -245,10 +245,11 @@ export default function AttendanceReport({
                       {x.first ? riyadhTime(x.first) : "—"}
                     </td>
                     <td className="p-3">{x.last ? riyadhTime(x.last) : "—"}</td>
-                    {[x.minutes, x.includingPaidBreaks, x.late, x.excludedMakeup, x.early, x.breaks, x.extra].map(
+                    {[x.minutes, x.includingPaidBreaks, x.displayLate, x.excludedMakeup, x.early, x.breaks, x.extra].map(
                       (m, i) => (
                         <td className="p-3 text-start" key={i}>
                           <bdi>{i===6 && x.weekly ? t("أسبوعي","Weekly","ہفتہ وار") : duration(m)}</bdi>
+                          {i === 2 && x.provisionalLate && <small className="block">{t("مبدئي", "Provisional", "ابتدائی")}</small>}
                         </td>
                       ),
                     )}

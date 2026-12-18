@@ -145,6 +145,44 @@ export function breakEvidence(
   };
 }
 
+type Snapshot = Pick<typeof ev.$inferSelect, "inputSnapshot" | "resultSnapshot" | "createdAt">;
+const dayKey = (id: number, date: string) => id + "/" + date;
+
+// Query only days in the authorized roster. Rank before reading JSON so a split
+// shift or a day with many recalculations only transfers one snapshot.
+async function latestSnapshots(
+  db: Awaited<ReturnType<typeof requirePolicyDb>>,
+  rows: { workerId: number; workDate: Date }[],
+) {
+  const days = new Map<string, { workerId: number; date: string }>();
+  for (const { workerId, workDate } of rows) {
+    const date = workDate.toISOString().slice(0, 10);
+    days.set(dayKey(workerId, date), { workerId, date });
+  }
+  const snapshots = new Map<string, Snapshot>();
+  const pairs = [...days.values()];
+  for (let i = 0; i < pairs.length; i += 100) {
+    const ranked = db.select({
+      id: ev.id,
+      position: sql<number>`row_number() over (partition by ${ev.workerId}, ${ev.workDate} order by ${ev.createdAt} desc, ${ev.id} desc)`.as("day_position"),
+    }).from(ev).where(or(...pairs.slice(i, i + 100).map(({workerId, date}) =>
+      and(eq(ev.workerId, workerId), eq(ev.workDate, date)),
+    ))).as("ranked");
+    const latest = await db.select({
+      workerId: ev.workerId, workDate: ev.workDate, createdAt: ev.createdAt,
+      inputSnapshot: ev.inputSnapshot, resultSnapshot: ev.resultSnapshot,
+    }).from(ev).innerJoin(ranked, and(eq(ev.id, ranked.id), eq(ranked.position, 1)));
+    for (const item of latest) snapshots.set(dayKey(item.workerId, item.workDate), item);
+  }
+  return snapshots;
+}
+
+export function logBreakFailure(stage: "shifts" | "evidence", error: unknown) {
+  const cause = (error as {cause?: {code?: unknown}} | null)?.cause;
+  const code = String(cause?.code ?? "");
+  console.error("[break-report]", stage, /^[A-Z0-9_]{1,64}$/.test(code) ? code : "UNKNOWN");
+}
+
 // Project only the latest persisted evidence for a scheduled shift. Opening the
 // page never runs the attendance engine, polls a device or creates reviews.
 export async function listBreakReport(
@@ -195,13 +233,9 @@ export async function listBreakReport(
       endTime: a.endTime,
       breakMinutes: a.breakMinutes,
       department: departments.nameAr,
-      center: sql<
-        string | null
-      >`coalesce(${branches.nameAr},${settings.branch})`,
+      centerName: branches.nameAr,
+      branch: settings.branch,
       location: locations.nameAr,
-      input: ev.inputSnapshot,
-      result: ev.resultSnapshot,
-      evaluated: ev.createdAt,
     })
     .from(a)
     .innerJoin(workers, eq(a.workerId, workers.id))
@@ -216,13 +250,6 @@ export async function listBreakReport(
     )
     .leftJoin(branches, eq(branches.id, a.costCenterId))
     .leftJoin(locations, eq(locations.id, a.locationId))
-    .leftJoin(
-      ev,
-      eq(
-        ev.id,
-        sql`(select e.id from work_policy_evaluations e where e.worker_id = ${a.workerId} and e.work_date = ${a.workDate} order by e.created_at desc, e.id desc limit 1)`,
-      ),
-    )
     .where(
       and(
         gte(a.workDate, new Date(input.fromDate + "T00:00:00Z")),
@@ -282,18 +309,29 @@ export async function listBreakReport(
           row,
         ]);
   }
+  const snapshots = await latestSnapshots(db, rows).catch((error) => {
+    logBreakFailure("evidence", error);
+    return null;
+  });
   return {
     canManage: canManagePolicies(actor),
     truncated,
-    items: rows.map(({ input, result, workDate, ...row }) => ({
-      ...row,
-      workDate: workDate.toISOString().slice(0, 10),
-      ...breakEvidence(
-        row,
-        input as Partial<PolicySimulationInput> | null,
-        result as Partial<PolicyDayResult> | null,
-        byPeriod.get(row.id) ?? [],
-      ),
-    })),
+    evidenceUnavailable: snapshots === null,
+    items: rows.map(({ workDate, centerName, branch, ...row }) => {
+      const date = workDate.toISOString().slice(0, 10);
+      const saved = snapshots?.get(dayKey(row.workerId, date));
+      return {
+        ...row,
+        center: centerName ?? branch,
+        workDate: date,
+        evaluated: saved?.createdAt ?? null,
+        ...breakEvidence(
+          row,
+          (saved?.inputSnapshot ?? null) as Partial<PolicySimulationInput> | null,
+          (saved?.resultSnapshot ?? null) as Partial<PolicyDayResult> | null,
+          byPeriod.get(row.id) ?? [],
+        ),
+      };
+    }),
   };
 }

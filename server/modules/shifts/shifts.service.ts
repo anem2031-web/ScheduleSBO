@@ -15,6 +15,7 @@ import {
   type ShiftsBiometricEvidence,
 } from "../attendance/attendance.read-model";
 import { cachedShiftPunches } from "../attendance/shift-punch-cache";
+import { displayLateness } from "../operations/attendance-day";
 import { readShiftsOvertime } from "../overtime/overtime.read-model";
 import {
   hasPermission,
@@ -452,6 +453,8 @@ export async function getShiftsBoard(
               : 0,
           ...(attendanceAllowed && inDateScope
             ? {
+                ...(evaluated && counts.get(worker.employeeId) === 1
+                  ? displayLateness(evaluated) : {}),
                 biometricLinked:
                   linked.has(worker.employeeId) &&
                   counts.get(worker.employeeId) === 1,

@@ -46,6 +46,7 @@ import {
 const ds = (value: Date | string) =>
   value instanceof Date ? value.toISOString().slice(0, 10) : value.slice(0, 10);
 export type PolicyDayEvaluation = {
+  effectiveRestDay?: number | null;
   sourceState?: Awaited<ReturnType<typeof readShiftsBiometricEvidence>>["state"];
   officialAbsent?: boolean;
   policy: NonNullable<Awaited<ReturnType<typeof getPolicyForDate>>>;
@@ -439,7 +440,7 @@ export async function evaluateWorkersForRange(
           `غياب معتمد من الشؤون الإدارية، سجل الحضور #${officialState.id}؛ لا توجد ساعات حضور مثبتة.`,
         );
       }
-      byDate.set(date, { sourceState: biometric.state, officialAbsent: officialState?.status === "absent", policy, input, result: dayResult, ledger:{
+      byDate.set(date, { effectiveRestDay: restDays.get(date), sourceState: biometric.state, officialAbsent: officialState?.status === "absent", policy, input, result: dayResult, ledger:{
         overtime:effective.get(person.id)?.overtime?.get(date),
         cardMinutes:(required.get(date) ?? 0)+(breakOverrides.get(date) ?? 0),
         branch:settingsById.get(person.id)?.branch ?? null,

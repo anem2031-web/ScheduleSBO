@@ -80,6 +80,9 @@ export interface ShiftDayView {
   periods: ShiftPeriodView[];
   permissions: ShiftPermissionView[];
   unmatchedPunches: number;
+  /** Display only. Never used for overtime or settlement. */
+  displayLate?: number;
+  provisionalLate?: boolean;
   /** Original observations for reviewing days without a planned period. */
   movements?: ShiftMovementView[];
   movementCount?: number;

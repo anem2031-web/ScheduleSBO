@@ -1,4 +1,4 @@
-import { listBreakReport } from "./break-report";
+import { listBreakReport, logBreakFailure } from "./break-report";
 import { breakPolicyInput } from "../../../shared/paid-breaks";
 import { breakConfiguration, saveBreakPolicy } from "./break-plans";
 import { z } from "zod";
@@ -28,7 +28,14 @@ export const policiesRouter = router({
   breakReport: protectedProcedure.input(z.object({
     fromDate:day,toDate:day,workerId:z.number().int().positive().optional()
   }).refine(input=>input.toDate>=input.fromDate && input.toDate<=addCalendarDays(input.fromDate,30),"اختر نطاقًا حتى 31 يومًا"))
-    .query(({ctx,input})=>safe(()=>listBreakReport(ctx.user,input))),
+    .query(async ({ctx,input})=>{
+      try { return await safe(()=>listBreakReport(ctx.user,input)); }
+      catch (error) {
+        if (error instanceof TRPCError) throw error;
+        logBreakFailure("shifts", error);
+        throw new TRPCError({ code:"INTERNAL_SERVER_ERROR", message:"تعذّر تحميل فترات الاستراحة. أعد المحاولة." });
+      }
+    }),
   breakConfiguration: protectedProcedure.query(({ctx})=>safe(()=>breakConfiguration(ctx.user))),
   saveBreakPolicy: protectedProcedure.input(breakPolicyInput).mutation(({ctx,input})=>safe(()=>saveBreakPolicy(ctx.user,input))),
   list: protectedProcedure.query(({ ctx }) => service.loadPolicyState(ctx.user)),

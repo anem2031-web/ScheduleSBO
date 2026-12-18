@@ -51,6 +51,13 @@ export function taskWindow(date = operationalDate()) {
   };
 }
 
+export function tasksInWeek(items: SupervisorTask[], date: string) {
+  const from = sundayOf(date);
+  const to = addCalendarDays(from, 6);
+  // A rest transfer can affect either week, but is still one decision.
+  return items.filter(item => item.dates.some(day => day >= from && day <= to));
+}
+
 function worker({
   workerId,
   name, nameEn, nameUr,

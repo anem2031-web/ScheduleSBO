@@ -274,6 +274,8 @@ describe("supervisor attendance flags", () => {
   });
 
   it("estimates late arrival for open attendance only and respects a settled zero", () => {
+    expect(facts(day({displayLate: 0}), sources, now).late).toBe(false);
+    expect(facts(day({displayLate: 15, provisionalLate: true}), sources, now).late).toBe(true);
     expect(facts(day(), sources, now)).toMatchObject({
       present: true,
       late: true,

@@ -83,7 +83,9 @@ export function Progress({
     if (!op.scheduledDays && !op.creditedMinutes)
       return (
         <small>
-          {t("لا يوجد دوام معتمد", "No approved shifts", "منظور شدہ شفٹ نہیں")}
+          {worker.days.some(day => day.periods.some(period => period.status === "planned"))
+            ? <>{t("بانتظار اعتماد الجدول", "Awaiting schedule approval", "شیڈول کی منظوری کا انتظار")} · {t("الهدف", "Target", "ہدف")} <bdi dir="ltr">{balanceTime(wk.targetMinutes)}</bdi></>
+            : t("لا يوجد دوام معتمد", "No approved shifts", "منظور شدہ شفٹ نہیں")}
         </small>
       );
     if (!x)
@@ -600,7 +602,9 @@ export function ShiftCell({
             <span className="warn">{reviewLabel(dayFacts.present, t)}</span>
           )}
           {dayFacts.late && (
-            <span className="warn">{t("متأخر", "Late", "تاخیر")}</span>
+            <span className="warn">{day.provisionalLate
+              ? t("تأخير مبدئي", "Provisional late", "ابتدائی تاخیر")
+              : t("متأخر", "Late", "تاخیر")}</span>
           )}
           {dayFacts.closed && day.date === today && !dayFacts.review && (
             <span>{t("انصرف", "Out", "روانگی")}</span>

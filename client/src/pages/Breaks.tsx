@@ -85,7 +85,7 @@ export default function Breaks() {
           "Request timed out. Refresh to retry.",
           "وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔",
         )
-      : query.error?.message;
+      : query.error ? t("تعذّر تحميل تقرير الاستراحات. أعد المحاولة.", "Could not load breaks. Try again.", "وقفوں کی رپورٹ لوڈ نہیں ہو سکی۔ دوبارہ کوشش کریں۔") : undefined;
   const labels = {
     matched: t("ضمن المسموح", "Within limit", "حد کے اندر"),
     excess: t("تجاوز المدة", "Over limit", "زائد وقت"),
@@ -127,7 +127,7 @@ export default function Breaks() {
     acc[r.status] = (acc[r.status] ?? 0) + 1;
     return acc;
   }, {});
-  const list = rows.filter((r) => !status || r.status === status);
+  const list = rows.filter((r) => query.data?.evidenceUnavailable || !status || r.status === status);
   const current = Math.min(
     page,
     Math.max(0, Math.ceil(list.length / pageSize) - 1),
@@ -313,6 +313,13 @@ export default function Breaks() {
                 </Button>
               )}
             </div>
+            {query.data?.evidenceUnavailable && (
+              <p role="alert">{t(
+                "تظهر الفترات المجدولة فقط. تعذّر تحميل نتائج الاستراحات المحفوظة. أعد التحديث.",
+                "Showing the schedule only. Saved break results could not be loaded. Refresh to retry.",
+                "صرف شیڈول دکھایا گیا ہے۔ وقفوں کے محفوظ نتائج لوڈ نہیں ہو سکے۔ دوبارہ تازہ کریں۔",
+              )}</p>
+            )}
             {query.data && error && (
               <p role="alert">
                 {error}{" "}
@@ -356,7 +363,8 @@ export default function Breaks() {
                   {cards.map((k) => (
                     <button
                       key={k}
-                      aria-pressed={status === k}
+                      disabled={!!k && query.data?.evidenceUnavailable}
+                      aria-pressed={status === k && !query.data?.evidenceUnavailable}
                       onClick={() => choose(status === k ? "" : k)}
                       className={
                         "rounded-2xl p-3 text-start border flex flex-col justify-between gap-2 " +
@@ -371,7 +379,7 @@ export default function Breaks() {
                           : t("جميع الفترات", "All shifts", "تمام شفٹیں")}
                       </span>
                       <b className="text-2xl">
-                        {k ? (counts[k] ?? 0) : rows.length}
+                        {k ? query.data?.evidenceUnavailable ? "—" : (counts[k] ?? 0) : rows.length}
                       </b>
                     </button>
                   ))}

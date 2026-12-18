@@ -9,7 +9,8 @@ import {
   type ApprovedAbsence,
 } from "../leaves/approved-absence";
 import { shiftInstant } from "../overtime/overtime.rules";
-import { evaluateWorkersForRange } from "../policies/policy-evaluation";
+import { describeDay } from "./attendance-day";
+import { reportEvidence } from "./attendance-evidence";
 import { policyCalendarRest } from "../../../shared/policy-scheduling";
 import {
   getEffectiveWorkerMinutes,
@@ -181,34 +182,35 @@ export async function dailyOverview(viewer: Viewer, date: string) {
     repo.dayAssignments(date, ids),
     repo.dayCalendar(date, ids),
   ]);
-  const absences = await approvedAbsencesForWorkers(
-    workers.map((worker) => worker.id),
-    date,
-    date,
-  );
-  const datedWorkers = await Promise.all(
-    workers.map(async (worker) => ({
+  const workerIds = workers.map(worker => worker.id);
+  const [absences, { source, data: policyResults }] = await Promise.all([
+    approvedAbsencesForWorkers(workerIds, date, date),
+    reportEvidence(workerIds, date, date),
+  ]);
+  if (source === "partial") return {
+    source, rows: [],
+    summary: { workers: workers.length, attended: null, onSite: null, late: null, incompleteSetup: null },
+  } as const;
+  const datedWorkers = await Promise.all(workers.map(async (worker) => {
+    const evaluation = policyResults.get(worker.id)?.get(date);
+    if (evaluation) {
+      return {
+        ...worker,
+        requiredHours: worker.requiredHours === null ? null : String(
+          (evaluation.input.baseRequiredMinutes ?? evaluation.result.requiredMinutes) / 60,
+        ),
+        restDay: evaluation.effectiveRestDay === undefined ? worker.restDay : evaluation.effectiveRestDay,
+      };
+    }
+    // Historical days before an effective policy retain the legacy lookup.
+    return {
       ...worker,
-      requiredHours:
-        worker.requiredHours === null
-          ? null
-          : String(
-              (await getEffectiveWorkerMinutes(
-                worker.id,
-                date,
-                Number(worker.requiredHours) * 60,
-              )) / 60,
-            ),
-      restDay:
-        (
-          await getEffectiveWorkerRestDaysByDate(
-            worker.id,
-            [date],
-            worker.restDay,
-          )
-        ).get(date) ?? null,
-    })),
-  );
+      requiredHours: worker.requiredHours === null ? null : String(
+        (await getEffectiveWorkerMinutes(worker.id, date, Number(worker.requiredHours) * 60)) / 60,
+      ),
+      restDay: (await getEffectiveWorkerRestDaysByDate(worker.id, [date], worker.restDay)).get(date) ?? null,
+    };
+  }));
   const rows = buildDailyRows(
     datedWorkers,
     punches,
@@ -216,12 +218,7 @@ export async function dailyOverview(viewer: Viewer, date: string) {
     date,
     calendar,
     absences,
-  );
-  const policyResults = await evaluateWorkersForRange(
-    workers.map((worker) => worker.id),
-    date,
-    date,
-  );
+  ).map(row => ({...row, review: false, conflict: false, provisionalLate: false}));
   for (const row of rows) {
     const evaluation = policyResults.get(row.id)?.get(date);
     if (!evaluation) continue;
@@ -235,39 +232,17 @@ export async function dailyOverview(viewer: Viewer, date: string) {
         .filter((period) => !period.excluded && !period.isTakeoverBackup)
         .reduce((sum, period) => sum + period.plannedMinutes, 0) / 60;
     row.isRestDay = !!evaluation.input.restDay;
-    row.isLate = evaluation.result.lateMinutes > 0;
-    row.attended = evaluation.result.periods.some(
-      (period) => !!period.checkInUtc,
+    const day = describeDay(evaluation);
+    row.isLate = day.displayLate > 0;
+    row.provisionalLate = day.provisionalLate;
+    row.attended = day.status === "present";
+    row.conflict = day.status === "conflict";
+    row.onSite = row.attended && evaluation.result.periods.some(
+      p => !!p.checkInUtc && !p.checkOutUtc && p.status === "active",
     );
-    row.onSite = evaluation.result.periods.some(
-      (period) =>
-        !!period.checkInUtc &&
-        !period.checkOutUtc &&
-        period.status === "active",
-    );
-    row.checkIn = evaluation.result.periods
-      .filter((period) => period.checkInUtc)
-      .sort((a, b) => a.checkInUtc!.localeCompare(b.checkInUtc!))[0]?.checkInUtc
-      ? new Date(
-          evaluation.result.periods
-            .filter((period) => period.checkInUtc)
-            .sort((a, b) => a.checkInUtc!.localeCompare(b.checkInUtc!))[0]
-            .checkInUtc!,
-        )
-      : row.checkIn;
-    row.checkOut = row.onSite
-      ? null
-      : evaluation.result.periods
-            .filter((period) => period.checkOutUtc)
-            .sort((a, b) => b.checkOutUtc!.localeCompare(a.checkOutUtc!))[0]
-            ?.checkOutUtc
-        ? new Date(
-            evaluation.result.periods
-              .filter((period) => period.checkOutUtc)
-              .sort((a, b) => b.checkOutUtc!.localeCompare(a.checkOutUtc!))[0]
-              .checkOutUtc!,
-          )
-        : row.checkOut;
+    row.checkIn = day.first ? new Date(day.first) : null;
+    row.checkOut = !row.onSite && day.last ? new Date(day.last) : null;
+    row.review = day.review || (row.attended && !row.onSite && !row.checkOut);
     row.remainingToSchedule = Math.max(
       0,
       (row.isRestDay || row.isLeaveDay || row.isHolidayDay
@@ -276,6 +251,7 @@ export async function dailyOverview(viewer: Viewer, date: string) {
     );
   }
   return {
+    source,
     rows,
     summary: {
       workers: rows.length,
