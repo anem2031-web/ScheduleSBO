@@ -1,11 +1,12 @@
 import { COOKIE_NAME } from "@shared/const";
+import { createHash } from "node:crypto";
 import bcrypt from "bcrypt";
 import type { Request } from "express";
 import { jwtVerify, SignJWT } from "jose";
 import type { User } from "../../../drizzle/schema";
 import { eq } from "drizzle-orm";
 import { workers } from "../../../drizzle/schema";
-import { MIN_PASSWORD_LENGTH, PASSWORD_LENGTH_MESSAGE, USERNAME_PATTERN } from "../../../shared/access-control";
+import { MIN_PASSWORD_LENGTH, PASSWORD_LENGTH_MESSAGE, USERNAME_MESSAGE, USERNAME_PATTERN, normalizeUsername } from "../../../shared/access-control";
 import { getDb } from "../../shared/db";
 import { loadUserAccess } from "../users/access.repository";
 import type { AuthorizedUser } from "../../shared/rbac";
@@ -15,6 +16,7 @@ import {
   getUserByEmail,
   getUserByLogin,
   getUserByOpenId,
+  insertLocalUser,
   upsertUser,
 } from "../users/users.repository";
 
@@ -163,33 +165,37 @@ export async function authenticateRequest(req: Request): Promise<AuthorizedUser 
 
 /** إنشاء مستخدم جديد (تُستدعى من إجراء محمي بصلاحية USERS_CREATE أو من seed) */
 export async function registerUser(params: {
-  email: string;
-  username?: string;
+  email?: string;
+  username: string;
   password: string;
   name: string;
   role?: User["role"];
 }): Promise<User> {
   if (params.password.length < MIN_PASSWORD_LENGTH) throw new AuthError("BAD_REQUEST", PASSWORD_LENGTH_MESSAGE);
-  if (params.username && !USERNAME_PATTERN.test(params.username)) throw new AuthError("BAD_REQUEST", "اسم الدخول من 2 إلى 64 خانة، ويقبل الحروف الإنجليزية والأرقام و _ . -");
-  if (params.username && await getUserByLogin(params.username)) throw new AuthError("CONFLICT", "اسم الدخول مستخدم بالفعل");
-  const existing = await getUserByEmail(params.email);
-  if (existing) {
+  const username = normalizeUsername(params.username);
+  const email = params.email?.trim().toLowerCase() || null;
+  if (!USERNAME_PATTERN.test(username)) throw new AuthError("BAD_REQUEST", USERNAME_MESSAGE);
+  if (await getUserByLogin(username)) throw new AuthError("CONFLICT", "اسم الدخول مستخدم بالفعل");
+  if (email && await getUserByEmail(email)) {
     throw new AuthError("CONFLICT", "يوجد مستخدم مسجّل بهذا البريد بالفعل");
   }
 
   const passwordHash = await hashPassword(params.password);
-  const openId = `local_${params.email}`;
+  // The unique openId also guards simultaneous sign-ups with the same email.
+  // The separate unique username key protects registrations without an email.
+  const openId = "local_" + createHash("sha256").update(email ?? username).digest("base64url");
 
-  await upsertUser({
+  const inserted = await insertLocalUser({
     openId,
-    email: params.email,
-    username: params.username?.trim().toLowerCase(),
+    email,
+    username,
     name: params.name,
     passwordHash,
     loginMethod: "local",
     role: params.role ?? "worker",
   });
 
+  if (!inserted) throw new AuthError("CONFLICT", "اسم الدخول أو البريد الإلكتروني مستخدم بالفعل");
   const user = await getUserByOpenId(openId);
   if (!user) {
     throw new Error("Failed to create user");
@@ -198,12 +204,14 @@ export async function registerUser(params: {
   return user;
 }
 
-/** تسجيل الدخول بالبريد وكلمة المرور */
+/** تسجيل الدخول باسم الدخول أو البريد الإلكتروني */
 export async function loginUser(
-  email: string,
+  identifier: string,
   password: string
 ): Promise<{ user: User; sessionToken: string }> {
-  const user = email.includes("@") ? await getUserByEmail(email) : await getUserByLogin(email);
+  const user = identifier.includes("@")
+    ? await getUserByEmail(identifier)
+    : await getUserByLogin(normalizeUsername(identifier));
 
   if (!user || !user.passwordHash) {
     // رسالة واحدة موحّدة — لا نكشف هل البريد موجود أم لا

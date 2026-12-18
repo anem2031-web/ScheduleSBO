@@ -12,6 +12,21 @@ import { getDb } from "../../shared/db";
  * ============================================================================
  */
 
+/** Registration must never update an existing account on a key collision. */
+export async function insertLocalUser(user: InsertUser): Promise<boolean> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  try {
+    await db.insert(users).values(user);
+    return true;
+  } catch (error) {
+    const dbError = error as { code?: string; cause?: { code?: string } };
+    if ((dbError.cause?.code ?? dbError.code) === "ER_DUP_ENTRY") return false;
+    // Do not include query parameters (including password hashes) in logs.
+    throw new Error("Failed to insert local user");
+  }
+}
+
 export async function upsertUser(user: InsertUser): Promise<void> {
   if (!user.openId) {
     throw new Error("User openId is required for upsert");

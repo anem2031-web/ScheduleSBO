@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { trpc } from "@/lib/trpc";
-import { Loader2, Lock, Mail } from "lucide-react";
+import { Loader2, Lock, User } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { MIN_PASSWORD_LENGTH } from "@shared/access-control";
@@ -11,7 +11,7 @@ import { ProductBrand } from "@/components/ProductBrand";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 
 /**
- * نموذج تسجيل الدخول المحلي (Email + Password).
+ * تسجيل الدخول باسم المستخدم أو البريد الإلكتروني.
  * عند النجاح: يحدّث كاش auth.me وينتقل إلى لوحة التحكم.
  */
 export function LoginForm() {
@@ -71,13 +71,15 @@ export function LoginForm() {
         <div className="space-y-2">
           <Label htmlFor="email">{copy.identifier}</Label>
           <div className="relative">
-            <Mail className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <User className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               id="email"
               type="text"
-              dir="ltr"
+              dir="auto"
               autoComplete="username"
-              placeholder="ADMIN"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="1001 / staff / staff1001"
               className="pr-9"
               value={email}
               onChange={(e) => setEmail(e.target.value)}

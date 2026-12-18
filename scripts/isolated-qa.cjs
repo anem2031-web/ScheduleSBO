@@ -96,6 +96,7 @@ async function main() {
         "node_modules/vitest/vitest.mjs",
         "run",
         "--no-file-parallelism",
+        "server/modules/auth/auth.local.integration.test.ts",
         "server/modules/attendance/attendance.test.ts",
         "server/modules/attendance/shift-punch-cache.integration.test.ts",
         ...(process.argv.includes("--workforce-only")

@@ -34,7 +34,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { normalizeDigits } from "@shared/display-format";
 import { AccountAccess, MyAccountAccess } from "./AccountAccess";
-import { MIN_PASSWORD_LENGTH, permits } from "@shared/access-control";
+import { MIN_PASSWORD_LENGTH, USERNAME_PATTERN, normalizeUsername, permits } from "@shared/access-control";
 import { useLanguage } from "@/lib/i18n";
 import { localizedName, localizedJobTitle } from "@/lib/localized-data";
 import { setupManagementText, setupRoleLabels } from "./setup-management-text";
@@ -494,13 +494,15 @@ export function UsersTab({ allAccounts = false }: { allAccounts?: boolean }) {
   const saveUser = () => {
     if (name.trim().length < 2)
       return setError(text.invalidName);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
+    const loginName = normalizeUsername(username);
+    if (!USERNAME_PATTERN.test(loginName)) return setError(text.invalidUsername);
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
       return setError(text.invalidEmail);
     if (password.length < MIN_PASSWORD_LENGTH) return setError(text.invalidPassword);
     setError("");
     create.mutate({
-      email: email.trim(),
-      username: username.trim() || undefined,
+      email: email.trim() || undefined,
+      username: loginName,
       password,
       name: name.trim(),
       role: (allAccounts ? role : "supervisor") as any,
@@ -523,14 +525,27 @@ export function UsersTab({ allAccounts = false }: { allAccounts?: boolean }) {
         {canManage && (
           <CardContent className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5"><Label htmlFor={`${formId}-username`}>{text.username}</Label><Input id={`${formId}-username`} dir="ltr" autoComplete="off" value={username} onChange={event => setUsername(event.target.value)} placeholder="HR01" /></div>
+              <div className="space-y-1.5">
+                <Label htmlFor={`${formId}-username`}>{text.username}</Label>
+                <Input
+                  id={`${formId}-username`}
+                  dir="auto"
+                  required
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={username}
+                  onChange={event => setUsername(event.target.value)}
+                  placeholder="1001 / staff / staff1001"
+                />
+              </div>
               <div className="space-y-1.5">
                 <Label htmlFor={`${formId}-name`}>{text.name}</Label>
                 <Input
                   id={`${formId}-name`}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={text.supervisorName}
+                  placeholder={allAccounts ? text.name : text.supervisorName}
                 />
               </div>
               <div className="space-y-1.5">
@@ -540,6 +555,8 @@ export function UsersTab({ allAccounts = false }: { allAccounts?: boolean }) {
                 <Input
                   id={`${formId}-email`}
                   type="email"
+                  dir="ltr"
+                  maxLength={320}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@example.com"
@@ -552,6 +569,9 @@ export function UsersTab({ allAccounts = false }: { allAccounts?: boolean }) {
                 <Input
                   id={`${formId}-password`}
                   type="password"
+                  required
+                  autoComplete="new-password"
+                  minLength={MIN_PASSWORD_LENGTH}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -580,7 +600,7 @@ export function UsersTab({ allAccounts = false }: { allAccounts?: boolean }) {
             )}
             <Button
               className="gap-1"
-              disabled={create.isPending || !email || !password || !name}
+              disabled={create.isPending || !username.trim() || !password || !name.trim()}
               onClick={saveUser}
             >
               {create.isPending ? (
@@ -647,8 +667,12 @@ export function UsersTab({ allAccounts = false }: { allAccounts?: boolean }) {
                           ({text.you})
                         </span>
                       )}
-                      <span className="mx-1.5 text-gray-400">·</span>
-                      <span className="text-xs text-gray-500">{u.email}</span>
+                      {u.username && (
+                        <span className="mx-1.5 text-xs text-muted-foreground">
+                          · {text.loginLabel} <bdi>{u.username}</bdi>
+                        </span>
+                      )}
+                      {u.email && <bdi className="text-xs text-gray-500">{u.email}</bdi>}
                     </div>
                     <div className="flex items-center gap-2">
                       {allAccounts && (

@@ -1,7 +1,7 @@
 import { COOKIE_NAME } from "@shared/const";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { MIN_PASSWORD_LENGTH, PASSWORD_LENGTH_MESSAGE, USERNAME_PATTERN } from "../../../shared/access-control";
+import { MIN_PASSWORD_LENGTH, PASSWORD_LENGTH_MESSAGE, USERNAME_MESSAGE, USERNAME_PATTERN, normalizeUsername } from "../../../shared/access-control";
 import { getSessionCookieOptions } from "../../_core/cookies";
 import { protectedProcedure, publicProcedure, router } from "../../_core/trpc";
 import * as rbac from "../../shared/rbac";
@@ -40,7 +40,7 @@ export const authRouter = router({
     opts.ctx.user ? toSafeUser(opts.ctx.user) : null
   ),
 
-  /** تسجيل الدخول بالبريد وكلمة المرور */
+  /** تسجيل الدخول باسم الدخول أو البريد الإلكتروني */
   login: publicProcedure
     .input(
       z.object({
@@ -80,8 +80,9 @@ export const authRouter = router({
   register: protectedProcedure
     .input(
       z.object({
-        email: z.string().email("صيغة البريد الإلكتروني غير صحيحة"),
-        username: z.string().trim().regex(USERNAME_PATTERN, "اسم الدخول من 2 إلى 64 خانة؛ حروف إنجليزية وأرقام و _ . -").optional(),
+        email: z.string().trim().max(320).transform(value => value || undefined)
+          .pipe(z.string().email("صيغة البريد الإلكتروني غير صحيحة").optional()).nullish(),
+        username: z.string().transform(normalizeUsername).pipe(z.string().regex(USERNAME_PATTERN, USERNAME_MESSAGE)),
         password: z.string().min(MIN_PASSWORD_LENGTH, PASSWORD_LENGTH_MESSAGE),
         name: z.string().min(2, "الاسم مطلوب"),
         role: z
@@ -112,7 +113,7 @@ export const authRouter = router({
 
       try {
         const user = await service.registerUser({
-          email: input.email.trim().toLowerCase(),
+          email: input.email?.toLowerCase(),
           username: input.username,
           password: input.password,
           name: input.name,

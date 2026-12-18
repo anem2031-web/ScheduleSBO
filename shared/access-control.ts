@@ -1,3 +1,5 @@
+import { normalizeDigits } from "./display-format";
+
 /** Public permission names and labels; authorization is enforced by the server. */
 export const PERMISSION_CATALOG = [
   ["workers:read", "العمال", "عرض العمال"],
@@ -54,7 +56,13 @@ export type PermissionCode = (typeof PERMISSION_CATALOG)[number][0];
 export type AccessScope = { costCenterIds: number[] } | null;
 export const MIN_PASSWORD_LENGTH = 7;
 export const PASSWORD_LENGTH_MESSAGE = "كلمة المرور قصيرة. أدخل 7 خانات على الأقل؛ يمكن استخدام أرقام أو حروف أو كليهما.";
-export const USERNAME_PATTERN = /^[A-Za-z0-9_.-]{2,64}$/;
+export const USERNAME_PATTERN = /^(?=.*[\p{L}0-9])[\p{L}0-9_.-]{2,64}$/u;
+export const USERNAME_MESSAGE = "أدخل اسم دخول من 2 إلى 64 خانة باستخدام حروف أو أرقام أو كليهما دون مسافات.";
+
+/** Keep employee numbers as strings, including any leading zeroes. */
+export function normalizeUsername(value: string): string {
+  return normalizeDigits(value.trim()).normalize("NFC").toLowerCase();
+}
 
 export function permits(permissions: readonly string[], permission: string): boolean {
   return permissions.includes("*") || permissions.includes(permission) || permissions.includes(`${permission.split(":")[0]}:*`);
