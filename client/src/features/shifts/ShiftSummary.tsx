@@ -97,12 +97,14 @@ export function ShiftReport({
   actions,
   weekStart,
   overtime,
+  showRelatedLinks,
   canDownload,
 }: {
   workers: ShiftsWorkerView[];
   actions: WorkerActions;
   weekStart: string;
   overtime: boolean;
+  showRelatedLinks: boolean;
   canDownload: boolean;
 }) {
   const { language } = actions,
@@ -155,10 +157,10 @@ export function ShiftReport({
                 "ظاہر کردہ شفٹوں کے اوقات",
               )}
         </strong>
-        <Link href="/attendance" className="sv-btn">
+        {showRelatedLinks && <Link href="/attendance" className="sv-btn">
           {t("تفاصيل الحضور", "Attendance", "حاضری")}
-        </Link>
-        {overtime && (
+        </Link>}
+        {showRelatedLinks && overtime && (
           <Link href="/overtime" className="sv-btn">
             {t("طلبات الإضافي", "Overtime requests", "اوور ٹائم")}
           </Link>

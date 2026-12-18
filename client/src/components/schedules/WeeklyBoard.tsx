@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { SHIFTS_PAGE_SIZE } from "@shared/shifts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -66,11 +67,10 @@ import {
 
 type Draft = RosterDraft;
 const cellKey = rosterCellKey;
-const PAGE_SIZE = 32;
 const EMPTY_ASSIGNMENTS: BoardAssignment[] = [];
 
 export function WeeklyBoard({ initial, onReturn, lockedDay }: {
-  initial?: { weekStart:string; workerId?:number };
+  initial?: { weekStart:string; workerId?:number; search?: string; offset?: number };
   onReturn?: () => void;
   lockedDay?: LockedDay;
 } = {}) {
@@ -92,6 +92,8 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
           ][index]
         : ["اتوار", "پیر", "منگل", "بدھ", "جمعرات", "جمعہ", "ہفتہ"][index];
   const { user } = useAuth();
+  const supervisor = user?.role === "supervisor";
+  const PAGE_SIZE = supervisor ? SHIFTS_PAGE_SIZE : 32;
   const utils = trpc.useUtils();
   const [entry] = useState(() => initial ?? workspaceEntry(window.location.search));
   const [weekStart, setWeekStart] = useState(
@@ -99,18 +101,19 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
   );
   const [focusedWorkerId, setFocusedWorkerId] = useState(entry.workerId);
   const [center, setCenter] = useState("");
-  const [search, setSearch] = useState("");
-  const [querySearch, setQuerySearch] = useState("");
-  const [offset, setOffset] = useState(0);
+  const [search, setSearch] = useState(initial?.search ?? "");
+  const [querySearch, setQuerySearch] = useState(() => normalizeDigits(search).trim());
+  const [offset, setOffset] = useState(initial?.offset ?? 0);
   const filtersSettled = normalizeDigits(search).trim() === querySearch;
   useEffect(() => {
+    if (filtersSettled) return;
     const timer = window.setTimeout(() => {
       setQuerySearch(normalizeDigits(search).trim());
       setOffset(0);
       setSelectedWorkers([]);
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [search]);
+  }, [search, filtersSettled]);
   const [supervisorId, setSupervisorId] = useState<number | undefined>(
     user?.role === "supervisor" ? user.id : undefined,
   );
@@ -129,6 +132,15 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
   const [error, setError] = useState("");
   const [correctionReason, setCorrectionReason] = useState("");
   const [copying, setCopying] = useState(false);
+  // Changing sort order must never hide a draft or retarget a bulk selection.
+  const [sortLanguage, setSortLanguage] = useState(language);
+  useEffect(() => {
+    if (!supervisor || focusedWorkerId || language === sortLanguage ||
+        editor || copying || Object.keys(drafts).length) return;
+    setSortLanguage(language);
+    setOffset(0);
+    setSelectedWorkers([]);
+  }, [supervisor, focusedWorkerId, language, sortLanguage, editor, copying, drafts]);
   const [exporting, setExporting] = useState(false);
   const [printPreview, setPrintPreview] = useState<{
     center: string;
@@ -155,12 +167,19 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     refetch: refreshBoard,
   } = trpc.schedules.getWeeklyBoardPage.useQuery({
     weekStart,
+    ...(supervisor && !focusedWorkerId && { sortLanguage }),
     center: center || undefined,
     search: querySearch || undefined,
     offset,
     limit: PAGE_SIZE,
     workerIds: focusedWorkerId ? [focusedWorkerId] : undefined,
   }, lockedDay ? { enabled: validTarget, refetchOnMount: "always" } : undefined);
+  useEffect(() => {
+    if (supervisor && data && offset > 0 && offset >= data.totalWorkers && !Object.keys(drafts).length) {
+      setOffset(0);
+      setSelectedWorkers([]);
+    }
+  }, [supervisor, data, offset, drafts]);
   const dayEdit = useMemo(() =>
     lockedDay && validTarget && data && user && data.weekStart === weekStart
       ? prepareDayEdit(lockedDay, user, data.assignments)

@@ -63,11 +63,14 @@ it("shows the approved-day balance while the separate attendance report is incom
       workers: [worker],
       weekStart: "2026-12-13",
       overtime: true,
+      showRelatedLinks: false,
       canDownload: false,
       actions: { language: "ar", photos: {}, openWorker: vi.fn() },
     }),
   );
   expect(report).toContain("42:00");
+  expect(report).not.toContain('href="/attendance"');
+  expect(report).not.toContain('href="/overtime"');
   expect(report).not.toContain("52:00");
 });
 

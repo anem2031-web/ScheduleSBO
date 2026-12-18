@@ -559,12 +559,14 @@ export default function PolicyReviews() {
                   <CardContent className="space-y-4 pt-5">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
-                        <a
+                        {user?.role === "supervisor" ? (
+                          <strong>{normalizeDigits(row.name ?? "")}</strong>
+                        ) : <a
                           className="font-semibold hover:underline focus-visible:underline"
                           href={`/workers/${row.workerId}`}
                         >
                           {normalizeDigits(row.name ?? "")}
-                        </a>
+                        </a>}
                         <p className="mt-1 text-sm text-muted-foreground">
                           {text("الرقم الوظيفي", "Employee no.", "ملازم نمبر")}{" "}
                           {normalizeDigits(

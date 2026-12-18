@@ -25,6 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { permits } from "@shared/access-control";
 import { operationalDate } from "@shared/operational-day";
+import { workspaceEntry } from "@/lib/workspace-entry";
 import { useLanguage } from "@/lib/i18n";
 
 export default function Dashboard() {
@@ -40,7 +41,10 @@ function DailyDashboard() {
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   const [, navigate] = useLocation();
-  const [date, setDate] = useState(operationalDate);
+  const route = useSearch();
+  const [date, setDate] = useState(() =>
+    user?.role === "supervisor" ? workspaceEntry(route).date ?? operationalDate() : operationalDate(),
+  );
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [page, setPage] = useState(1);
@@ -48,7 +52,7 @@ function DailyDashboard() {
   const allowed = (...codes: string[]) => codes.some(code => permits(user?.permissions ?? [], code));
   const management=role==="admin"||role==="hr_admin";
   const canDaily = allowed("attendance:read");
-  const canWorkers = allowed("workers:read");
+  const canWorkers = role !== "supervisor" && allowed("workers:read");
   const canSchedule = allowed("schedule:read");
   const canReview = allowed("attendance:read", "attendance:approve", "leave:read");
   const canOvertime = allowed("overtime:read");
@@ -90,7 +94,7 @@ function DailyDashboard() {
       show: canSchedule,
     },
     {
-      label: role === "supervisor" ? text("بطاقات عمالي", "My workers", "میرے کارکنان") : text("بطاقات العمال", "Worker profiles", "کارکنوں کے پروفائل"),
+      label: text("بطاقات العمال", "Worker profiles", "کارکنوں کے پروفائل"),
       description: text("الدوام والبيانات والارتباطات", "Schedules, details and assignments", "اوقات، تفصیلات اور ذمہ داریاں"),
       path: "/workers",
       icon: Users,
@@ -124,7 +128,7 @@ function DailyDashboard() {
       <div dir={language === "en" ? "ltr" : "rtl"} className="space-y-6">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
           <div>
-            <h1 className="text-2xl font-bold">{management?(role==="admin"?text("نظرة عامة","Overview","جائزہ"):text("متابعة شؤون العمال","Workforce overview","کارکنوں کا جائزہ")):text("اليوم", "Today", "آج")}</h1>
+            <h1 className="text-2xl font-bold">{management?(role==="admin"?text("نظرة عامة","Overview","جائزہ"):text("متابعة شؤون العمال","Workforce overview","کارکنوں کا جائزہ")):role === "supervisor" ? text("ملخص الفريق اليومي","Daily team overview","ٹیم کا روزانہ خلاصہ") : text("اليوم", "Today", "آج")}</h1>
             <p className="mt-2 text-sm text-muted-foreground">
               {role === "supervisor"
                 ? text("متابعة العمال المرتبطين بك وترتيب ساعاتهم.", "Track your workers and arrange their hours.", "اپنے کارکنوں اور ان کے اوقات کی نگرانی کریں۔")
@@ -171,7 +175,7 @@ function DailyDashboard() {
           )}
         </div>
         {management&&<ManagementHome summary={canDaily?summary:undefined} onFilter={value=>{setFilter(value);setSearch("");setPage(1);document.getElementById("mg-workers")?.scrollIntoView({behavior:"smooth"})}}/>}
-        {!management&&links.length > 0 && (
+        {!management && role !== "supervisor" && links.length > 0 && (
           <div className="daily-actions grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {links.map((link) => (
               <button
@@ -330,7 +334,7 @@ function DailyDashboard() {
                             text("المخطط", "Planned", "منصوبہ بند"),
                             text("الساعات المسجلة", "Recorded hours", "درج شدہ اوقات"),
                             text("المتبقي للجدولة", "Remaining to schedule", "شیڈول کے لیے باقی"),
-                            "",
+                            ...(role === "supervisor" ? [] : [""]),
                           ].map((label, index) => (
                             <th
                               key={index}
@@ -386,17 +390,17 @@ function DailyDashboard() {
                             <td className="px-3 py-4">
                               {hoursLabel(row.remainingToSchedule, language)}
                             </td>
-                            <td className="px-3 py-4">
-                              {canWorkers && (
-                                <Button
+                            {role !== "supervisor" && (
+                              <td className="px-3 py-4">
+                                {canWorkers && <Button
                                   size="sm"
                                   variant="ghost"
                                   onClick={() => navigate("/workers/" + row.id)}
                                 >
                                   {text("البطاقة", "Profile", "پروفائل")}
-                                </Button>
-                              )}
-                            </td>
+                                </Button>}
+                              </td>
+                            )}
                           </tr>
                         ))}
                       </tbody>

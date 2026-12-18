@@ -234,7 +234,9 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
   const overtime = access.overtime && data?.sources.overtime !== "restricted";
 
   const labels = {
-    all: t("كل العمال", "All workers", "تمام ملازمین"),
+    all: supervisor && data && data.totalWorkers > limit
+      ? t("عمال الصفحة", "On this page", "اس صفحے پر")
+      : t("كل العمال", "All workers", "تمام ملازمین"),
     present: t("سجّل حضورًا", "Attendance logged", "حاضری درج"),
     late: t("متأخر", "Late", "تاخیر"),
     absent: t("غائب", "Absent", "غیر حاضر"),
@@ -369,7 +371,16 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
         {pane.kind === "plan" ? (
           <Planner
             key={[pane.workerId, pane.date, pane.periodId].join("-")}
-            initial={{ workerId: pane.workerId, weekStart: start }}
+            initial={{
+              workerId: pane.workerId,
+              weekStart: start,
+              // A planning center is a destination, not a roster location filter.
+              ...(supervisor && !pane.workerId && {
+                search,
+                offset: filters.center || filters.departmentId || filters.locationId ||
+                  search.trim() !== term ? 0 : offset,
+              }),
+            }}
             onReturn={goBack}
           />
         ) : (
@@ -566,6 +577,11 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
                   "Counts, status and shift filters apply to this page. Search by name or ID covers all pages.",
                   "اعداد، حالت اور شفٹ کے فلٹر اسی صفحے کے لیے ہیں۔ نام یا نمبر سے تلاش تمام صفحات پر ہوتی ہے۔",
                 )}
+            {supervisor && !reports && visible && (
+              <Link className="ms-2 font-semibold underline underline-offset-4" href={`/dashboard?view=daily&date=${date}`}>
+                {t("ملخص الفريق لهذا اليوم", "Team overview for this day", "اس دن کی ٹیم کا خلاصہ")}
+              </Link>
+            )}
           </p>
         )}
         {!reports && (
@@ -860,6 +876,7 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
             </div>
           ) : reports ? (
             <ShiftReport
+              showRelatedLinks={!supervisor}
               workers={workers}
               actions={actions}
               weekStart={weekStart}

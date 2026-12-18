@@ -363,6 +363,21 @@ describe("server-paged destination-aware weekly roster", () => {
     expect(scope.sql).toContain("`supervisor_assignments`.`supervisorId` = ?");
     expect(scope.params).toContain(12);
   });
+  it("uses the shifts order for supervisor planning without dropping planning destinations", async () => {
+    const records = fixture([{ ...row, worker: { ...row.worker, nameEn: "Khokan" } }]);
+    const board = await getWeeklyBoardPage(
+      { id: 12, role: "supervisor", accessScope: { costCenterIds: [1] } },
+      week, { sortLanguage: "en", limit: 15, offset: 15 },
+    );
+    const page = records.find(record => record.table === "workers" && record.limit);
+    expect(page).toMatchObject({ limit: 15, offset: 15 });
+    expect(page?.fields.leadsTeam).toBeDefined();
+    expect(board.workers[0].name).toBe("Khokan");
+    expect(board.destinations.centers.map(c => c.id)).toEqual([1]);
+    expect(board.assignments).toHaveLength(2);
+    const admin = await getWeeklyBoardPage({ id: 1, role: "admin" }, week, { sortLanguage: "en" });
+    expect(admin.workers[0].name).toBe(row.worker.nameAr);
+  });
   it("applies identical SQL before paging/counts and retains both jobs for unified hours", async () => {
     const records = fixture();
     const board = await getWeeklyBoardPage(

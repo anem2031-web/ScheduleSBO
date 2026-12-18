@@ -29,7 +29,7 @@ export function shiftAccess(user?: Viewer | null) {
     copyCreate: (manager || supervisor) && can("schedule:create"),
     supervisorId: supervisor ? user?.id : undefined,
     edit: update || create,
-    workers: can("workers:read"),
+    workers: !supervisor && can("workers:read"),
     leaves: can("leave:read"),
     attendance: can("attendance:read"),
     overtime: can("overtime:read"),

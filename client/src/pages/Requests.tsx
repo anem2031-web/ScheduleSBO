@@ -57,7 +57,8 @@ function RequestsBody() {
       {focusedWorkerId && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted p-3 text-sm"><span>{language === "ar" ? "الإجازات والإضافي للعامل رقم" : language === "en" ? "Leave and overtime for worker" : "کارکن کی چھٹیاں اور اوور ٹائم"} {normalizeDigits(String(focusedWorkerId))}</span><Button size="sm" variant="outline" onClick={() => setFocusedWorkerId(undefined)}>{language === "ar" ? "عرض جميع العمال" : language === "en" ? "Show all workers" : "تمام کارکن دکھائیں"}</Button></div>}
       {management&&<ManagementQueue/>}
     {focus!=="corrections"&&<WorkerAbsences workerId={focusedWorkerId} />}
-      {!focus&&<WorkerOvertime workerId={focusedWorkerId} />}
+      {!focus && (user?.role !== "supervisor" || focusedWorkerId || !permits(permissions, "schedule:read")) &&
+        <WorkerOvertime workerId={focusedWorkerId} />}
       {canReadCorrections && <Card><CardHeader><CardTitle>{text.corrections}</CardTitle></CardHeader><CardContent className="space-y-3">
         {query.isLoading ? <p className="text-sm">{text.loading}</p> : query.isError ? <p role="alert" className="text-sm text-destructive">{normalizeDigits(query.error.message)}</p> : query.data?.corrections.length === 0 ? <p className="py-5 text-center text-sm text-muted-foreground">{text.empty}</p> : query.data?.corrections.filter(row=>!focusedWorkerId||row.workerId===focusedWorkerId).map((row) => <div key={row.id} className="space-y-3 rounded-lg border p-4">
           <p className="font-semibold">{normalizeDigits(row.name)} · {normalizeDigits(row.employeeId)}</p><p className="text-xs text-muted-foreground">{riyadhDateKey(row.attendanceDate)}</p>

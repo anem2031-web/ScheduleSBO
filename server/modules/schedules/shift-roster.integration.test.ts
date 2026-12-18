@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import * as s from "../../../drizzle/schema";
 import { fixtureDb } from "../../shared/isolated-qa";
-import { getOperationalShiftsPage } from "./weekly-board-page.service";
+import { getOperationalShiftsPage, getWeeklyBoardPage } from "./weekly-board-page.service";
 import { createTRPCClient, httpBatchStreamLink } from "@trpc/client";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { QueryClient } from "@tanstack/react-query";
@@ -116,6 +116,13 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
         });
         expect(first.workers.map((w) => w.id)).toEqual(expected.slice(0, 15));
         expect(second.workers.map((w) => w.id)).toEqual(expected.slice(15));
+        for (const page of [first, second]) {
+          const plan = await getWeeklyBoardPage(actor, week, {
+            limit: 15, offset: page.offset, sortLanguage: language,
+          });
+          expect(plan.workers.map(w => w.id)).toEqual(page.workers.map(w => w.id));
+          expect(plan.totalWorkers).toBe(page.totalWorkers);
+        }
         expect(
           first.workers.filter((w) => w.rosterSupervisor).map((w) => w.id),
         ).toEqual([2233]);

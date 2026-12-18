@@ -27,7 +27,8 @@ import { DashboardLayoutSkeleton } from "./DashboardLayoutSkeleton";
 import { Button } from "./ui/button";
 import { useIsMobile } from "@/hooks/useMobile";
 import { navigationForUser, isNavigationActive } from "@shared/navigation";
-import { PERMISSION_CATALOG, permits } from "@shared/access-control";
+import { PERMISSION_CATALOG } from "@shared/access-control";
+import { supervisorNavigation } from "@/lib/supervisor-navigation";
 import { normalizeDigits } from "@shared/display-format";
 import { ProductBrand } from "./ProductBrand";
 import { LanguageSwitcher } from "./LanguageSwitcher";
@@ -81,6 +82,15 @@ const navigationLabels: Record<string, Record<Language, string>> = {
   setup: { ar: "التهيئة", en: "Setup", ur: "ترتیبات" },
 };
 
+const reportLabels: Record<string, Record<Language, string>> = {
+  ...navigationLabels,
+  hours: { ar: "ساعات الأسبوع", en: "Weekly hours", ur: "ہفتہ وار اوقات" },
+  today: { ar: "ملخص الفريق اليومي", en: "Daily team overview", ur: "ٹیم کا روزانہ خلاصہ" },
+  reviews: { ar: "الطلبات والاعتمادات", en: "Requests and approvals", ur: "درخواستیں اور منظوری" },
+  policyReviews: { ar: "الحالات والتسويات", en: "Cases and settlements", ur: "معاملات اور تصفیے" },
+  policies: { ar: "دليل السياسات", en: "Policy reference", ur: "پالیسی رہنما" },
+};
+
 export function DashboardLayout({ children }: { children: ReactNode }) {
   const { loading, user } = useAuth();
   const { language } = useLanguage();
@@ -120,14 +130,11 @@ function WorkspaceLayout({
   const { language } = useLanguage();
   const text = (ar: string, en: string, ur: string) => ({ ar, en, ur })[language];
   const roleLabel = roleLabels[user.role]?.[language] ?? user.role;
-  const navLabel = (key: string, fallback: string) => key === "workers" && user.role === "supervisor"
-    ? text("عمالي", "My workers", "میرے کارکنان")
-    : navigationLabels[key]?.[language] ?? fallback;
+  const navLabel = (key: string, fallback: string) => navigationLabels[key]?.[language] ?? fallback;
   const management=user.role==="admin"||user.role==="hr_admin";
   const items = navigationForUser(user);
-  const supervisor = user.role === "supervisor" && items.some(item => item.key === "shifts");
-  const reports = location === "/shifts" && new URLSearchParams(search).get("view") === "reports";
-  const teamLinks = items.filter(item => !["today", "workers", "shifts"].includes(item.key));
+  const workspace = supervisorNavigation(user, items, location, search);
+  const supervisor = !!workspace;
   const active = items.find((item) => isNavigationActive(navigationLocation, item.path));
   const props={items,active,navLabel};
   const primaryKeys: string[] = isMobile
@@ -177,9 +184,14 @@ function WorkspaceLayout({
         </button>
         {management?<ManagementNav {...props}/>:supervisor ? (
           <nav className="wardia-nav" aria-label={text("القائمة الرئيسية","Main navigation","مرکزی مینو")}>
-            <button aria-current={location==="/shifts"&&!reports?"page":undefined} onClick={()=>navigate("/shifts")}><CalendarDays/>{navigationLabels.shifts[language]}</button>
-            {items.some(item=>item.key==="workers") && <button aria-current={active?.key==="workers"?"page":undefined} onClick={()=>navigate("/workers")}><Users/>{navLabel("workers","")}</button>}
-            {permits(user.permissions??[],"attendance:read") && <button aria-current={reports||location==="/attendance"?"page":undefined} onClick={()=>navigate("/shifts?view=reports")}><ChartNoAxesColumn/>{text("التقارير","Reports","رپورٹس")}</button>}
+            <button aria-current={!workspace.current ? "page" : undefined} onClick={() => navigate("/shifts")}>
+              <CalendarDays/>{navigationLabels.shifts[language]}
+            </button>
+            {workspace.reports.length > 0 && (
+              <button aria-current={workspace.current ? "page" : undefined} onClick={() => navigate(workspace.reports[0].path)}>
+                <ChartNoAxesColumn/>{text("التقارير","Reports","رپورٹس")}
+              </button>
+            )}
           </nav>
         ):<nav className="wardia-nav" aria-label={text("القائمة الرئيسية", "Main navigation", "مرکزی مینو")}>
           {visible.map(item => {
@@ -220,10 +232,6 @@ function WorkspaceLayout({
             </PopoverTrigger>
             <PopoverContent align="end" collisionPadding={12} className="wardia-account max-h-[80dvh] overflow-auto">
               {account}
-              {supervisor && <div className="mt-3 grid gap-1 border-t pt-2">
-                <a className="rounded-lg p-2 text-sm hover:bg-muted" href="/dashboard?view=daily">{text("ملخص اليوم","Daily overview","روزانہ خلاصہ")}</a>
-                {teamLinks.map(item=><a key={item.key} className="rounded-lg p-2 text-sm hover:bg-muted" href={item.path}>{navLabel(item.key,item.label)}</a>)}
-              </div>}
               <Button variant="outline" className="mt-4 w-full" onClick={() => {
                 setAccountOpen(false);
                 setPasswordOpen(true);
@@ -240,6 +248,20 @@ function WorkspaceLayout({
       {passwordOpen && <AccountDialog onClose={() => setPasswordOpen(false)} />}
       <div className="executive-page mx-auto w-full max-w-[1600px] min-w-0 p-4 pb-12 lg:p-6">
         {management&&<ManagementTabs {...props}/>}
+        {workspace?.current && workspace.reports.length > 1 && (
+          <label className="mb-4 flex flex-wrap items-center gap-3 text-sm font-medium">
+            {text("عرض", "View", "دیکھیں")}
+            <select
+              className="min-h-11 min-w-0 max-w-full rounded-full border bg-white px-4 text-sm"
+              value={workspace.current.path}
+              onChange={event => navigate(event.target.value)}
+            >
+              {workspace.reports.map(({key, path}) => (
+                <option key={key} value={path}>{reportLabels[key][language]}</option>
+              ))}
+            </select>
+          </label>
+        )}
         {children}
         <footer className="product-footer"><ProductBrand compact /></footer>
       </div>

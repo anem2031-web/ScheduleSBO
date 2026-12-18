@@ -69,6 +69,7 @@ type Actor = Pick<
 >;
 type CostCenter = Pick<typeof branches.$inferSelect, "id" | "code" | "nameAr">;
 export type WeeklyBoardPageInput = {
+  sortLanguage?: RosterLanguage;
   center?: string;
   search?: string;
   offset?: number;
@@ -455,7 +456,12 @@ async function loadWeeklyBoard(
       !exporting && actor.role === "supervisor",
     ),
   );
-  const roster = rosterLanguage && shiftRosterOrder(rosterLanguage, weekStart, weekEnd);
+  // Use the shifts order before pagination, retaining the planner's full data
+  // and destination permissions. Exports keep their existing grouping.
+  const plannerLanguage = !exporting && !operational && actor.role === "supervisor"
+    ? input.sortLanguage : undefined;
+  const sortLanguage = rosterLanguage ?? plannerLanguage;
+  const roster = sortLanguage && shiftRosterOrder(sortLanguage, weekStart, weekEnd);
   const scopedWorkers = db
     .select({
       worker: workers,
@@ -839,7 +845,7 @@ async function loadWeeklyBoard(
       return {
         id: worker.id,
         employeeId: worker.employeeId,
-        name: worker.nameAr,
+        name: (plannerLanguage === "en" ? worker.nameEn?.trim() : plannerLanguage === "ur" ? worker.nameUr?.trim() : null) || worker.nameAr,
         ...(operational
           ? { nameEn: worker.nameEn, nameUr: worker.nameUr, rosterSupervisor: leadsTeam === 1 }
           : {}),

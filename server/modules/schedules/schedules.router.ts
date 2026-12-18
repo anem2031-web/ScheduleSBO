@@ -250,6 +250,7 @@ export const schedulesRouter = router({
 
   getWeeklyBoardPage: protectedProcedure
     .input(z.object({
+      sortLanguage: z.enum(["ar", "en", "ur"]).optional(),
       weekStart: dateStr,
       center: z.string().max(255).optional(),
       search: z.string().max(100).optional(),
