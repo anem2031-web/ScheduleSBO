@@ -17,6 +17,8 @@ type Board = inferRouterOutputs<AppRouter>["schedules"]["getWeeklyBoard"];
 export type BoardWorker = Board["workers"][number];
 export type BoardAssignment = Board["assignments"][number];
 export type RosterDraft = {
+  expectedPeriods?: import("@shared/shift-day-snapshot").ShiftDaySnapshot;
+  copiedWeek?: boolean;
   workerId: number;
   workDate: string;
   intervals: DirectInterval[];
@@ -35,6 +37,7 @@ export type RosterCellModel = {
   editPolicyActive: boolean;
   allowRestWork: boolean;
   hasSavedMine: boolean;
+  hasApprovedMine: boolean;
   backupMineIndexes: number[];
   backupOtherIds: number[];
 };
@@ -292,6 +295,7 @@ function calculateCell(
     editPolicyActive,
     allowRestWork,
     hasSavedMine: original.some((item) => item.supervisorId === ownerId),
+    hasApprovedMine: original.some(item => item.supervisorId === ownerId && item.status !== "planned"),
     backupMineIndexes,
     backupOtherIds,
     planned: source.independent ? 0 : (draft ? currentMine : savedMine) + savedOthers,

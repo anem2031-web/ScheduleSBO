@@ -82,7 +82,8 @@ export function ShiftQuickEdit({
     },
   );
   const save = trpc.schedules.saveWeeklyCells.useMutation({ retry: false });
-  const busy = save.isPending;
+  const swapRest = trpc.schedules.swapWeeklyRest.useMutation({ retry: false });
+  const busy = save.isPending || swapRest.isPending;
   const data =
     board.isFetchedAfterMount && !board.isError ? board.data : undefined;
   const person = data?.workers.find((w) => w.id === worker.id);
@@ -94,6 +95,7 @@ export function ShiftQuickEdit({
           session,
           person,
           assignments: data.assignments,
+          draftWeek: data.periods.some(p => p.status === "draft"),
           dates,
           selected,
           times,
@@ -142,7 +144,7 @@ export function ShiftQuickEdit({
     active &&
     !board.isFetching &&
     !busy &&
-    batch.length > 0 &&
+    (!!plan?.swap || batch.length > 0) &&
     (!needsReason || changeReason.length >= 3) &&
     (!restDates.length || restConfirmed || dropping);
   const changed =
@@ -206,7 +208,10 @@ export function ShiftQuickEdit({
     sending.current = true;
     setError("");
     try {
-      await save.mutateAsync({
+      if (plan?.swap) {
+        await swapRest.mutateAsync(plan.swap);
+        void utils.policies.invalidate();
+      } else await save.mutateAsync({
         quickEdit: true,
         weekStart,
         supervisorId: period.supervisorId,
@@ -265,12 +270,11 @@ export function ShiftQuickEdit({
             .join(language === "en" ? ", " : "، ")
         : "";
     const warning = rows?.find((row) => row.warning)?.warning;
-    // For a rest day the same Yes action explicitly confirms rest-day work.
-    const question = restDates.length
+    const question = plan?.swap
       ? t(
-          "هل توافق على الاستبدال والعمل في يوم الراحة؟",
-          "Replace and schedule work on the rest day?",
-          "کیا آپ تبدیلی اور چھٹی کے دن کام کی منظوری دیتے ہیں؟",
+          `هل توافق على نقل الراحة إلى ${dateLabel(plan.swap.workDate)} ونقل الدوام كاملًا إلى ${dateLabel(plan.swap.restDate)}؟`,
+          `Move rest to ${dateLabel(plan.swap.workDate)} and all shifts to ${dateLabel(plan.swap.restDate)}?`,
+          `آرام ${dateLabel(plan.swap.workDate)} اور تمام شفٹیں ${dateLabel(plan.swap.restDate)} کو منتقل کریں؟`,
         )
       : t(
           "هل توافق على الاستبدال؟",

@@ -8,6 +8,10 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
+.sv [data-rest-drag] {
+  cursor: grab;
+}
+.sv [data-rest-drag],
 .sv .sv-slot-edit button {
   user-select: none;
   -webkit-user-select: none;

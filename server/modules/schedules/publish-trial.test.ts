@@ -6,6 +6,7 @@ vi.mock("../overtime/schedule-excess", () => ({
 }));
 const mocks = vi.hoisted(() => ({
   getDb: vi.fn(),
+  queue: vi.fn(),
   policy: vi.fn(),
   hours: vi.fn(),
   rest: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock("../policies/break-plans", async (importOriginal) => {
 });
 vi.mock("../../shared/db", () => ({ getDb: mocks.getDb }));
 vi.mock("../policies/policy-storage", () => ({
+  queuePolicyAction: mocks.queue,
   getPolicyForDate: mocks.policy,
   getWorkerSettingsByDate: async (_db:unknown, profiles: {workerId:number;requiredMinutes:number;weeklyRestDay:number|null;breakMinutes:number|null}[], dates:string[]) =>
     new Map(await Promise.all(profiles.map(async p=>[p.workerId,{
@@ -101,7 +103,7 @@ describe("weekly approval validates daily work and separate breaks", () => {
     );
   });
   afterEach(() => vi.useRealTimers());
-  it("publishes only a supervisor's current/future assignments and leaves other supervisors and past plans unapproved", async () => {
+  it.each([false,true])("publishes only own work including an earlier current-week draft prepared by this supervisor (%s)", async ownPast => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-03T12:00:00Z"));
     mocks.policy.mockResolvedValue({ id: 1, rules: { breakMinutes: 30 } });
@@ -119,6 +121,7 @@ describe("weekly approval validates daily work and separate breaks", () => {
         {
           id: 1,
           workerId: 7,
+          createdBy: ownPast ? 12 : 99,
           supervisorId: 12,
           workDate: "2026-12-02",
           plannedMinutes: 120,
@@ -201,7 +204,12 @@ describe("weekly approval validates daily work and separate breaks", () => {
         values: { status: "confirmed", updatedBy: 12 },
       },
     ]);
-    expect(conditions).toEqual([[2, 12, "planned"]]);
+    expect(conditions).toEqual([ownPast ? [1,2,12,"planned"] : [2,12,"planned"]]);
+    expect(mocks.queue).toHaveBeenCalledTimes(1);
+    expect(mocks.queue).toHaveBeenCalledWith(expect.objectContaining({
+      workerId:7,action:"refresh_worker_balances",
+      payload:expect.objectContaining({dates:ownPast ? ["2026-12-02","2026-12-03"] : ["2026-12-03"]}),
+    }),tx);
   });
   it("publishes 540 minutes work plus 30 minutes rest", async () => {
     const writes = fixture(30);

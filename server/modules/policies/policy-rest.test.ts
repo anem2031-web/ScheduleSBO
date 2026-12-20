@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { getTableName } from "drizzle-orm";
 import { classifyRestAttendance } from "./rest-attendance";
-import { decideRestMove, listRestMoves, previewRestAttendance, requestRestMove, restMoveTiming } from "./policy-rest";
+import { decideRestMove, listRestMoves, previewRestAttendance, requestRestMove, restMoveTiming, swapPlannedRest } from "./policy-rest";
 
 const mocks = vi.hoisted(() => ({ db: null as any, scope: vi.fn(), punches: vi.fn() }));
 vi.mock("../attendance/attendance.read-model", () => ({readShiftsBiometricEvidence: mocks.punches}));
@@ -40,6 +40,20 @@ beforeEach(() => { mocks.db = null; mocks.scope.mockResolvedValue(undefined); mo
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); vi.unstubAllEnvs(); });
 
 describe("Rest-transfer timing and authority", () => {
+  it("records both dated decisions for a future weekly swap without independently cancelling the workday or sending WhatsApp", async () => {
+    const tx = fakeDb([[person], [settings], [], [], [], [{id:1,periodId:3,status:"planned",supervisorId:5}],
+      [{id:3,status:"draft"}], [{id:1}], [{id:2}]]);
+    await swapPlannedRest(tx, supervisor, {...request, originalDate:"2026-12-11", replacementDate:"2026-12-12"});
+    expect(tx.writes.filter((w:any) => w.table === "worker_calendar")).toHaveLength(2);
+    expect(tx.writes.some((w:any) => w.table === "shift_assignments" || w.values.action === "notify_supervisor")).toBe(false);
+    expect(tx.writes.find((w:any) => w.table === "work_policy_rest_moves").values.status).toBe("approved");
+  });
+  it("blocks a swap overlapping a pending transfer", async () => {
+    // Pending decisions guard both dates even for a repeated drag.
+    const pending = fakeDb([[person], [settings], [], [], [{...request, status:"pending"}]]);
+    await expect(swapPlannedRest(pending, supervisor, request)).rejects.toMatchObject({code:"CONFLICT"});
+    expect(pending.writes).toEqual([]);
+  });
   it("allows a same-week move immediately and marks a next-week move pending", () => {
     expect(restMoveTiming("2026-12-04", "2026-12-05", "2026-12-03")).toBe("approved");
     expect(restMoveTiming("2026-12-04", "2026-12-08", "2026-12-03")).toBe("pending");

@@ -58,6 +58,7 @@ import {
   getPolicyForDate,
 } from "../policies/policy-storage";
 import { operationalDate } from "../../../shared/operational-day";
+import { temporaryPunchEdit } from "./punch-edit-window";
 import { deriveMorningTakeover } from "../../../shared/work-policy";
 import { policyCalendarRest } from "../../../shared/policy-scheduling";
 import { SHIFTS_PAGE_SIZE } from "../../../shared/shifts";
@@ -792,6 +793,7 @@ async function loadWeeklyBoard(
       },
     } : {}),
     policyControlsActive,
+    temporaryPunchEdit: temporaryPunchEdit(actor.role, weekStart, today),
     weekStart,
     weekEnd,
     periods,
@@ -896,12 +898,12 @@ async function loadWeeklyBoard(
           .filter(
             (row) =>
               blockingCodes.has(row.code.toUpperCase()) ||
-              (row.code.toUpperCase() === "WORKDAY_OVERRIDE" &&
-                (operational || policyActiveDates.includes(row.date))),
+              row.code.toUpperCase() === "WORKDAY_OVERRIDE",
           )
           .map((row) => ({
             date: dateString(row.date),
-            ...(operational || policyActiveDates.includes(row.date)
+            ...(operational || policyActiveDates.includes(row.date) ||
+              ["REST", "REST_DAY", "WEEKLY_REST", "WORKDAY_OVERRIDE"].includes(row.code.toUpperCase())
               ? { code: row.code }
               : {}),
             label: row.label,

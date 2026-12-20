@@ -109,6 +109,37 @@ function fixture() {
   };
 }
 describe("integrated Shifts read model", () => {
+  it("matches existing Sunday and Monday punches on first draft, re-edit, publication and cancellation", async () => {
+    const {board, deps, read} = fixture();
+    board.workers[0].calendar=[];
+    board.workers[0].permissions=[];
+    board.assignments=[];
+    const dates=[date,"2026-11-30"];
+    const items=dates.flatMap(day=>[
+      {id:day+"-in",employeeId:"E7",eventType:"check_in",eventTimeUtc:instant("08:30",day)},
+      {id:day+"-out",employeeId:"E7",eventType:"check_out",eventTimeUtc:instant("18:00",day)},
+    ]);
+    deps.biometric.mockResolvedValue({state:"ready",linkedEmployeeIds:["E7"],items});
+    const days=async ()=>(await read()).workers[0].days.slice(0,2);
+    for(const day of await days())expect(day).toMatchObject({movementCount:2,unmatchedPunches:2,periods:[]});
+    board.assignments=dates.map((workDate,i)=>({...assignment,id:i+1,workDate}));
+    for(const status of ["planned","confirmed"]){
+      for(const shift of board.assignments)shift.status=status;
+      const result=await days();
+      result.forEach((day,i)=>{
+        expect(day).toMatchObject({movementCount:2,unmatchedPunches:0});
+        expect(day.periods[0].attendance).toMatchObject({
+          checkInUtc:instant("08:30",dates[i]),checkOutUtc:instant("18:00",dates[i]),
+        });
+      });
+      board.assignments[0].startTime="08:15";
+    }
+    board.assignments.shift();
+    const [sun,mon]=await days();
+    expect(sun).toMatchObject({movementCount:2,unmatchedPunches:2,periods:[]});
+    expect(mon).toMatchObject({movementCount:2,unmatchedPunches:0});
+  });
+
   it("yields an authorized plan before reading punches and reuses its exact page", async () => {
     const { deps } = fixture();
     const feed = progressiveShiftsBoard({ id: 1, role: "admin" }, { weekStart: date }, deps as never);

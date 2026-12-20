@@ -6,7 +6,7 @@ import type {
 import type { Language } from "@/lib/i18n";
 import { sameShiftDay, shiftDaySnapshot } from "@shared/shift-day-snapshot";
 import { allowedIntervalBreak, remainingBreaks } from "@shared/paid-breaks";
-import { scheduleEditProblem } from "@shared/policy-scheduling";
+import { policyCalendarRest, scheduleEditProblem } from "@shared/policy-scheduling";
 import {
   activeSupervisorLink,
   assertOperationalInterval,
@@ -22,6 +22,7 @@ import {
 import { directPeriod } from "@/components/schedules/period-destination";
 import {
   buildRosterModel,
+  workerUsualRestDay,
   rosterCellKey,
   type BoardAssignment,
   type BoardWorker,
@@ -76,9 +77,10 @@ function hasAttendance(p: ShiftPeriodView) {
     )
   );
 }
-function guardedPeriod(p: ShiftPeriodView) {
+function guardedPeriod(p: ShiftPeriodView, allowPunchEdit = false) {
   return (
-    hasAttendance(p) || p.attendance.isTakeoverBackup || p.attendance.excluded
+    p.status === "completed" || (!allowPunchEdit && hasAttendance(p)) ||
+    p.attendance.isTakeoverBackup || p.attendance.excluded
   );
 }
 
@@ -90,15 +92,16 @@ export function quickTimeAllowed(
 ) {
   return (
     access.update &&
-    day.date >= today &&
+    (day.date >= today || !!access.temporaryPunchEdit) &&
     canCopyFrom(access, p) &&
-    !guardedPeriod(p) &&
+    !guardedPeriod(p,access.temporaryPunchEdit) &&
     day.kind !== "leave" &&
     day.kind !== "holiday"
   );
 }
 
 type QuickPlanInput = {
+  draftWeek?: boolean;
   session: QuickSession;
   person: BoardWorker;
   assignments: BoardAssignment[];
@@ -185,7 +188,28 @@ export function quickPlan(input: QuickPlanInput) {
     "Outside your editing scope",
     "یہ شفٹ آپ کے اختیار سے باہر ہے",
   );
+  let swap;
+  const target = worker.days.find(d => d.date === request.targetDate);
+  if (isShiftDrop(request) && request.mode === "copy" && target?.kind === "weekly_rest") {
+    const work = worker.days.find(d => d.date === request.sourceDate);
+    const workPeriods = all.filter(a => a.workDate === request.sourceDate);
+    const rest = policyCalendarRest(target.date, workerUsualRestDay(person, target.date),
+      person.calendar.find(c => c.date === target.date)?.code);
+    if (!work || work.kind !== "work" || initial.cells.get(work.date)?.rest || !rest ||
+        target.periods.length || all.some(a => a.workDate === target.date) ||
+        !sameShiftDay(shiftDaySnapshot(work.periods), shiftDaySnapshot(workPeriods)))
+      throw new Error(stale);
+    if (work.date <= today || target.date <= today || work.movementCount || target.movementCount ||
+        work.periods.some(p => guardedPeriod(p)) || workPeriods.some(p => p.takeoverBackup))
+      throw new Error(t("التبديل متاح ليومين لم يبدآ بعد ودون بصمات", "Choose two future days without punches", "دو آنے والے دن منتخب کریں"));
+    if (!access.update || !access.copyCreate || workPeriods.some(p => p.supervisorId !== ownerId) ||
+        (dates[0] > sundayOf(today) && (!input.draftWeek ||
+          (access.supervisor && workPeriods.some(p => p.status !== "planned")))))
+      throw new Error(unavailable);
+    swap = { workerId: worker.id, restDate: target.date, workDate: work.date, periods: shiftDaySnapshot(workPeriods) };
+  }
   for (const date of dates) {
+    if (swap) break;
     if (editing ? date !== request.sourceDate : date === request.sourceDate)
       continue;
     const row: PreviewRow = { date };
@@ -212,9 +236,10 @@ export function quickPlan(input: QuickPlanInput) {
       )
     )
       row.blocked = stale;
-    else if (date < today)
+    else if (date < today && !access.temporaryPunchEdit)
       row.blocked = t("تاريخ سابق", "Past date", "گزشتہ تاریخ");
     else if (
+      (isShiftDrop(request) && (cell.rest || visible.kind === "weekly_rest")) ||
       (cell.rest && !cell.allowRestWork) ||
       visible.kind === "leave" ||
       visible.kind === "holiday" ||
@@ -250,6 +275,8 @@ export function quickPlan(input: QuickPlanInput) {
         workDate: date,
         today,
         existing: cell.hasSavedMine,
+        draft: input.draftWeek && !cell.hasApprovedMine,
+        temporaryPunchEdit: access.temporaryPunchEdit,
         reason: "preview",
       })
     )
@@ -261,7 +288,7 @@ export function quickPlan(input: QuickPlanInput) {
     else if (prior) {
       const shown = visible.periods.find((p) => p.id === prior.id);
       if (!shown) row.blocked = stale;
-      else if (guardedPeriod(shown) || prior.takeoverBackup)
+      else if (guardedPeriod(shown,access.temporaryPunchEdit) || prior.takeoverBackup)
         row.blocked = protectedText;
       else if (
         JSON.stringify(directPeriod(prior)) ===
@@ -271,7 +298,7 @@ export function quickPlan(input: QuickPlanInput) {
         row.blocked = t("نفس الفترة", "Unchanged", "کوئی تبدیلی نہیں");
       }
     } else if (
-      !day.length &&
+      !day.length && !access.temporaryPunchEdit &&
       (visible.movementCount || visible.movements?.length)
     )
       row.blocked = protectedText;
@@ -402,6 +429,7 @@ export function quickPlan(input: QuickPlanInput) {
     }
   }
   return {
+    swap,
     rows,
     changes,
     perDay,

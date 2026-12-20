@@ -223,6 +223,17 @@ describe("drag and quick-edit scope", () => {
     expect(quickPlan(input).changes).toHaveLength(0);
   });
 
+  it("allows a past punched period only while the server enables the supervisor exception", () => {
+    const day = fixture(assignment(2,1,"16:00")).session.worker.days[1];
+    const p = day.periods[0];
+    p.attendance.checkInUtc = "2026-12-14T13:00:00Z";
+    expect(quickTimeAllowed(supervisor, day, p, dates[2])).toBe(false);
+    const enabled = {...supervisor,temporaryPunchEdit:true};
+    expect(quickTimeAllowed(enabled, day, p, dates[2])).toBe(true);
+    expect(quickTimeAllowed(enabled, day, {...p,supervisorId:99}, dates[2])).toBe(false);
+    expect(quickTimeAllowed(enabled, day, {...p,status:"completed"}, dates[2])).toBe(false);
+  });
+
   it("respects different permissions for adding, replacing and other owners' periods", () => {
     const input = fixture(
       assignment(2, 2, "16:00"),
@@ -330,6 +341,7 @@ describe("targeted quick shift preview", () => {
 
   it("flags eligible rest for confirmation and accounts for its hours separately", () => {
     const input = fixture();
+    input.session.request.targetDate = input.session.request.sourceDate; // Manual picker.
     input.selected = [dates[6]];
     const plan = quickPlan(input);
     expect(plan.rows.find((r) => r.date === dates[6])).toMatchObject({
@@ -381,6 +393,7 @@ describe("targeted quick shift preview", () => {
 
   it("keeps daily rest-day work out of the ordinary planned balance", () => {
     const input = fixture();
+    input.session.request.targetDate = input.session.request.sourceDate;
     input.person.weeklyPlan = undefined;
     input.selected = [dates[6]];
     expect(quickPlan(input)).toMatchObject({
@@ -391,7 +404,37 @@ describe("targeted quick shift preview", () => {
     });
   });
 
-  it("limits current supervisor saves to one day and only prepares new shifts in future weeks", () => {
+  it("swaps a rest day with all periods of a workday, preserving the split and break", () => {
+    const input = fixture(assignment(2, 1, "07:00","11:00",0), assignment(3,1));
+    input.session.request = {...input.session.request, sourceDate: dates[1], periodId:2, targetDate:dates[6]};
+    input.session.period = input.session.worker.days[1].periods[0];
+    input.selected = [dates[6]];
+    const plan = quickPlan(input);
+    expect(plan.changes).toEqual([]);
+    expect(plan.swap).toEqual({workerId:7, workDate:dates[1], restDate:dates[6],
+      periods:shiftDaySnapshot(input.assignments.slice(1))});
+    input.session.worker.days[1].periods.pop();
+    expect(() => quickPlan(input)).toThrow(/Schedule changed/);
+  });
+  it("skips rest and leave during fill even though manual rest work is allowed", () => {
+    const input = fixture();
+    input.session.request.mode = "fill";
+    input.session.request.targetDate = dates[6];
+    input.session.worker.days[3].kind = "leave";
+    input.selected = dates.slice(1);
+    const plan = quickPlan(input);
+    expect(plan.swap).toBeUndefined();
+    expect(plan.changes.map(c => c.workDate)).toEqual([dates[1], dates[2], dates[4], dates[5]]);
+  });
+  it("allows replacing a saved planned future shift only in draft", () => {
+    const input = fixture({...assignment(3, 3, "16:00"),status:"planned"});
+    input.today = "2026-12-12";
+    input.selected = [dates[3]];
+    input.session.request.targetDate = dates[3];
+    expect(quickPlan(input).changes).toHaveLength(0);
+    expect(quickPlan({...input, draftWeek:true}).changes[0].targetPeriodId).toBe(3);
+  });
+  it("limits current supervisor saves to one day and protects confirmed future shifts", () => {
     const input = fixture(assignment(3, 3, "16:00"));
     input.session.request.mode = "fill";
     input.selected = dates.slice(1, 4);

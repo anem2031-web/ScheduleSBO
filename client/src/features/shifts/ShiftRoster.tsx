@@ -320,6 +320,10 @@ export function ShiftCell({
   const open = (id?: number) => actions.select(worker, day, id);
   const quick = worker.id === actions.editWorkerId ? actions.quick : undefined;
   const drag = quick?.drag;
+  const dragRest = quick && quick.access.update && quick.access.copyCreate && day.date > today &&
+    day.kind === "weekly_rest" && !day.periods.length && !day.movementCount;
+  const swapping = drag?.mode === "copy" && inDropRange(drag, day.date) &&
+    (drag.periodId === 0 || day.kind === "weekly_rest");
   const preview =
     drag &&
     inDropRange(drag, day.date) &&
@@ -327,9 +331,12 @@ export function ShiftCell({
       .find((d) => d.date === drag.sourceDate)
       ?.periods.find((p) => p.id === drag.periodId);
   const protectedDay =
+    (drag?.mode === "fill" && day.kind === "weekly_rest") ||
+    (swapping && (day.date <= today || drag.sourceDate <= today ||
+      (drag.periodId === 0 ? day.kind !== "work" || !day.periods.length : !!day.periods.length))) ||
     day.kind === "leave" ||
     day.kind === "holiday" ||
-    day.date < today ||
+    (day.date < today && !quick?.access.temporaryPunchEdit) ||
     (!!preview &&
       !!quick &&
       day.periods.some(
@@ -340,17 +347,19 @@ export function ShiftCell({
       ));
   return (
     <div
-      data-drop={preview ? (protectedDay ? "blocked" : "preview") : undefined}
+      data-drop={preview || swapping ? (protectedDay ? "blocked" : "preview") : undefined}
       className={[
         "sv-cell",
         color,
         active ? (dayFacts.pause?.excessMinutes ? "away-over" : "away") : "",
       ].join(" ")}
     >
-      {preview && (
+      {(preview || swapping) && (
         <div className="sv-drop-preview">
           {protectedDay ? (
             t("محمي", "Protected", "محفوظ")
+          ) : swapping || !preview ? (
+            t("تبديل الراحة", "Swap rest day", "آرام کا دن بدلیں")
           ) : (
             <>
               {t("نسخ", "Copy", "نقل")}
@@ -371,6 +380,8 @@ export function ShiftCell({
       {displayState && (
         <button
           type="button"
+          {...(dragRest && quick ? quick.bind(day.date, 0, "copy") : {})}
+          data-rest-drag={dragRest || undefined}
           className={
             "sv-off " + (day.kind === "weekly_rest" ? "rest" : "leave")
           }
@@ -390,7 +401,7 @@ export function ShiftCell({
           {attendance && day.movementCount ? (
             <>
               <CircleAlert size={15} />
-              {t("حركات دون شفت", "Unscheduled punches", "بغیر شفٹ اندراج")}
+              {t("بصمات بانتظار الجدول", "Punches awaiting schedule", "حاضری درج، شیڈول کا انتظار")}
             </>
           ) : day.kind === "work" ? (
             t("تكليف آخر", "Elsewhere", "دوسری جگہ")
@@ -431,6 +442,9 @@ export function ShiftCell({
         );
         const details = (
           <>
+            {attendance && period.status === "planned" && !!day.movementCount && (
+              <small>{t("احتساب مبدئي", "Provisional", "عارضی حساب")}</small>
+            )}
             {period.attendance.isTakeoverBackup ? (
               <small>{t("احتياط", "Backup", "متبادل")}</small>
             ) : (
@@ -661,9 +675,9 @@ export function ShiftRoster({
               "وقت دبائیں یا نقطے سے نقل کریں",
             )
           : t(
-              "اضغط الوقت للتعديل، واسحب البطاقة للنسخ أو النقطة لتعبئة أيام. على الجوال اضغط مطولًا للسحب.",
-              "Tap time to edit. Drag a shift to copy, or its dot to fill. Touch and hold on mobile.",
-              "وقت دبائیں، نقل کے لیے شفٹ یا کئی دن کے لیے نقطہ گھسیٹیں۔ موبائل پر دیر تک دبائیں۔",
+              "اضغط الوقت لتعديله. اسحب الفترة للنسخ، أو الراحة للتبديل، أو النقطة لتعبئة الأيام. على الجوال اضغط مطولًا.",
+              "Tap time to edit. Drag a shift to copy, rest to swap, or the dot to fill. Hold on mobile.",
+              "وقت بدلنے کے لیے دبائیں۔ نقل کے لیے شفٹ، تبادلے کے لیے چھٹی یا کئی دن کے لیے نقطہ گھسیٹیں۔ موبائل پر دیر تک دبائیں۔",
             )
         : t(
             "اضغط الاسم للتعديل والرصيد للملخص",

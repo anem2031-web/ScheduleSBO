@@ -169,6 +169,7 @@ export interface ShiftsBoardInput {
 }
 
 export interface ShiftsBoardView {
+  temporaryPunchEdit?: boolean;
   /** Ordered, scoped row fingerprints for incremental UI refreshes. */
   rowKeys?: string[];
   weekStart: string;

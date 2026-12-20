@@ -33,6 +33,7 @@ export type ShiftSelection = {
 };
 type Access = {
   correctionSupervisorId?: number;
+  temporaryPunchEdit?: boolean;
   attendance: boolean;
   overtime: boolean;
   workers: boolean;
@@ -332,6 +333,9 @@ export function ShiftDetails({
               <div>
                 <dt>
                   {text("الدوام المخطط", "Scheduled hours", "منصوبہ بند اوقات")}
+                  {period.status === "planned" && (
+                    <small> · {text("الاحتساب مبدئي حتى الاعتماد", "Provisional until approval", "منظوری تک عارضی حساب")}</small>
+                  )}
                 </dt>
                 <dd>
                   <bdi className="sp-clock">
@@ -621,6 +625,7 @@ export function ShiftDetails({
               access.attendance &&
               access.correctionSupervisorId != null &&
               access.correctionSupervisorId === period.supervisorId &&
+              (!access.temporaryPunchEdit || period.status === "completed") &&
               (selectedPeriodId == null || selectedPeriodId === period.id) &&
               period.attendance.checkInUtc && (
                 <ShiftReviewAction

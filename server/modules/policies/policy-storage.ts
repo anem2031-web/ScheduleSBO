@@ -3,7 +3,7 @@ import type { WorkerOvertimePolicy } from "../../../shared/worker-duty";
 import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, lte, sql } from "drizzle-orm";
-import { workers, workerPolicyHours, workPolicyVersions, workPolicyEvaluations, workPolicyReviews, workPolicyReviewEvents, workPolicyOutbox } from "../../../drizzle/schema";
+import { shiftAssignments, workers, workerPolicyHours, workPolicyVersions, workPolicyEvaluations, workPolicyReviews, workPolicyReviewEvents, workPolicyOutbox } from "../../../drizzle/schema";
 import { policyRulesSchema, type PolicyRules } from "../../../shared/work-policy";
 import { operationalDate } from "../../../shared/operational-day";
 import { addCalendarDays } from "../../../shared/weekly-schedule";
@@ -263,6 +263,7 @@ export function reviewEvidenceHash(issues: EvaluationIssue[], policyVersionId: n
 }
 export type EvaluationRecordInput = {
   workerId: number; workDate: string; policyVersionId: number;
+  expectedPeriods?: import("./policy-engine").PolicySimulationInput["periods"];
   input: Record<string, unknown>;
   result: { issues?: EvaluationIssue[]; cancelEveningPeriodIds?: number[]; [key: string]: unknown };
 };
@@ -278,6 +279,25 @@ export async function recordEvaluation(input: EvaluationRecordInput, client?: Po
     // observation; reusing the first A would leave B as the latest decision.
     const [latestEvaluation] = await tx.select().from(workPolicyEvaluations).where(and(eq(workPolicyEvaluations.workerId, input.workerId), eq(workPolicyEvaluations.workDate, input.workDate))).orderBy(desc(workPolicyEvaluations.createdAt)).limit(1);
     const existingEvaluation = latestEvaluation?.contentHash === contentHash && latestEvaluation.policyVersionId === input.policyVersionId ? latestEvaluation : undefined;
+    // Punch matching precedes the worker lock. Do not commit an old result
+    // if a supervisor changed or cancelled the underlying shifts meanwhile.
+    if (!existingEvaluation && input.expectedPeriods) {
+      const actual = await tx.select({
+        id:shiftAssignments.id, status:shiftAssignments.status, supervisorId:shiftAssignments.supervisorId,
+        startTime:shiftAssignments.startTime, endTime:shiftAssignments.endTime, breakMinutes:shiftAssignments.breakMinutes,
+      }).from(shiftAssignments).where(and(
+        eq(shiftAssignments.workerId,input.workerId),
+        eq(shiftAssignments.workDate,new Date(input.workDate+"T00:00:00Z")),
+        inArray(shiftAssignments.status,["planned","confirmed","completed"]),
+      )).for("update");
+      const expected = new Map(input.expectedPeriods.map(p=>[p.id,p]));
+      if (actual.length !== expected.size || actual.some(row=>{
+        const p=expected.get(row.id);
+        return !p || row.status==="planned" || row.supervisorId!==p.supervisorId ||
+          row.startTime.slice(0,5)!==p.startTime || row.endTime.slice(0,5)!==p.endTime ||
+          (row.breakMinutes??0)!==(p.breakMinutes??0);
+      })) return { stale:true, changed:false, evaluationId:null, contentHash, reviewCount:0 };
+    }
     const evaluationId = existingEvaluation?.id ?? randomUUID();
     if (!existingEvaluation) await tx.insert(workPolicyEvaluations).values({ id: evaluationId, workerId: input.workerId, workDate: input.workDate, policyVersionId: input.policyVersionId, contentHash, inputSnapshot: { ...input.input }, resultSnapshot: input.result });
     const current = await tx.select().from(workPolicyReviews).where(and(eq(workPolicyReviews.workerId, input.workerId), eq(workPolicyReviews.workDate, input.workDate))).for("update");
@@ -314,7 +334,7 @@ export async function recordEvaluation(input: EvaluationRecordInput, client?: Po
       await tx.insert(workPolicyReviewEvents).values({ id: randomUUID(), reviewId: previous.id, action: "withdrawn", beforeSnapshot: { ...previous }, afterSnapshot: { status: "withdrawn", evaluationId }, reason: "زالت الحالة بعد وصول دليل جديد أو تصحيح معتمد" });
     }
     for (const periodId of input.result.cancelEveningPeriodIds ?? []) await queuePolicyAction({ workerId: input.workerId, workDate: input.workDate, action: "cancel_evening_period", eventKey: policyContentHash({ action: "cancel_evening_period", workerId: input.workerId, workDate: input.workDate, periodId, policyVersionId: input.policyVersionId, evaluationId }), payload: { periodId, evaluationId, policyVersionId: input.policyVersionId } }, tx);
-    return { evaluationId, contentHash, reviewCount: grouped.size, changed: !existingEvaluation };
+    return { evaluationId, contentHash, reviewCount: grouped.size, changed: !existingEvaluation, stale:false };
   };
   if (client) return save(client);
   const db = await requirePolicyDb();

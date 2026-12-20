@@ -122,15 +122,15 @@ type Pane =
       person: Pick<ShiftsWorkerView, "name" | "nameEn" | "nameUr">;
     };
 
-export function ShiftsBoard({ access }: { access: ShiftAccess }) {
-  const { edit, supervisor } = access;
+export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
+  const { edit, supervisor } = baseAccess;
   const limit = SHIFTS_PAGE_SIZE;
   const { user } = useAuth();
   const { language } = useLanguage(),
     t = copyFor(language);
   const route = useSearch();
   const reports =
-    access.attendance && new URLSearchParams(route).get("view") === "reports";
+    baseAccess.attendance && new URLSearchParams(route).get("view") === "reports";
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const update = () => setNow(Date.now());
@@ -219,6 +219,10 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
     !!lockedDay || !!selection || !!quick,
   );
   const data = term === search.trim() ? response : undefined;
+  const access: ShiftAccess = {
+    ...baseAccess, temporaryPunchEdit: supervisor && weekStart === sundayOf(today) &&
+      data?.weekStart === weekStart && !!data.temporaryPunchEdit,
+  };
   const photos = useWorkerPhotos(user, data?.workers);
   useEffect(() => {
     if (!data) return;
@@ -282,6 +286,16 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
     )
       return;
     const worker = workers.find((w) => w.id === request.workerId);
+    // Normalize both drag directions to work -> rest. Zero denotes the rest tile.
+    if (request.mode === "copy" && request.periodId === 0) {
+      const rest = worker?.days.find(d => d.date === request.sourceDate);
+      const work = worker?.days.find(d => d.date === request.targetDate);
+      if (rest?.kind !== "weekly_rest" || rest.periods.length || work?.kind !== "work" || !work.periods.length) {
+        toast.info(t("اختر يوم عمل للتبديل مع الراحة", "Drop on a workday", "کام کا دن منتخب کریں"));
+        return;
+      }
+      request = { ...request, periodId: work.periods[0].id, sourceDate: work.date, targetDate: rest.date };
+    }
     const day = worker?.days.find((d) => d.date === request.sourceDate);
     const period = day?.periods.find((p) => p.id === request.periodId);
     if (!worker || !day || !period || !canCopyFrom(access, period)) return;
@@ -381,7 +395,13 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
                   search.trim() !== term ? 0 : offset,
               }),
             }}
-            onReturn={goBack}
+            onReturn={(plannedWeek = start, pageOffset) => {
+              changeDate(plannedWeek);
+              setDaily(false);
+              if (pageOffset != null && supervisor && !filters.center && !filters.departmentId && !filters.locationId)
+                setOffset(pageOffset);
+              goBack();
+            }}
           />
         ) : (
           <section className="sv-workspace">
@@ -538,6 +558,12 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
                 <CalendarDays size={16} />
                 {weeklyTitle}
               </Link>
+            )}
+            {supervisor && !reports && edit && weekStart === sundayOf(today) && (
+              <button className="sv-btn" onClick={() => enter({ kind: "plan", date: weekStart })}>
+                <CalendarDays size={16} />
+                {t("جدول هذا الأسبوع", "This week's schedule", "اس ہفتے کا شیڈول")}
+              </button>
             )}
             {supervisor && !reports && edit && (
               <button className="sv-btn sv-next" onClick={planNext}>
@@ -977,6 +1003,7 @@ export function ShiftsBoard({ access }: { access: ShiftAccess }) {
                 workers: access.workers,
                 leaves: access.leaves,
                 scheduleEdit: selectedForEdit,
+                temporaryPunchEdit: access.temporaryPunchEdit,
                 correctionSupervisorId:
                   selectedForEdit &&
                   visible &&

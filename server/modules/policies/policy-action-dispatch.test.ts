@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableName } from "drizzle-orm";
 import { DEFAULT_POLICY_RULES } from "../../../shared/work-policy";
-import { dispatchPolicyActions } from "./policy-actions";
+import { dispatchPolicyActions, saveCompleteEvaluation } from "./policy-actions";
+import type { PolicyDayEvaluation } from "./policy-evaluation";
 
 const mocks = vi.hoisted(() => ({ db: null as any, policy: vi.fn(), queue: vi.fn(), notification: vi.fn(), recalc: vi.fn(), evaluate: vi.fn(), record: vi.fn() }));
 vi.mock("../../shared/db", () => ({ getDb: async () => mocks.db }));
@@ -47,6 +48,20 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it("postpones official effects until every shift on the day is approved",async ()=>{
+  const scan = {sourceState:"ready",policy:{id:7},input:{periods:[
+    {id:1,approvedSchedule:true},{id:2,approvedSchedule:false},
+  ]},result:{periods:[]}} as unknown as PolicyDayEvaluation;
+  expect(await saveCompleteEvaluation(mocks.db,12,day,scan)).toBe(true);
+  expect(mocks.record).not.toHaveBeenCalled();
+  scan.input.periods[1].approvedSchedule=true;
+  mocks.record.mockResolvedValueOnce({changed:true,stale:false});
+  expect(await saveCompleteEvaluation(mocks.db,12,day,scan)).toBe(true);
+  expect(mocks.record).toHaveBeenCalledTimes(1);
+  mocks.record.mockResolvedValueOnce({changed:false,stale:true});
+  expect(await saveCompleteEvaluation(mocks.db,12,day,scan)).toBe(false);
+});
+
 function expectBlocked(result: ReturnType<typeof fakeDatabase>) {
   expect(result.remainingReads).toEqual([]);
   expect(result.writes.every(write => write.table === "work_policy_outbox")).toBe(true);
@@ -58,6 +73,11 @@ function expectBlocked(result: ReturnType<typeof fakeDatabase>) {
 }
 
 describe("Policy action dispatch rechecks cancellation evidence inside its transaction", () => {
+  it("does not execute a prior cancellation after a shift returns to draft", async () => {
+    const result=fakeDatabase([evaluation],[]);
+    expect(await dispatchPolicyActions()).toEqual({processed:1});
+    expectBlocked(result);
+  });
   it("keeps the assignment when a queued decision is obsolete or current attendance evidence is missing", async () => {
     for (const latest of [[], [{ ...evaluation, policyVersionId: 6 }], [{ ...evaluation, resultSnapshot: { ...evaluation.resultSnapshot, missingAttendance: true } }], [{ ...evaluation, resultSnapshot: { ...evaluation.resultSnapshot, cancelEveningPeriodIds: [] } }]]) {
       const result = fakeDatabase(latest, []);

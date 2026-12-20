@@ -140,6 +140,17 @@ describe("Effective policy and required-hour storage", () => {
 });
 
 describe("Evaluation evidence and review lifecycle", () => {
+  it("discards a scan completed after a shift was cancelled or replaced", async () => {
+    const expectedPeriods = [{id:9,supervisorId:12,startTime:"08:00",endTime:"16:00",approvedSchedule:true}];
+    for(const current of [[],[{...expectedPeriods[0],status:"planned"}],
+        [{...expectedPeriods[0],status:"confirmed",startTime:"08:30:00"}]]) {
+      mocks.db = fakeDb([[{id:12}],[],current]);
+      const result=await recordEvaluation({workerId:12,workDate:day,policyVersionId:1,
+        expectedPeriods,input:{periods:expectedPeriods},result:{issues:[]}});
+      expect(result.stale).toBe(true);
+      expect(mocks.db.writes).toEqual([]);
+    }
+  });
   it("retains the evaluation clock for replay while deduplicating an unchanged result across clock ticks", async () => {
     const evaluate = async (now: number) => {
       mocks.db = fakeDb([[{ id: 12 }], [], []]);

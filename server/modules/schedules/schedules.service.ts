@@ -15,9 +15,12 @@ import { assertCostCenterScope } from "../../shared/worker-scope";
 import type { AuthorizedUser } from "../../shared/rbac";
 
 import { operationalDate } from "../../../shared/operational-day";
+import { randomUUID } from "node:crypto";
+import { temporaryPunchEdit } from "./punch-edit-window";
 import {
   getWorkerSettingsByDate,
   getPolicyForDate,
+  queuePolicyAction,
 } from "../policies/policy-storage";
 import { isCostCenterAllowed } from "../../shared/rbac";
 import {
@@ -300,18 +303,23 @@ export async function publishPeriod(input: {
     supervisorPublished =
       (!!policyForPublication || !!currentPolicy) &&
       input.actor?.role === "supervisor";
+    const today = operationalDate();
+    const week = sundayOf(today);
     const assignments = supervisorPublished
       ? allAssignments.filter(
           (assignment) =>
             assignment.supervisorId === input.actor!.id &&
-            dateKey(assignment.workDate) >= operationalDate(),
+            (dateKey(assignment.workDate) >= today ||
+              (dateKey(assignment.workDate) >= week && assignment.status === "planned" &&
+               (assignment.createdBy === input.actor!.id || assignment.updatedBy === input.actor!.id ||
+                temporaryPunchEdit(input.actor!.role, week, today)))),
         )
       : allAssignments;
     if (!assignments.length)
       throw new ScheduleError(
         "BAD_REQUEST",
         supervisorPublished
-          ? "لا توجد فترات تخصك لليوم الحالي أو الأيام القادمة لنشرها"
+          ? "لا توجد فترات تخصك متاحة للنشر في هذا الأسبوع"
           : "أضف فترات العمل قبل اعتماد الأسبوع",
       );
     const ids = Array.from(new Set(assignments.map((a) => a.workerId)));
@@ -361,11 +369,11 @@ export async function publishPeriod(input: {
       (row) => `${row.entry.workerId}:${dateKey(row.entry.date)}`,
       (row) => row.entry.id,
     );
+    const publishingDays = new Set(assignments.map(a => a.workerId + ":" + dateKey(a.workDate)));
     for (const assignment of allAssignments.filter(
       (assignment) =>
         ids.includes(assignment.workerId) &&
-        (!supervisorPublished ||
-          dateKey(assignment.workDate) >= operationalDate()),
+        (!supervisorPublished || publishingDays.has(assignment.workerId + ":" + dateKey(assignment.workDate))),
     )) {
       const key = `${assignment.workerId}:${String(assignment.workDate instanceof Date ? assignment.workDate.toISOString().slice(0, 10) : assignment.workDate)}`;
       groups.set(key, [...(groups.get(key) ?? []), assignment]);
@@ -440,7 +448,8 @@ export async function publishPeriod(input: {
         breakMinutes: expectedBreak,
       });
     }
-    if (supervisorPublished)
+    const newlyApproved = assignments.filter(a => a.status === "planned");
+    if (newlyApproved.length)
       await tx
         .update(shiftAssignments)
         .set({ status: "confirmed", updatedBy: input.publishedBy })
@@ -448,12 +457,24 @@ export async function publishPeriod(input: {
           and(
             inArray(
               shiftAssignments.id,
-              assignments.map((assignment) => assignment.id),
+              newlyApproved.map((assignment) => assignment.id),
             ),
-            eq(shiftAssignments.supervisorId, input.actor!.id),
+            supervisorPublished ? eq(shiftAssignments.supervisorId, input.actor!.id) : undefined,
             eq(shiftAssignments.status, "planned"),
           ),
         );
+    // Re-match past and current days on approval even if the last punch was
+    // recorded before the draft was created. One job per worker, not per shift.
+    const revision = randomUUID();
+    for (const workerId of ids) {
+      const elapsed = [...new Set(newlyApproved.filter(a => a.workerId === workerId)
+        .map(a => dateKey(a.workDate)).filter(date => date <= today && byDate.get(date)))].sort();
+      if (elapsed.length) await queuePolicyAction({
+        action:"refresh_worker_balances", workerId, workDate:elapsed.at(-1)!,
+        eventKey:revision + ":" + workerId,
+        payload:{dates:elapsed, revision, periodId:period.id, actorId:input.publishedBy, reason:"schedule_approved"},
+      },tx);
+    }
     const ownedIds = new Set(assignments.map((assignment) => assignment.id));
     const unpublishedOthers =
       supervisorPublished &&
@@ -482,7 +503,7 @@ export async function publishPeriod(input: {
       ? {
           supervisorId: input.actor!.id,
           status: "confirmed",
-          scope: "own_current_and_future_assignments",
+          scope: "own_week_assignments",
         }
       : { status: "published" },
   );

@@ -279,6 +279,7 @@ export async function weeklyEvaluations(
         let worked = 0;
         if (
           conflict ||
+          d.input.periods.some(p => p.approvedSchedule === false) ||
           d.result.missingAttendance ||
           d.result.issues.some((i) => i.kind === "missing_punch") ||
           ((leave || partial || comp) && !card)

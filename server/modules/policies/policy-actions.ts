@@ -46,7 +46,11 @@ async function cancelEvening(action:Action) {
     if(!assignment||approvedOvertime||assignment.workerId!==action.workerId||dayKey(assignment.workDate)!==action.workDate||!policy||latest?.policyVersionId!==policy.id||decision?.missingAttendance||!decision?.cancelEveningPeriodIds?.includes(periodId)||!expected||expected.startTime.slice(0,5)!==assignment.startTime.slice(0,5)||expected.endTime.slice(0,5)!==assignment.endTime.slice(0,5)||expected.supervisorId!==assignment.supervisorId){
       await tx.update(workPolicyOutbox).set({status:"completed",completedAt:new Date(),lastError:"STALE: تغير الدليل أو الجدول؛ لم ينفّذ إلغاء وردية قديمة"}).where(eq(workPolicyOutbox.id,action.id));return;
     }
-    if(["planned","confirmed"].includes(assignment.status)){
+    if(assignment.status==="planned"){
+      await tx.update(workPolicyOutbox).set({status:"completed",completedAt:new Date(),lastError:"STALE: عادت الفترة إلى مسودة قبل تنفيذ الإلغاء"}).where(eq(workPolicyOutbox.id,action.id));
+      return;
+    }
+    if(assignment.status==="confirmed"){
       await tx.update(shiftAssignments).set({status:"cancelled",cancelReason:"استكمال الدوام صباحًا وفق السياسة المعتمدة"}).where(eq(shiftAssignments.id,assignment.id));
       await tx.insert(auditLogs).values({entityType:"shift_assignment",entityId:assignment.id,action:"update",performedBy:0,oldValues:JSON.stringify(assignment),newValues:JSON.stringify({status:"cancelled",policyVersionId:policy.id,evaluationId:latest.id}),reason:"إجراء آلي بعد بصمة خروج الدوام الصباحي"});
       const recipients=new Set([assignment.supervisorId]);
@@ -63,19 +67,22 @@ async function cancelEvening(action:Action) {
 }
 
 export async function saveCompleteEvaluation(db: PolicyDatabase, workerId:number,workDate:string,evaluation:PolicyDayEvaluation){
+  // A split day is provisional until all its shifts are approved. Publication
+  // queues a fresh evaluation, including days no longer in the nightly scan.
+  if(evaluation.input.periods.some(p=>p.approvedSchedule===false))return true;
   // A partially scanned source must not withdraw existing reviews, trigger
   // a shift cancellation or produce final overtime evidence.
   if(evaluation.sourceState==="partial" || evaluation.sourceState==="unavailable")return false;
-  const observation = {workerId,workDate,policyVersionId:evaluation.policy.id,input:{...evaluation.input},result:{...evaluation.result}};
-  if(!evaluation.result.periods.some(p=>p.breakWorkCandidateMinutes>0))await recordEvaluation(observation);
-  else {
-    const {queueBreakWork}=await import("../overtime/overtime.service");
-    await db.transaction(async tx=>{
-      const saved=await recordEvaluation(observation,tx);
-      if(saved.changed)await queueBreakWork(tx,workerId,evaluation);
-    });
-  }
-  return true;
+  const observation = {workerId,workDate,policyVersionId:evaluation.policy.id,
+    expectedPeriods:evaluation.input.periods,input:{...evaluation.input},result:{...evaluation.result}};
+  if(!evaluation.result.periods.some(p=>p.breakWorkCandidateMinutes>0))
+    return !(await recordEvaluation(observation)).stale;
+  const {queueBreakWork}=await import("../overtime/overtime.service");
+  return db.transaction(async tx=>{
+    const saved=await recordEvaluation(observation,tx);
+    if(saved.changed)await queueBreakWork(tx,workerId,evaluation);
+    return !saved.stale;
+  });
 }
 
 export async function refreshWorkerBalances(action:Action){

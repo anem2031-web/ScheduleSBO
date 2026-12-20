@@ -247,6 +247,7 @@ export async function getShiftsBoard(
     (!input.locationId || period.locationId === input.locationId) &&
     (!input.departmentId || period.departmentId === input.departmentId);
   const view: ShiftsBoardView = {
+    temporaryPunchEdit: board.temporaryPunchEdit,
     weekStart: board.weekStart,
     weekEnd: board.weekEnd,
     totalWorkers: board.totalWorkers,

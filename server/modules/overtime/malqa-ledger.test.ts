@@ -7,7 +7,7 @@ vi.mock("../policies/policy-evaluation", () => ({
   evaluateWorkersForRange: vi.fn(),
 }));
 vi.mock("../../shared/db", () => ({ getDb: vi.fn() }));
-async function scenario(dailyStatus: string, ignoreId?: number) {
+async function scenario(dailyStatus: string, ignoreId?: number, draftId?: number) {
   const start = "2025-01-05";
   const days = new Map();
   for (let i = 0; i < 7; i++) {
@@ -21,7 +21,8 @@ async function scenario(dailyStatus: string, ignoreId?: number) {
     ];
     if (!i) periods.push({ id: 11, actualMinutes: 120, paidBreakMinutes: 0 });
     days.set(date, {
-      input: { workDate: date, baseRequiredMinutes: 570, restDay: i === 6 },
+      input: { workDate: date, baseRequiredMinutes: 570, restDay: i === 6,
+        periods: periods.map(p=>({id:p.id,approvedSchedule:p.id!==draftId})) },
       ledger: { branch: "الملقا", centers: new Map([[11, 2]]) },
       result: { periods, issues: [] },
     });
@@ -82,5 +83,10 @@ it("reserves 90 minutes across the whole week and separates Saturday", async () 
 it("holds weekly allocations until the morning request is decided", async () => {
   const { evidence } = await scenario("pending");
   expect(evidence.get(1)?.limit).toBe(0);
+  expect(evidence.get(7)?.limit).toBe(480);
+});
+it("holds weekly allocations while a worked day still has a draft shift", async () => {
+  const { evidence } = await scenario("approved", undefined, 2);
+  expect(evidence.get(1)).toMatchObject({limit:0,summary:{blocked:true}});
   expect(evidence.get(7)?.limit).toBe(480);
 });

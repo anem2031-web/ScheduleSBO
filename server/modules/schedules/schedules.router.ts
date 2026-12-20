@@ -264,12 +264,21 @@ export const schedulesRouter = router({
     .input(z.object({ weekStart: dateStr, center: z.string().max(255).optional() }))
     .query(({ ctx, input }) => weeklyBoardService.getWeeklyBoardExport(ctx.user, input.weekStart, input)),
 
+  swapWeeklyRest: protectedProcedure
+    .input(z.object({
+      workerId: z.number().int().positive(),
+      restDate: dateStr, workDate: dateStr,
+      periods: z.array(snapshotPeriod).min(1).max(6),
+    }))
+    .mutation(({ ctx, input }) => weeklyBoardService.swapWeeklyRest(ctx.user, input)),
+
   saveWeeklyCells: protectedProcedure
     .input(
       z.object({
         weekStart: dateStr,
         supervisorId: z.number().int().positive().optional(),
         quickEdit: z.boolean().optional(),
+        initialWeek: z.boolean().optional(),
         quickSource: z.object({ workDate: dateStr, period: snapshotPeriod }).optional(),
         confirmedRestDates: z.array(dateStr).max(7).optional(),
         changes: z
@@ -279,6 +288,7 @@ export const schedulesRouter = router({
               workDate: dateStr,
               targetPeriodId: z.number().int().positive().nullable().optional(),
               expectedPeriods: z.array(snapshotPeriod).max(36).optional(),
+              copiedWeek: z.boolean().optional(),
               intervals: z
                 .array(
                   z.object({

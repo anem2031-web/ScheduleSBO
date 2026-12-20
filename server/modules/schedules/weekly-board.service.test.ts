@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableName } from "drizzle-orm";
 import { shiftDaySnapshot } from "../../../shared/shift-day-snapshot";
+import { addCalendarDays } from "../../../shared/weekly-schedule";
+import { temporaryPunchEdit } from "./punch-edit-window";
 import {
   DEFAULT_POLICY_RULES,
   deriveMorningTakeover,
@@ -18,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   evidence: vi.fn(),
   attendance: vi.fn(),
   corrections: vi.fn(),
+  swapCalendar: vi.fn(),
   getDb: vi.fn(),
   policy: vi.fn(),
   hours: vi.fn(),
@@ -32,6 +35,7 @@ vi.mock("../policies/break-plans", async (importOriginal) => {
   return {...actual, readBreakBook: async () => actual.breakBook(mocks.allowances()??[], [], [], true)};
 });
 vi.mock("../../shared/db", () => ({ getDb: mocks.getDb }));
+vi.mock("../policies/policy-rest", () => ({ swapPlannedRest: mocks.swapCalendar }));
 vi.mock("../policies/policy-storage", () => ({
   getPolicyForDate: mocks.policy,
   getWorkerSettingsByDate: async (_db:unknown, profiles: {workerId:number;requiredMinutes:number;weeklyRestDay:number|null;breakMinutes:number|null}[], dates:string[]) =>
@@ -55,7 +59,7 @@ vi.mock("../leaves/approved-absence", () => ({
   permissionOverlapMinutes: () => 0,
   validateApprovedPermissionOverlap: async () => {},
 }));
-import { getWeeklyBoard, saveWeeklyCells } from "./weekly-board.service";
+import { getWeeklyBoard, saveWeeklyCells, swapWeeklyRest } from "./weekly-board.service";
 
 function query(rows: unknown[]) {
   const chain: any = {
@@ -567,7 +571,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
         {
           id: 30,
           startDate: periodStart,
-          endDate: periodStart === "2026-11-29" ? "2026-12-05" : "2026-12-12",
+          endDate: addCalendarDays(periodStart, 6),
           status: "draft",
         },
       ],
@@ -603,6 +607,18 @@ describe("effective policy enforcement in actual weekly saves", () => {
     );
     return saved;
   };
+  it("allows Monday's first draft to include an empty Sunday without overwriting earlier schedules", async () => {
+    vi.setSystemTime(new Date("2026-11-30T10:00:00Z"));
+    const changes = ["2026-11-29","2026-11-30"].map(d => ({...cell(d), expectedPeriods: []}));
+    const input = {weekStart:"2026-11-29", initialWeek:true, changes};
+    const saved = writes(prepare(changes).tx);
+    await expect(saveWeeklyCells(owner,input)).resolves.toMatchObject({savedCells:2});
+    expect(saved.find(w => w.table === "audit_logs")?.values.newValues.initialWeek).toBe(true);
+    expect(mocks.evidence).not.toHaveBeenCalled();
+    const blocked = prepare(changes, [{workerId:7,workDate:input.weekStart,supervisorId:12,status:"cancelled"}]);
+    await expect(saveWeeklyCells(owner,input)).rejects.toMatchObject({code:"CONFLICT"});
+    expect(blocked.tx.update).not.toHaveBeenCalled();
+  });
   it("stops a supervisor replacing a punched start before any write", async () => {
     const target = cell();
     target.intervals = [{startTime:"06:30",endTime:"10:30"}];
@@ -632,6 +648,52 @@ describe("effective policy enforcement in actual weekly saves", () => {
     });
     const submit = () => saveWeeklyCells(owner, {
       ...quick, changes: [target()], reason: "تغيير نهاية الفترة",
+    });
+
+    describe("temporary post-punch window", () => {
+      const sunday = "2026-12-20";
+      beforeEach(() => {
+        vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE", undefined);
+        vi.setSystemTime(new Date("2026-12-21T13:00:00Z"));
+      });
+      afterEach(() => { vi.unstubAllEnvs(); });
+      it.each([true,false])("audits the owned Sunday period only (cancel=%s)", async cancel => {
+        const shift = previous(sunday);
+        const change = target(shift);
+        if (cancel) change.intervals = [];
+        const saved = writes(prepare([change],[shift],[],sunday).tx);
+        const input = {weekStart:sunday,quickEdit:!cancel,changes:[change],reason:"تغيير الدوام بعد البصمة"};
+        await expect(saveWeeklyCells(owner,input)).resolves.toMatchObject({savedCells:1});
+        expect(saved.find(w=>w.table==="audit_logs")?.values.newValues.temporaryPunchEdit).toBe(true);
+        expect(saved.some(w=>w.values.status==="cancelled")).toBe(true);
+        expect(saved.some(w=>w.values.status==="planned")).toBe(!cancel);
+        expect(mocks.evidence).not.toHaveBeenCalled();
+      });
+      it("protects other owners, completed periods and pending requests", async () => {
+        for(const shift of [previous(sunday,99),{...previous(sunday),status:"completed"},previous(sunday)]){
+          const change={...target(shift),intervals:[]};
+          mocks.corrections.mockReturnValue([{correctionId:19}]);
+          const f=prepare([change],[shift],[],sunday);
+          await expect(saveWeeklyCells(owner,{weekStart:sunday,changes:[change],reason:"إلغاء الفترة"}))
+            .rejects.toMatchObject({code:"CONFLICT"});
+          expect(f.tx.update).not.toHaveBeenCalled();
+        }
+      });
+      it("expires at 04:30 in Riyadh even when enabled, and supports an earlier shutdown", async () => {
+        expect(temporaryPunchEdit("admin",sunday)).toBe(false);
+        expect(temporaryPunchEdit("supervisor","2026-12-13")).toBe(false);
+        vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE","false");
+        const shift=previous(sunday), change=target(shift);
+        prepare([change],[shift],[],sunday);
+        await expect(saveWeeklyCells(owner,{weekStart:sunday,changes:[change],reason:"تغيير الدوام"}))
+          .rejects.toMatchObject({code:"FORBIDDEN"});
+        vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE","true");
+        vi.setSystemTime(new Date("2026-12-27T01:29:59Z"));
+        expect(temporaryPunchEdit("supervisor",sunday)).toBe(true);
+        vi.setSystemTime(new Date("2026-12-27T01:30:00Z"));
+        expect(temporaryPunchEdit("supervisor",sunday)).toBe(false);
+        expect(temporaryPunchEdit("supervisor","2026-12-27")).toBe(false);
+      });
     });
 
     it("rejects unscoped, multi-worker and whole-cell writes before querying", async () => {
@@ -1101,7 +1163,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(fixture.tx.insert).not.toHaveBeenCalled();
   });
-  it("rejects changing an existing future-week assignment while allowing initial future preparation separately", async () => {
+  it("rejects changing a confirmed assignment even when other work in the future week is still draft", async () => {
     const target = cell("2026-12-06"),
       fixture = prepare(
         [target],
@@ -1110,7 +1172,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
             id: 9,
             workerId: 7,
             supervisorId: 12,
-            status: "planned",
+            status: "confirmed",
             startTime: "06:00",
             endTime: "10:00",
             workDate: target.workDate,
@@ -1151,6 +1213,54 @@ describe("effective policy enforcement in actual weekly saves", () => {
     const saved=writes(allowed.tx);
     await expect(submit()).resolves.toMatchObject({savedCells:1});
     expect(saved.find(s=>s.table==="shift_assignments")?.values).toMatchObject({supervisorId:12,breakMinutes:30,plannedMinutes:210});
+  });
+  it("allows the owner to resave multiple planned days of a future draft", async () => {
+    const changes = [cell("2026-12-06"), cell("2026-12-07")];
+    const existing = changes.map((c,i) => ({
+      ...c.intervals[0], id: 91+i, periodId: 30, workerId: 7, supervisorId: 12,
+      workDate: c.workDate, status: "planned", breakMinutes: 0,
+    }));
+    const fixture = prepare(changes, existing, [], "2026-12-06");
+    writes(fixture.tx);
+    await expect(saveWeeklyCells({ id: 12, role: "supervisor" }, {
+      weekStart: "2026-12-06", changes, reason: "مراجعة المسودة",
+    })).resolves.toMatchObject({ savedCells: 2 });
+  });
+  it("rejects transferred work belonging to another supervisor and cross-week drops", () => {
+    const swap = { workerId: 7, restDate: "2026-12-04", workDate: "2026-12-05",
+      periods: shiftDaySnapshot([{ id: 1, supervisorId: 91, status: "planned", ...cell().intervals[0] }]) };
+    const actor = { id: 12, role: "supervisor" as const };
+    expect(() => swapWeeklyRest(actor, swap)).toThrow(/إشراف/);
+    expect(() => swapWeeklyRest(actor, {...swap,workDate:"2026-12-06"})).toThrow(/الأسبوع/);
+  });
+  it.each([false, true])("relocates the workday in the calendar transaction and rejects stale work (stale %s)", async stale => {
+    const workDate = "2026-12-07", restDate = "2026-12-12";
+    const prior = { id: 91, periodId: 30, workerId: 7, workDate, status: "planned",
+      supervisorId: 12, ...cell().intervals[0], breakMinutes: 0, costCenterId: 1,
+      locationId: 11, departmentId: 1, jobTitleId: 21 };
+    const swap = {workerId:7, workDate, restDate, periods:shiftDaySnapshot([prior])};
+    const calendar = [
+      {entry:{id:12,workerId:7,date:restDate},code:"WORKDAY_OVERRIDE"},
+      {entry:{id:13,workerId:7,date:workDate},code:"REST"},
+    ];
+    const fixture = prepare([cell(restDate)], [stale ? {...prior, endTime:"11:00"} : prior], calendar, "2026-12-06");
+    const saved = writes(fixture.tx);
+    const submit = swapWeeklyRest(owner, swap);
+    if (stale) {
+      await expect(submit).rejects.toMatchObject({code:"CONFLICT"});
+      expect(fixture.rollback).toHaveBeenCalledOnce();
+      expect(saved).toHaveLength(0);
+    } else {
+      await expect(submit).resolves.toMatchObject({savedCells:2});
+      expect(saved.filter(w => w.table === "shift_assignments").map(w => w.values)).toMatchObject([
+        {status:"cancelled"}, {status:"planned", workDate:new Date(restDate), startTime:"06:00", endTime:"10:00",
+          breakMinutes:0, supervisorId:12, locationId:11, departmentId:1, jobTitleId:21},
+      ]);
+      expect(syncScheduleExcess).toHaveBeenCalledWith(fixture.tx,expect.objectContaining({workDate,requiredMinutes:0}));
+    }
+    expect(mocks.swapCalendar).toHaveBeenCalledWith(fixture.tx,owner,expect.objectContaining({
+      originalDate:restDate, replacementDate:workDate,
+    }));
   });
   it("permits multiple-day initial future-week preparation without administrative approval", async () => {
     const targets = [cell("2026-12-06"), cell("2026-12-07")],
@@ -1335,7 +1445,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
     expect(audit.reason).toBe("تصحيح وقت البداية بعد التحقق");
     expect(target.intervals[0].endTime).toBe("10:00");
   });
-  it("queues a shared-worker WhatsApp notice atomically with the schedule and its in-app notice", async () => {
+  it.each(["draft","published"])("uses in-app notifications and limits shared-worker WhatsApp to published changes (%s)", async (status) => {
     const target = cell(),
       fixture = transactionFixture([
         [worker],
@@ -1361,7 +1471,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
             id: 30,
             startDate: "2026-11-29",
             endDate: "2026-12-05",
-            status: "draft",
+            status,
           },
         ],
         [],
@@ -1376,6 +1486,10 @@ describe("effective policy enforcement in actual weekly saves", () => {
     expect(
       saved.find((write) => write.table === "notifications")!.values[0].userId,
     ).toBe(99);
+    if (status === "draft") {
+      expect(mocks.queue).not.toHaveBeenCalledWith(expect.objectContaining({action:"notify_supervisor"}), fixture.tx);
+      return;
+    }
     expect(mocks.queue).toHaveBeenCalledWith(
       expect.objectContaining({
         workerId: 7,

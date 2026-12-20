@@ -38,7 +38,7 @@ export function shiftAccess(user?: Viewer | null) {
   };
 }
 
-export type ShiftAccess = ReturnType<typeof shiftAccess>;
+export type ShiftAccess = ReturnType<typeof shiftAccess> & { temporaryPunchEdit?: boolean };
 
 /** An explicit period must not be replaced by a sibling if it disappears. */
 export function shiftEditTarget(
@@ -64,7 +64,7 @@ export function shiftEditTarget(
   if (
     !period ||
     !access.update ||
-    period.attendance.checkInUtc ||
+    (period.attendance.checkInUtc && !access.temporaryPunchEdit) ||
     period.status === "completed"
   )
     return;
