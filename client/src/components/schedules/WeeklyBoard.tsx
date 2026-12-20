@@ -45,7 +45,7 @@ import {
   type RosterDraft,
 } from "./weekly-board-model";
 import { useRosterModel } from "./useRosterModel";
-import { copyWeekForWorker } from "./copy-week";
+import { copyWeekForWorker, type CopyIssue } from "./copy-week";
 import { shiftDaySnapshot } from "@shared/shift-day-snapshot";
 import { WeeklyRosterRow } from "./WeeklyRosterRow";
 import { useVirtualRoster } from "./useVirtualRoster";
@@ -402,8 +402,15 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     const cell = model.get(id)?.cells.get(date);
     return !!cell && !cell.rest && !cell.hasSavedMine && !cell.others.length;
   };
+  const canAddCopy = (id: number, date: string) => {
+    const cell = model.get(id)?.cells.get(date);
+    return !!cell && !cell.rest && !cell.hasSavedMine &&
+      cell.others.every(p => p.status === "planned") &&
+      (!cell.others.length || date >= today || !!data?.temporaryPunchEdit);
+  };
   const initialOnly = initialWeek && Object.values(drafts).every(d =>
-    d.intervals.length && d.expectedPeriods?.length === 0 && emptyWorkday(d.workerId,d.workDate));
+    d.intervals.length && (d.copiedWeek ? canAddCopy(d.workerId,d.workDate) :
+      d.expectedPeriods?.length === 0 && emptyWorkday(d.workerId,d.workDate)));
   const editable = (worker: BoardWorker, date: string) =>
     canEdit &&
     filtersSettled &&
@@ -585,36 +592,57 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
         limit: PAGE_SIZE,
       });
       const changes: Record<string, Draft> = {};
+      const issues: string[] = [];
+      const pending = new Set<string>();
+      const descriptions: Record<CopyIssue,string> = {
+        card: text("ساعات البطاقة غير محددة", "Missing card hours", "کارڈ کے اوقات درج نہیں"),
+        duration: text("الساعات المتبقية لا تكفي للفترة الأخيرة", "Insufficient hours for last shift", "آخری شفٹ کے لیے وقت ناکافی ہے"),
+        boundary: text("النهاية تتجاوز 04:30", "End exceeds 04:30", "اختتام 04:30 سے آگے ہے"),
+        overlap: text("تداخل الفترات", "Overlapping shifts", "شفٹوں میں ٹکراؤ"),
+        break: text("راجع الاستراحة", "Review breaks", "وقفہ چیک کریں"),
+        saved: text("الفترة الأخيرة محفوظة لدى مشرف آخر", "Another supervisor saved the last shift", "آخری شفٹ دوسرے سپروائزر نے محفوظ کی ہے"),
+        blocked: text("اليوم غير متاح للتعديل", "Day unavailable for editing", "اس دن تبدیلی کی اجازت نہیں"),
+      };
       for (const worker of visibleWorkers) {
         const previousWorker = previous.workers.find(w => w.id === worker.id);
         if (!previousWorker) continue;
+        const report = (date:string, issue:CopyIssue) =>
+          issues.push(`${worker.name} · ${date} · ${descriptions[issue]}`);
         const copies = copyWeekForWorker({
           worker, previousWorker, dates, ownerId, previous: previous.assignments,
           saved: data?.assignments ?? [], drafts,
+          onIssue: report,
+          onPendingSibling: date => pending.add(cellKey(worker.id,date)),
         });
         for (const copy of copies) {
           const date = copy.workDate;
-          if (oneDaySupervisorEdit && !emptyWorkday(worker.id,date)) continue;
-          if (!editable(worker, date)) continue;
+          if ((oneDaySupervisorEdit && !canAddCopy(worker.id,date)) || !editable(worker, date)) {
+            report(date,"blocked");
+            continue;
+          }
           if (!fits(worker,date,copy.intervals)) {
-            setError(text("تعذر نسخ الاستراحات. راجع المدة والفترة يوم ","Review break allocation before copying ","نقل سے پہلے وقفے کا جائزہ لیں ") + date);
-            return;
+            report(date,"break");
+            continue;
           }
           changes[cellKey(worker.id, date)] = copy;
         }
       }
       setDrafts((current) => ({ ...changes, ...current }));
-      setMessage(
-        Object.keys(changes).length
-          ? text(
-              `نُسخ دوام ${Object.keys(changes).length} يومًا في هذه الصفحة مع مراعاة راحة الأسبوع الجديد. احفظ المسودة ثم ارجع لشفتات للسحب والتبديل.`,
-              `Copied ${Object.keys(changes).length} workdays on this page using the new week's rest days. Save the draft and return to Shifts to drag and swap.`,
-              `نئے ہفتے کی چھٹی کے مطابق ${Object.keys(changes).length} دن نقل ہوئے۔ مسودہ محفوظ کرکے شفٹوں پر واپس جائیں۔`,
-            )
-          : text("لا توجد فترات جديدة للنسخ في هذه الصفحة. بقيت التعديلات المحفوظة كما هي.",
-              "No new shifts to copy on this page. Saved changes were kept.",
-              "اس صفحے پر نقل کے لیے کوئی نئی شفٹ نہیں۔ محفوظ تبدیلیاں برقرار ہیں۔"),
-      );
+      const keys = Object.keys(changes);
+      const shared = keys.filter(key => pending.has(key)).length;
+      setMessage([
+        keys.length ? text(
+          `جُهّز دوام ${keys.length} يوم عمل حسب بطاقات العمال وراحة الأسبوع الجديد. راجع المواعيد ثم احفظ المسودة.`,
+          `Prepared ${keys.length} workdays using worker cards and new rest days. Review and save the draft.`,
+          `کارکنوں کے کارڈ اور نئی چھٹی کے مطابق ${keys.length} دن تیار ہیں۔ جائزہ لے کر محفوظ کریں۔`,
+        ) : text("لم تُضف فترات جديدة.", "No new shifts added.", "کوئی نئی شفٹ شامل نہیں ہوئی۔"),
+        shared ? text(
+          `في ${shared} يوم مشترك استُخدمت مواعيد المشرف الآخر السابقة للحساب فقط. يلزم أن يحفظ فتراته أيضًا.`,
+          `For ${shared} shared days the other supervisor's prior hours were used for calculation only. They still need to save their shifts.`,
+          `${shared} مشترکہ دنوں کے لیے دوسرے سپروائزر کے سابقہ اوقات صرف حساب میں شامل ہیں۔ وہ اپنی شفٹیں الگ محفوظ کریں۔`,
+        ) : "",
+      ].filter(Boolean).join(" "));
+      if (issues.length) setError(text("لم تُنسخ الأيام التالية — ", "Skipped days — ", "یہ دن نقل نہیں ہوئے — ") + issues.join(" • "));
     } catch (err) {
       setError((err as Error).message);
     } finally {

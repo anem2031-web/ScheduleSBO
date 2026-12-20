@@ -267,6 +267,10 @@ describe("server-paged destination-aware weekly roster", () => {
       "2026-10-18": 30,
       "2026-10-21": 45,
     });
+    expect(board.workers[0].cardBreakMinutesByDate).toMatchObject({
+      "2026-10-18": null,
+      "2026-10-21": 45,
+    });
   });
   it("allows linked supervisors across primary centers without broadening their links", () => {
     const query = compile(

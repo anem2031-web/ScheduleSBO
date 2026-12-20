@@ -834,6 +834,27 @@ describe("effective policy enforcement in actual weekly saves", () => {
       expect(saved.find(w => w.table === "audit_logs")?.values.newValues)
         .toMatchObject({ quickEdit: true, confirmedRestDates });
     });
+    it("copies only the new supervisor's part alongside another supervisor's current-week draft",async()=>{
+      const day="2026-12-04";
+      const evening={...previous(day,22),status:"planned",startTime:"16:00",endTime:"19:30"};
+      const change={...cell(day),copiedWeek:true,expectedPeriods:shiftDaySnapshot([evening])};
+      const fixture=prepare([change],[evening]);
+      const saved=writes(fixture.tx);
+      await expect(saveWeeklyCells(owner,{weekStart,initialWeek:true,changes:[change]})).resolves.toMatchObject({savedCells:1});
+      expect(fixture.tx.update).not.toHaveBeenCalled();
+      expect(saved.filter(w=>w.table==="shift_assignments")).toHaveLength(1);
+      for(const protectedShift of [{...evening,supervisorId:12},{...evening,status:"confirmed"}]){
+        const invalid={...change,expectedPeriods:shiftDaySnapshot([protectedShift])};
+        await expect(saveWeeklyCells(owner,{weekStart,initialWeek:true,changes:[invalid]})).rejects.toMatchObject({code:"FORBIDDEN"});
+      }
+    });
+    it("rejects a stale copy if the effective card changes before saving",async()=>{
+      const change={...cell("2026-12-04"),copiedWeek:true,expectedPeriods:[],copiedDuty:{requiredMinutes:480,includedBreak:30}};
+      const fixture=prepare([change]);
+      await expect(saveWeeklyCells(owner,{weekStart,initialWeek:true,changes:[change]}))
+        .rejects.toMatchObject({code:"CONFLICT",message:expect.stringContaining("بطاقة العامل")});
+      expect(fixture.tx.insert).not.toHaveBeenCalled();
+    });
     it("permits initial future-week fill across dates including a separate supervisor's existing shift", async () => {
       const weekStart = "2026-12-06";
       const evening = { ...previous(weekStart, 22), startTime: "16:00", endTime: "19:30" };

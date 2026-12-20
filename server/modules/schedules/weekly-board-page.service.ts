@@ -874,6 +874,11 @@ async function loadWeeklyBoard(
         requiredMinutesByDate: Object.fromEntries(
           requiredByWorker.get(worker.id) ?? [],
         ),
+        // null means net hours. A numeric value (including zero) is already
+        // part of the duration entered on the card, unlike optional break slots.
+        cardBreakMinutesByDate: Object.fromEntries(
+          settingsByWorker.get(worker.id)!.breakOverrides,
+        ),
         policyActiveDates,
         policyControlsActive,
         policyBreakSlotsByDate: slotsByWorker.get(worker.id) ?? {},

@@ -19,6 +19,7 @@ export type BoardAssignment = Board["assignments"][number];
 export type RosterDraft = {
   expectedPeriods?: import("@shared/shift-day-snapshot").ShiftDaySnapshot;
   copiedWeek?: boolean;
+  copiedDuty?: { requiredMinutes: number; includedBreak: number | null };
   workerId: number;
   workDate: string;
   intervals: DirectInterval[];

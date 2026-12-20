@@ -289,6 +289,10 @@ export const schedulesRouter = router({
               targetPeriodId: z.number().int().positive().nullable().optional(),
               expectedPeriods: z.array(snapshotPeriod).max(36).optional(),
               copiedWeek: z.boolean().optional(),
+              copiedDuty: z.object({
+                requiredMinutes: z.number().int().positive().max(1440),
+                includedBreak: z.number().int().min(0).max(120).nullable(),
+              }).optional(),
               intervals: z
                 .array(
                   z.object({

@@ -150,6 +150,7 @@ export async function getWeeklyBoard(actor: Actor, weekStart: string) {
 
 export type WeeklyCellChange = {
   copiedWeek?: boolean;
+  copiedDuty?: { requiredMinutes: number; includedBreak: number | null };
   workerId: number;
   workDate: string;
   expectedPeriods?: ShiftDaySnapshot;
@@ -357,15 +358,19 @@ async function persistWeeklyCells(
   }
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  // Only a complete, explicitly empty snapshot can request first-time planning.
-  // Recheck every assignment (including cancelled rows) under lock below.
+  // The supervisor's own part must be empty. A copied split day may
+  // already contain another supervisor's draft, verified again under lock.
   const firstPlan = !!input.initialWeek;
+  const sharedCopies = firstPlan ? input.changes.filter(c => c.copiedWeek && c.expectedPeriods?.length) : [];
   if (firstPlan && (actor.role !== "supervisor" || input.quickEdit || correction || swap ||
-      input.changes.some(c => c.expectedPeriods?.length !== 0 || c.targetPeriodId != null || !c.intervals.length)))
+      input.changes.some(c => !c.expectedPeriods || c.targetPeriodId != null || !c.intervals.length ||
+        (c.expectedPeriods.length && (!c.copiedWeek || c.targetPeriodId !== undefined ||
+          c.expectedPeriods.some(p => p.supervisorId === ownerId || p.status !== "planned"))))))
     fail("الإعداد الأول متاح للأيام الخالية فقط.", "FORBIDDEN");
   const override = !swap && !correction && temporaryPunchEdit(actor.role, input.weekStart) &&
     rbac.hasPermission(actor,rbac.SCHEDULE_UPDATE);
-  const evidence = firstPlan || override ? null : input.quickEdit
+  const evidence = override ? null : firstPlan
+    ? (sharedCopies.length ? await readStartEvidence(sharedCopies) : null) : input.quickEdit
     ? await readQuickEvidence(input.changes)
     : await readStartEvidence(input.changes);
   return db.transaction(async (tx) => {
@@ -593,10 +598,12 @@ async function persistWeeklyCells(
     const breakAt = async (workerId: number, workDate: string, requested?:number) =>
       allowedIntervalBreak(await slotsAt(workerId,workDate), requested);
     const today = operationalDate();
+    const sharedDays = new Set(sharedCopies.map(c => `${c.workerId}:${c.workDate}`));
     if (override && !temporaryPunchEdit(actor.role, input.weekStart, today))
       fail("انتهى السماح المؤقت. حدّث الجدول.", "FORBIDDEN");
     if (firstPlan && (input.weekStart !== sundayOf(today) ||
         all.some(a => seen.has(`${a.workerId}:${ds(a.workDate)}`) &&
+          !(sharedDays.has(`${a.workerId}:${ds(a.workDate)}`) && a.status === "planned" && a.supervisorId !== ownerId) &&
           !(override && a.status === "cancelled" && a.supervisorId === ownerId))))
       fail("سبق تسجيل دوام لأحد الأيام أو تغيّر الأسبوع. حدّث الجدول واستخدم مسار التعديل.", "CONFLICT");
     const controlPolicy = await policyAt(today);
@@ -749,8 +756,9 @@ async function persistWeeklyCells(
       workerId: cell.workerId, workDate: cell.workDate, after: cell.intervals,
       before: old.filter(a => a.workerId === cell.workerId && ds(a.workDate) === cell.workDate),
     }));
-    const startApprovals = input.quickEdit || firstPlan || override ? [] : await guardStartChanges(
-      tx, actor.role, input.reason, changedPeriods, lockedWorkers, evidence,
+    const guarded = firstPlan ? changedPeriods.filter(c => sharedDays.has(`${c.workerId}:${c.workDate}`)) : changedPeriods;
+    const startApprovals = input.quickEdit || override || !guarded.length ? [] : await guardStartChanges(
+      tx, actor.role, input.reason, guarded, lockedWorkers, evidence,
     );
     if (
       old.some(
@@ -813,6 +821,9 @@ async function persistWeeklyCells(
       const effectiveBreak = dailySlots[0] ?? 0;
       const workerSettings=effective.get(cell.workerId)!;
       const effectiveRequired=workerSettings.required.get(cell.workDate)!;
+      if (cell.copiedDuty && (cell.copiedDuty.requiredMinutes !== effectiveRequired ||
+          cell.copiedDuty.includedBreak !== (workerSettings.breakOverrides.get(cell.workDate) ?? null)))
+        fail("تغيّرت ساعات بطاقة العامل أو استراحته بعد النسخ. حدّث الجدول وأعد النسخ.", "CONFLICT");
       const effectiveRest=workerSettings.restDays.get(cell.workDate);
       await validateApprovedPermissionOverlap(
         cell.workerId,
@@ -889,7 +900,7 @@ async function persistWeeklyCells(
           ? deriveMorningTakeover(dayPlans, effectiveRequired, effectiveBreak)
           : null;
       const backupIds = new Set(takeover?.backupEveningPeriodIds ?? []);
-      if ((input.quickEdit || override) && policy && !isRest) {
+      if ((input.quickEdit || override || cell.copiedWeek) && policy && !isRest) {
         // Changing the morning can activate or release another supervisor's
         // evening without writing that row. Protect only affected siblings.
         const before = all.filter(a => a.workerId === cell.workerId &&
@@ -901,7 +912,7 @@ async function persistWeeklyCells(
             candidates.some(c => backupIds.has(c.id))))
           fail("راجع توزيع اليوم قبل تعديل الفترة الاحتياطية.", "CONFLICT");
         const affected = before.filter(a => priorBackupIds.has(a.id) !== backupIds.has(a.id));
-        if (override && affected.some(a => a.supervisorId !== ownerId))
+        if ((override || cell.copiedWeek) && affected.some(a => a.supervisorId !== ownerId))
           fail("هذا التعديل سيغير حالة فترة مشرف آخر. راجع توزيع اليوم.", "FORBIDDEN");
         if (affected.some(a => a.status === "completed"))
           fail("لا يمكن تغيير حالة فترة مسائية منفذة.", "CONFLICT");
