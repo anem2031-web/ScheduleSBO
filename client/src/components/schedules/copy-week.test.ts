@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addCalendarDays } from "@shared/weekly-schedule";
 import type { BoardAssignment, BoardWorker } from "./weekly-board-model";
-import { copyWeekForWorker, type CopyIssue } from "./copy-week";
+import { copyWeekForWorker, groupWeekChanges, prepareWeekCopy, type CopyIssue } from "./copy-week";
 import { directIntervalMinutes } from "@shared/weekly-schedule";
 
 const dates = Array.from({ length: 7 }, (_, i) => addCalendarDays("2026-12-20", i));
@@ -97,5 +97,55 @@ describe("fit copies to the destination card", () => {
     expect(copyWeekForWorker({...base,previous:[{...am,endTime:"18:00"},pm],onIssue})).toEqual([]);
     expect(copyWeekForWorker({...base,previous:[am,pm],saved:[{...pm,workDate:dates[0]}],ownerId:99,onIssue})).toEqual([]);
     expect(issues).toEqual(["card","overlap","saved"]);
+  });
+});
+
+describe("copy across all supervisor pages", () => {
+  const cards = Array.from({ length: 44 }, (_, index) => ({
+    ...worker,
+    id: index + 1,
+    weeklyRestDay: 0,
+    status: "active" as const,
+    requiredDailyMinutes: index === 0 ? 480 : 540,
+    supervisors: [{ id: 12, effectiveFrom: "2026-12-13", effectiveTo: null, isActive: true }],
+    permissions: [],
+  }));
+  const previous = {
+    workers: cards,
+    assignments: cards.slice(0, 41).flatMap(person => dates.slice(1).map((_, index) =>
+      shift(index + 1, { id: 10 * person.id + index, workerId: person.id, startTime: "14:30", endTime: "00:00" }))),
+  };
+  const inputs = {
+    current: { workers: cards, assignments: [] },
+    previous, dates, ownerId: 12, drafts: {}, canCopy: () => undefined,
+  };
+  it("uses the complete scope, trims each worker's hours and reports skipped workers", () => {
+    const copy = prepareWeekCopy(inputs);
+    expect(Object.keys(copy.changes)).toHaveLength(246);
+    expect(copy.workers.filter(entry => entry.copiedDays)).toHaveLength(41);
+    expect(copy.workers.filter(entry => !entry.copiedDays)).toHaveLength(3);
+    expect(copy.workers.at(-1)?.issues.has("noPreviousShift")).toBe(true);
+    expect(copy.changes["1:2026-12-21"].intervals[0].endTime).toBe("23:00");
+    expect(copy.changes["41:2026-12-21"].intervals[0].endTime).toBe("00:00");
+    expect(groupWeekChanges(Object.values(copy.changes))).toHaveLength(1);
+  });
+  it("keeps saved hours on any page and reports the saved days", () => {
+    const saved = shift(2, { workerId: 16, workDate: dates[2], id: 450, endTime: "02:00" });
+    const copy = prepareWeekCopy({
+      ...inputs, current: { workers: cards, assignments: [saved] },
+    });
+    expect(copy.changes[`16:${dates[2]}`]).toBeUndefined();
+    expect(copy.workers.find(item => item.worker.id === 16)?.issues.get("alreadyScheduled")).toEqual([dates[2]]);
+    expect(copy.workers.find(item => item.worker.id === 16)?.copiedDays).toBe(5);
+  });
+  it("retains worker weeks under the mutation limit for bigger rosters", () => {
+    const changes = Object.values(prepareWeekCopy(inputs).changes);
+    const extra = changes.map(draft => ({ ...draft, workerId: draft.workerId + 100 }));
+    const batches = groupWeekChanges([...changes, ...extra]);
+    expect(batches).toHaveLength(2);
+    expect(batches.every(batch => batch.length <= 350)).toBe(true);
+    expect(batches.flat()).toEqual([...changes, ...extra]);
+    const first = new Set(batches[0].map(draft => draft.workerId));
+    expect(batches[1].some(draft => first.has(draft.workerId))).toBe(false);
   });
 });

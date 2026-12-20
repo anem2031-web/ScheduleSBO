@@ -837,7 +837,8 @@ describe("effective policy enforcement in actual weekly saves", () => {
     it("copies only the new supervisor's part alongside another supervisor's current-week draft",async()=>{
       const day="2026-12-04";
       const evening={...previous(day,22),status:"planned",startTime:"16:00",endTime:"19:30"};
-      const change={...cell(day),copiedWeek:true,expectedPeriods:shiftDaySnapshot([evening])};
+      const change={...cell(day),copiedWeek:true,expectedPeriods:shiftDaySnapshot([evening]),
+        copiedDuty:{requiredMinutes:540,includedBreak:null}};
       const fixture=prepare([change],[evening]);
       const saved=writes(fixture.tx);
       await expect(saveWeeklyCells(owner,{weekStart,initialWeek:true,changes:[change]})).resolves.toMatchObject({savedCells:1});
@@ -847,6 +848,12 @@ describe("effective policy enforcement in actual weekly saves", () => {
         const invalid={...change,expectedPeriods:shiftDaySnapshot([protectedShift])};
         await expect(saveWeeklyCells(owner,{weekStart,initialWeek:true,changes:[invalid]})).rejects.toMatchObject({code:"FORBIDDEN"});
       }
+    });
+    it("rejects older copy requests that do not include the card hours", async () => {
+      await expect(saveWeeklyCells(owner, {
+        weekStart, initialWeek:true, changes:[{...cell("2026-12-04"),copiedWeek:true,expectedPeriods:[]}],
+      })).rejects.toMatchObject({code:"CONFLICT",message:expect.stringContaining("أعد النسخ")});
+      expect(mocks.getDb).not.toHaveBeenCalled();
     });
     it("rejects a stale copy if the effective card changes before saving",async()=>{
       const change={...cell("2026-12-04"),copiedWeek:true,expectedPeriods:[],copiedDuty:{requiredMinutes:480,includedBreak:30}};

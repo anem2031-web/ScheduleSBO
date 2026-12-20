@@ -847,6 +847,7 @@ async function loadWeeklyBoard(
       return {
         id: worker.id,
         employeeId: worker.employeeId,
+        status: worker.status,
         name: (plannerLanguage === "en" ? worker.nameEn?.trim() : plannerLanguage === "ur" ? worker.nameUr?.trim() : null) || worker.nameAr,
         ...(operational
           ? { nameEn: worker.nameEn, nameUr: worker.nameUr, rosterSupervisor: leadsTeam === 1 }

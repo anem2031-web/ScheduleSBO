@@ -45,7 +45,7 @@ import {
   type RosterDraft,
 } from "./weekly-board-model";
 import { useRosterModel } from "./useRosterModel";
-import { copyWeekForWorker, type CopyIssue } from "./copy-week";
+import { groupWeekChanges, prepareWeekCopy, type CopyIssue, type WeekCopy } from "./copy-week";
 import { shiftDaySnapshot } from "@shared/shift-day-snapshot";
 import { WeeklyRosterRow } from "./WeeklyRosterRow";
 import { useVirtualRoster } from "./useVirtualRoster";
@@ -134,6 +134,8 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
   const [error, setError] = useState("");
   const [correctionReason, setCorrectionReason] = useState("");
   const [copying, setCopying] = useState(false);
+  const [copyReport, setCopyReport] = useState<Omit<WeekCopy, "changes">>();
+  const [savingWeek, setSavingWeek] = useState(false);
   // Changing sort order must never hide a draft or retarget a bulk selection.
   const [sortLanguage, setSortLanguage] = useState(language);
   useEffect(() => {
@@ -190,9 +192,10 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
   );
   const ownerId = lockedDay ? dayEdit?.ownerId
     : user?.role === "supervisor" ? user.id : supervisorId;
+  const canCreate = permits(user?.permissions ?? [], "schedule:create");
   const canEdit =
     permits(user?.permissions ?? [], "schedule:update") ||
-    permits(user?.permissions ?? [], "schedule:create");
+    canCreate;
   const policyWeek =
     !!data?.policyControlsActive ||
     (data?.workers.some((worker) => worker.policyActiveDates?.length) ?? false);
@@ -334,7 +337,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     resetKey: `${weekStart}/${center}/${querySearch}/${offset}`,
   });
   const save = trpc.schedules.saveWeeklyCells.useMutation({
-    onSuccess: async (report) => {
+    onSuccess: async (report, input) => {
       setError("");
       setMessage(
         `حُفظ ${report.savedCells} يوم عمل. أُرسل إشعار إلى ${report.notifiedSupervisors} من المشرفين المرتبطين.`,
@@ -354,18 +357,24 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
         onReturn?.();
         return;
       }
+      // A large copy can take several transactions. Keep the unsaved part
+      // available if one of the later requests fails.
+      setDrafts(current => {
+        const remaining = { ...current };
+        for (const change of input.changes) delete remaining[cellKey(change.workerId, change.workDate)];
+        return remaining;
+      });
       try {
         await refreshBoard({ throwOnError: true });
-        setDrafts({});
-        setCorrectionReason("");
       } catch {
         setError(
-          "حُفظت التعديلات، لكن تعذر تحديث العرض. التعديلات باقية أمامك؛ أعد تحميل الصفحة عند عودة الاتصال.",
+          "حُفظت التعديلات، وتعذر تحديث عرض الجدول. حدّث العرض عند عودة الاتصال.",
         );
       }
     },
     onError: (err) => setError(err.message),
   });
+  const saving = savingWeek || save.isPending;
   const changeWeek = (value: string) => {
     if (
       Object.keys(drafts).length &&
@@ -377,6 +386,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     setWeekStart(sundayOf(value));
     setOffset(0);
     setDrafts({});
+    setCopyReport(undefined);
     setCorrectionReason("");
     setSelectedWorkers([]);
     setSelectedDates([]);
@@ -393,6 +403,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
       return;
     setSupervisorId(value ? Number(value) : undefined);
     setDrafts({});
+    setCopyReport(undefined);
     setError("");
     setMessage("");
   };
@@ -402,19 +413,20 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     const cell = model.get(id)?.cells.get(date);
     return !!cell && !cell.rest && !cell.hasSavedMine && !cell.others.length;
   };
-  const canAddCopy = (id: number, date: string) => {
-    const cell = model.get(id)?.cells.get(date);
-    return !!cell && !cell.rest && !cell.hasSavedMine &&
-      cell.others.every(p => p.status === "planned") &&
-      (!cell.others.length || date >= today || !!data?.temporaryPunchEdit);
+  const isInitialDraft = (draft: Draft, temporaryPunchEdit = data?.temporaryPunchEdit) => {
+    const periods = draft.expectedPeriods;
+    return !!draft.intervals.length && !!periods &&
+      (periods.length === 0 || (!!draft.copiedWeek &&
+        (draft.workDate >= today || !!temporaryPunchEdit) &&
+        periods.every(period => period.supervisorId !== ownerId && period.status === "planned")));
   };
-  const initialOnly = initialWeek && Object.values(drafts).every(d =>
-    d.intervals.length && (d.copiedWeek ? canAddCopy(d.workerId,d.workDate) :
-      d.expectedPeriods?.length === 0 && emptyWorkday(d.workerId,d.workDate)));
+  const initialOnly = initialWeek && Object.values(drafts).every(draft => isInitialDraft(draft));
+  const canBrowseDrafts = Object.values(drafts).every(draft => draft.copiedWeek);
   const editable = (worker: BoardWorker, date: string) =>
     canEdit &&
     filtersSettled &&
     !copying &&
+    !saving &&
     !!ownerId &&
     (!(
       worker.policyControlsActive || worker.policyActiveDates?.includes(date)
@@ -439,12 +451,43 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
   const needsCorrectionReason = Object.values(drafts).some(draft =>
     (draft.workDate < today && !initialOnly) ||
     (draft.workDate === today && (user?.role === "admin" || user?.role === "hr_admin")) ||
-    model.get(draft.workerId)?.cells.get(draft.workDate)?.hasSavedMine
+    draft.expectedPeriods?.some(period => period.supervisorId === ownerId)
   );
   // Preparation may continue across pages and saves until approval.
   const initialFutureWeek = weekStart > sundayOf(today);
   const oneDaySupervisorEdit =
     user?.role === "supervisor" && policyWeek && !initialFutureWeek;
+  const saveAllDrafts = async () => {
+    const batches = groupWeekChanges(Object.values(drafts));
+    let savedDays = 0;
+    setSavingWeek(true);
+    try {
+      for (const batch of batches) {
+        const report = await save.mutateAsync({
+          weekStart,
+          supervisorId: ownerId,
+          initialWeek: initialWeek && batch.every(draft => isInitialDraft(draft)) || undefined,
+          changes: batch,
+          reason: correctionReason.trim() || undefined,
+        });
+        savedDays += report.savedCells;
+      }
+      setCorrectionReason("");
+      if (batches.length > 1) setMessage(text(
+        `حُفظت مسودة الأسبوع كاملة في ${savedDays} يوم عمل.`,
+        `Saved the full weekly draft for ${savedDays} workdays.`,
+        `${savedDays} کام کے دنوں کا ہفتہ وار مسودہ محفوظ ہوا۔`,
+      ));
+    } catch (err) {
+      if (savedDays) setError(text(
+        `حُفظ ${savedDays} يوم عمل. يمكنك إعادة محاولة حفظ الأيام المتبقية. `,
+        `Saved ${savedDays} workdays. You can retry saving the remaining days. `,
+        `${savedDays} کام کے دن محفوظ ہوئے۔ باقی دن دوبارہ محفوظ کریں۔ `,
+      ) + (err as Error).message);
+    } finally {
+      setSavingWeek(false);
+    }
+  };
   const selectWorker = useCallback((workerId: number, checked: boolean) => {
     setSelectedWorkers((current) =>
       checked
@@ -579,70 +622,46 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     );
   };
   const copyLastWeek = async () => {
-    if (!ownerId) {
-      setError("اختر المشرف أولًا");
-      return;
-    }
+    if (!ownerId || !canCreate) return;
     setCopying(true);
     setError("");
+    setMessage("");
+    setCopyReport(undefined);
     try {
-      const previous = await utils.schedules.getWeeklyBoardPage.fetch({
-        weekStart: addCalendarDays(weekStart, -7),
-        workerIds: visibleWorkers.map((worker) => worker.id),
-        limit: PAGE_SIZE,
-      });
-      const changes: Record<string, Draft> = {};
-      const issues: string[] = [];
-      const pending = new Set<string>();
-      const descriptions: Record<CopyIssue,string> = {
-        card: text("ساعات البطاقة غير محددة", "Missing card hours", "کارڈ کے اوقات درج نہیں"),
-        duration: text("الساعات المتبقية لا تكفي للفترة الأخيرة", "Insufficient hours for last shift", "آخری شفٹ کے لیے وقت ناکافی ہے"),
-        boundary: text("النهاية تتجاوز 04:30", "End exceeds 04:30", "اختتام 04:30 سے آگے ہے"),
-        overlap: text("تداخل الفترات", "Overlapping shifts", "شفٹوں میں ٹکراؤ"),
-        break: text("راجع الاستراحة", "Review breaks", "وقفہ چیک کریں"),
-        saved: text("الفترة الأخيرة محفوظة لدى مشرف آخر", "Another supervisor saved the last shift", "آخری شفٹ دوسرے سپروائزر نے محفوظ کی ہے"),
-        blocked: text("اليوم غير متاح للتعديل", "Day unavailable for editing", "اس دن تبدیلی کی اجازت نہیں"),
-      };
-      for (const worker of visibleWorkers) {
-        const previousWorker = previous.workers.find(w => w.id === worker.id);
-        if (!previousWorker) continue;
-        const report = (date:string, issue:CopyIssue) =>
-          issues.push(`${worker.name} · ${date} · ${descriptions[issue]}`);
-        const copies = copyWeekForWorker({
-          worker, previousWorker, dates, ownerId, previous: previous.assignments,
-          saved: data?.assignments ?? [], drafts,
-          onIssue: report,
-          onPendingSibling: date => pending.add(cellKey(worker.id,date)),
-        });
-        for (const copy of copies) {
-          const date = copy.workDate;
-          if ((oneDaySupervisorEdit && !canAddCopy(worker.id,date)) || !editable(worker, date)) {
-            report(date,"blocked");
-            continue;
-          }
-          if (!fits(worker,date,copy.intervals)) {
-            report(date,"break");
-            continue;
-          }
-          changes[cellKey(worker.id, date)] = copy;
-        }
+      const [current, previous] = await Promise.all([
+        utils.schedules.getWeeklyBoard.fetch({ weekStart }, { staleTime: 0 }),
+        utils.schedules.getWeeklyBoard.fetch({ weekStart: addCalendarDays(weekStart, -7) }, { staleTime: 0 }),
+      ]);
+      if (current.periods.some(period => period.status !== "draft")) {
+        setError(text("اختر أسبوعًا غير معتمد للنسخ.", "Choose a draft week for copying.", "نقل کرنے کے لیے غیر منظور شدہ ہفتہ منتخب کریں۔"));
+        return;
       }
-      setDrafts((current) => ({ ...changes, ...current }));
-      const keys = Object.keys(changes);
-      const shared = keys.filter(key => pending.has(key)).length;
-      setMessage([
-        keys.length ? text(
-          `جُهّز دوام ${keys.length} يوم عمل حسب بطاقات العمال وراحة الأسبوع الجديد. راجع المواعيد ثم احفظ المسودة.`,
-          `Prepared ${keys.length} workdays using worker cards and new rest days. Review and save the draft.`,
-          `کارکنوں کے کارڈ اور نئی چھٹی کے مطابق ${keys.length} دن تیار ہیں۔ جائزہ لے کر محفوظ کریں۔`,
-        ) : text("لم تُضف فترات جديدة.", "No new shifts added.", "کوئی نئی شفٹ شامل نہیں ہوئی۔"),
-        shared ? text(
-          `في ${shared} يوم مشترك استُخدمت مواعيد المشرف الآخر السابقة للحساب فقط. يلزم أن يحفظ فتراته أيضًا.`,
-          `For ${shared} shared days the other supervisor's prior hours were used for calculation only. They still need to save their shifts.`,
-          `${shared} مشترکہ دنوں کے لیے دوسرے سپروائزر کے سابقہ اوقات صرف حساب میں شامل ہیں۔ وہ اپنی شفٹیں الگ محفوظ کریں۔`,
-        ) : "",
-      ].filter(Boolean).join(" "));
-      if (issues.length) setError(text("لم تُنسخ الأيام التالية — ", "Skipped days — ", "یہ دن نقل نہیں ہوئے — ") + issues.join(" • "));
+      const scopedCenters = new Set(current.destinations.centers.map(item => item.id));
+      const { changes, ...report } = prepareWeekCopy({
+        current,
+        previous,
+        dates,
+        ownerId,
+        drafts,
+        canCopy: (worker, draft) => {
+          const date = draft.workDate;
+          if (oneDaySupervisorEdit && (!initialWeek || !isInitialDraft(draft, current.temporaryPunchEdit))) return "blocked";
+          if (scheduleEditProblem({
+            role: user?.role ?? "",
+            workDate: date,
+            today,
+            existing: false,
+            initialWeek: initialWeek && draft.expectedPeriods?.length === 0,
+            temporaryPunchEdit: current.temporaryPunchEdit,
+            reason: "تصحيح إداري",
+          })) return "blocked";
+          if (draft.intervals.some(interval =>
+            !scopedCenters.has(interval.costCenterId ?? worker.costCenterId ?? 0))) return "destination";
+          return undefined;
+        },
+      });
+      setDrafts(current => ({ ...changes, ...current }));
+      setCopyReport(report);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -699,6 +718,25 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     }
   };
 
+  const copiedWorkers = copyReport?.workers.filter(item => item.copiedDays > 0).length ?? 0;
+  const copiedDays = copyReport?.workers.reduce((total, item) => total + item.copiedDays, 0) ?? 0;
+  const copyIssues = copyReport?.workers.filter(item => item.issues.size) ?? [];
+  const copyReasons: Record<CopyIssue, string> = {
+    card: text("ساعات البطاقة غير محددة", "Missing card hours", "کارڈ کے اوقات درج نہیں"),
+    duration: text("الساعات المتبقية لا تكفي للفترة الأخيرة", "Insufficient hours for last shift", "آخری شفٹ کے لیے وقت ناکافی ہے"),
+    boundary: text("النهاية تتجاوز 04:30", "End exceeds 04:30", "اختتام 04:30 سے آگے ہے"),
+    overlap: text("تداخل الفترات", "Overlapping shifts", "شفٹوں میں ٹکراؤ"),
+    break: text("راجع الاستراحة", "Review breaks", "وقفہ چیک کریں"),
+    saved: text("الفترة الأخيرة محفوظة لدى مشرف آخر", "Another supervisor saved the last shift", "آخری شفٹ دوسرے سپروائزر نے محفوظ کی ہے"),
+    blocked: text("اليوم غير متاح للتعديل", "Day unavailable for editing", "اس دن تبدیلی کی اجازت نہیں"),
+    alreadyScheduled: text("أيام مجدولة بالفعل", "Already scheduled days", "پہلے سے طے شدہ دن"),
+    noPreviousShift: text("لا توجد فترة متاحة من الأسبوع السابق", "No eligible shift from last week", "پچھلے ہفتے کی کوئی دستیاب شفٹ نہیں"),
+    calendar: text("راحة أو إجازة", "Rest or approved leave", "آرام یا منظور شدہ چھٹی"),
+    destination: text("جهة العمل خارج النطاق", "Work destination out of scope", "کام کی جگہ دائرہ اختیار سے باہر"),
+    permission: text("تداخل مع استئذان معتمد", "Overlaps approved time off", "منظور شدہ چھٹی سے ٹکراؤ"),
+    inactive: text("العامل غير متاح للجدولة", "Worker unavailable for scheduling", "کارکن شیڈول کے لیے دستیاب نہیں"),
+  };
+
   return (
     <div className="space-y-5" dir={language === "en" ? "ltr" : "rtl"}>
       {lockedDay ? (
@@ -735,7 +773,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
         )
       ) : (
       <>
-      {onReturn && <Button variant="outline" disabled={save.isPending || copying || approve.isPending}
+      {onReturn && <Button variant="outline" disabled={saving || copying || approve.isPending}
         onClick={()=>{
           if (!Object.keys(drafts).length || window.confirm(text("لديك تعديلات لم تُحفظ. هل تريد مغادرة الجدول وفقدها؟","Discard unsaved schedule changes?","غیر محفوظ تبدیلیاں ضائع کریں؟"))) onReturn(weekStart, offset);
         }}>{text("العودة إلى شفتات","Back to shifts","شفٹوں پر واپس")}</Button>}
@@ -798,7 +836,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                   "Previous week",
                   "پچھلا ہفتہ",
                 )}
-                disabled={save.isPending || copying}
+                disabled={saving || copying}
                 onClick={() => changeWeek(addCalendarDays(weekStart, -7))}
               >
                 <ChevronRight className="h-4 w-4" />
@@ -807,14 +845,14 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                 id="roster-week"
                 type="date"
                 value={weekStart}
-                disabled={save.isPending || copying}
+                disabled={saving || copying}
                 onChange={(e) => e.target.value && changeWeek(e.target.value)}
               />
               <Button
                 size="icon"
                 variant="outline"
                 aria-label={text("الأسبوع التالي", "Next week", "اگلا ہفتہ")}
-                disabled={save.isPending || copying}
+                disabled={saving || copying}
                 onClick={() => changeWeek(addCalendarDays(weekStart, 7))}
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -830,7 +868,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
               className="h-9 rounded-md border bg-background px-3 text-sm"
               value={center}
               disabled={
-                Object.keys(drafts).length > 0 || save.isPending || copying
+                Object.keys(drafts).length > 0 || saving || copying
               }
               onChange={(e) => {
                 setCenter(e.target.value);
@@ -857,7 +895,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
               id="roster-search"
               value={search}
               disabled={
-                Object.keys(drafts).length > 0 || save.isPending || copying
+                Object.keys(drafts).length > 0 || saving || copying
               }
               onChange={(e) => setSearch(e.target.value)}
               placeholder={text(
@@ -881,7 +919,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                 className="h-9 rounded-md border bg-background px-3 text-sm"
                 value={supervisorId ?? ""}
                 onChange={(e) => changeOwner(e.target.value)}
-                disabled={save.isPending || copying}
+                disabled={saving || copying}
               >
                 <option value="">
                   {text(
@@ -917,7 +955,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
             size="sm"
             variant="outline"
             disabled={
-              Object.keys(drafts).length > 0 || save.isPending || copying
+              Object.keys(drafts).length > 0 || saving || copying
             }
             onClick={() => {
               setFocusedWorkerId(undefined);
@@ -963,6 +1001,33 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
           className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900"
         >
           {message}
+        </div>
+      )}
+      {copyReport && (
+        <div className="space-y-2 rounded-lg border bg-muted p-3 text-sm">
+          <p role="status">{text(
+            `جُهّز دوام ${copiedWorkers} عامل لعدد ${copiedDays} يوم عمل. عدد العمال دون فترات جديدة ${copyReport.workers.length - copiedWorkers}.`,
+            `Prepared ${copiedDays} workdays for ${copiedWorkers} workers. ${copyReport.workers.length - copiedWorkers} workers have no new shifts.`,
+            `${copiedWorkers} کارکنوں کی شفٹیں تیار ہوئیں۔ ${copyReport.workers.length - copiedWorkers} کارکنوں کے لیے نئی شفٹ نہیں۔`,
+          )}</p>
+          {copyReport.pendingSiblingDays > 0 && <p>{text(
+            `في ${copyReport.pendingSiblingDays} يوم مشترك، استخدم الحساب مواعيد المشرف الآخر السابقة. يحفظ كل مشرف فتراته من حسابه.`,
+            `Used the other supervisor's prior hours for ${copyReport.pendingSiblingDays} shared workdays. Each supervisor saves their own shifts.`,
+            `${copyReport.pendingSiblingDays} مشترکہ دنوں میں دوسرے سپروائزر کے سابقہ اوقات استعمال ہوئے۔ ہر سپروائزر اپنی شفٹیں محفوظ کرے۔`,
+          )}</p>}
+          {copyIssues.length > 0 && <details>
+            <summary className="cursor-pointer font-medium">
+              {text("تفاصيل الأيام التي لم تُنسخ", "Days skipped and reasons", "نقل نہ ہونے والے دن اور وجوہات")}
+            </summary>
+            <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto">
+              {copyIssues.map(({ worker, issues }) => <li key={worker.id}>
+                <span className="font-medium">{worker.name}</span>{" · "}
+                {Array.from(issues, ([reason, days]) =>
+                  days.length ? `${copyReasons[reason]} (${days.length})` : copyReasons[reason]
+                ).join(" · ")}
+              </li>)}
+            </ul>
+          </details>}
         </div>
       )}
       {weekLocked && (
@@ -1364,7 +1429,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
             </p>
             {canApprove && period?.status === "draft" && (
               <Button
-                disabled={approve.isPending || Object.keys(drafts).length > 0}
+                disabled={approve.isPending || saving || copying || Object.keys(drafts).length > 0}
                 onClick={() => approve.mutate({ periodId: period.id })}
               >
                 {text(
@@ -1394,10 +1459,12 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                   onClick={copyLastWeek}
                   disabled={
                     !ownerId ||
+                    !canCreate ||
                     copying ||
-                    save.isPending ||
+                    saving ||
+                    approve.isPending ||
                     weekLocked ||
-                    !visibleWorkers.length ||
+                    !!(period && period.status !== "draft") ||
                     !filtersSettled ||
                     (oneDaySupervisorEdit && !initialOnly)
                   }
@@ -1406,16 +1473,17 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                   {copying
                     ? text("جارٍ النسخ…", "Copying…", "نقل ہو رہا ہے…")
                     : text(
-                        "نسخ فتراتي لعمال الصفحة من الأسبوع السابق",
-                        "Copy my shifts from last week for this page",
-                        "اس صفحے کے کارکنوں کے لیے پچھلے ہفتے کی میری شفٹیں نقل کریں",
+                        "نسخ الأسبوع السابق لجميع عمال المشرف",
+                        "Copy last week for all the supervisor's workers",
+                        "سپروائزر کے تمام کارکنوں کے لیے پچھلا ہفتہ نقل کریں",
                       )}
                 </Button>
                 <Button
                   variant="outline"
-                  disabled={!Object.keys(drafts).length || save.isPending}
+                  disabled={!Object.keys(drafts).length || saving || copying}
                   onClick={() => {
                     setDrafts({});
+                    setCopyReport(undefined);
                     setCorrectionReason("");
                     setMessage("");
                     setError("");
@@ -1430,23 +1498,16 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                 <Button
                   disabled={
                     !Object.keys(drafts).length ||
-                    save.isPending ||
+                    saving ||
+                    copying ||
                     !ownerId ||
                     weekLocked ||
                     (needsCorrectionReason &&
                       correctionReason.trim().length < 3)
                   }
-                  onClick={() =>
-                    save.mutate({
-                      weekStart,
-                      supervisorId: ownerId,
-                      initialWeek: initialOnly || undefined,
-                      changes: Object.values(drafts),
-                      reason: correctionReason.trim() || undefined,
-                    })
-                  }
+                  onClick={() => void saveAllDrafts()}
                 >
-                  {save.isPending ? (
+                  {saving ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <Save className="h-4 w-4" />
@@ -1515,8 +1576,8 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                 variant="outline"
                 disabled={
                   !offset ||
-                  !!Object.keys(drafts).length ||
-                  save.isPending ||
+                  !canBrowseDrafts ||
+                  saving ||
                   copying
                 }
                 onClick={() => {
@@ -1531,8 +1592,8 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                 variant="outline"
                 disabled={
                   offset + PAGE_SIZE >= data.totalWorkers ||
-                  !!Object.keys(drafts).length ||
-                  save.isPending ||
+                  !canBrowseDrafts ||
+                  saving ||
                   copying
                 }
                 onClick={() => {
@@ -1545,7 +1606,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
               </Button>
             </div>
           </div>
-          {!!Object.keys(drafts).length && (
+          {!!Object.keys(drafts).length && !canBrowseDrafts && (
             <p className="text-xs text-amber-800">
               {text(
                 "احفظ تعديلات الصفحة أو تراجع عنها قبل البحث أو تغيير المركز أو الصفحة.",
@@ -1691,7 +1752,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                       temporaryPunchEdit={data?.temporaryPunchEdit}
                       today={today}
                       weekLocked={weekLocked}
-                      savePending={save.isPending}
+                      savePending={saving}
                       rowIndex={virtual.startIndex + rowIndex + 2}
                       onSelect={selectWorker}
                       onEdit={editCell}

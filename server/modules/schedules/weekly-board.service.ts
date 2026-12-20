@@ -340,6 +340,8 @@ async function persistWeeklyCells(
     const key = `${cell.workerId}:${cell.workDate}`;
     if (seen.has(key)) fail("يوم العامل مكرر في طلب الحفظ");
     seen.add(key);
+    if (cell.copiedWeek && !cell.copiedDuty)
+      fail("حدّث صفحة الجدول وأعد النسخ لتطبيق ساعات بطاقة العامل.", "CONFLICT");
     if (cell.intervals.length > 6) fail("الحد الأقصى ست فترات للعامل في اليوم");
     for (const interval of cell.intervals) {
       try {
