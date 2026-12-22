@@ -12,6 +12,7 @@ export interface ShiftAttendanceView {
   lateMinutes: number | null;
   excludedMakeupMinutes?: number;
   earlyMinutes: number | null;
+  closureMinutes?: number;
   extraMinutes: number | null;
   /** Machine-readable issues; they never imply an approved absence or attendance decision. */
   issues: string[];
@@ -72,6 +73,7 @@ export interface ShiftPeriodView {
 }
 
 export interface ShiftDayView {
+  inactive?: boolean;
   date: string;
   kind: "work" | "weekly_rest" | "leave" | "holiday" | "unplanned";
   label: string | null;

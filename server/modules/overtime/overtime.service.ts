@@ -1,3 +1,4 @@
+import { outsideStop, visibleDuring } from "../workers/inactivity";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, inArray, ne, or } from "drizzle-orm";
 import {
@@ -378,6 +379,7 @@ export async function listOvertime(
       .where(
         and(
           calendarOnOrAfter(overtimes.overtimeDate, date(input.fromDate)),
+          outsideStop(overtimes.workerId,overtimes.overtimeDate),
           calendarOnOrBefore(overtimes.overtimeDate, date(input.toDate)),
           supervisorOnWorkDate(actor, overtimes.workerId, overtimes.overtimeDate),
           ids ? inArray(overtimes.workerId, ids) : undefined,
@@ -397,6 +399,7 @@ export async function listOvertime(
       .where(
         and(
           calendarOnOrAfter(attendance.attendanceDate, date(input.fromDate)),
+          outsideStop(attendance.workerId,attendance.attendanceDate),
           calendarOnOrBefore(attendance.attendanceDate, date(input.toDate)),
           supervisorOnWorkDate(actor, attendance.workerId, attendance.attendanceDate),
           ids ? inArray(attendance.workerId, ids) : undefined,
@@ -420,6 +423,7 @@ export async function listOvertime(
       .where(
         and(
           calendarOnOrAfter(shiftAssignments.workDate, date(input.fromDate)),
+          outsideStop(shiftAssignments.workerId,shiftAssignments.workDate),
           calendarOnOrBefore(shiftAssignments.workDate, date(input.toDate)),
           supervisorOnWorkDate(actor, shiftAssignments.workerId, shiftAssignments.workDate),
           inArray(shiftAssignments.status, [...active]),
@@ -572,7 +576,7 @@ export async function listOvertime(
   const branchKeys=localCenters.flatMap(c=>[String(c.id),c.code,c.nameAr,c.nameEn].filter((s):s is string=>!!s));
   const members=branchKeys.length?await db.select({id:workers.id,name:workers.nameAr,branch:workerScheduleSettings.branch}).from(workerScheduleSettings)
     .innerJoin(workers,eq(workers.id,workerScheduleSettings.workerId))
-    .where(and(inArray(workerScheduleSettings.branch,branchKeys),ids?inArray(workers.id,ids):undefined,eq(workers.isActive,true))):[];
+    .where(and(inArray(workerScheduleSettings.branch,branchKeys),ids?inArray(workers.id,ids):undefined,visibleDuring(input.fromDate,input.toDate))):[];
   const evaluationIds=Array.from(new Set([...members.map(m=>m.id),...assignments.map(x=>x.assignment.workerId)]));
   const weeks=evaluationIds.length?await weeklyEvaluations(evaluationIds,input.fromDate,input.toDate):undefined;
   const evaluations=weeks?.evaluations;
@@ -723,7 +727,7 @@ export async function createOvertime(
     const [assignment] = await tx
       .select()
       .from(shiftAssignments)
-      .where(eq(shiftAssignments.id, input.assignmentId))
+      .where(and(eq(shiftAssignments.id, input.assignmentId),outsideStop(shiftAssignments.workerId,shiftAssignments.workDate)))
       .for("update");
     if (
       !assignment ||
@@ -941,7 +945,7 @@ export async function reviewOvertime(
     const [row] = await tx
       .select()
       .from(overtimes)
-      .where(eq(overtimes.id, input.id))
+      .where(and(eq(overtimes.id, input.id),outsideStop(overtimes.workerId,overtimes.overtimeDate)))
       .for("update");
     if (!row?.assignmentId)
       throw new TRPCError({ code: "NOT_FOUND", message: "الطلب غير موجود" });
@@ -1033,7 +1037,7 @@ export async function decideOvertime(
     const [row] = await tx
       .select()
       .from(overtimes)
-      .where(eq(overtimes.id, input.id))
+      .where(and(eq(overtimes.id, input.id),outsideStop(overtimes.workerId,overtimes.overtimeDate)))
       .for("update");
     if (!row)
       throw new TRPCError({ code: "NOT_FOUND", message: "الطلب غير موجود" });
@@ -1356,7 +1360,7 @@ export async function reopenOvertime(
     const [row] = await tx
       .select()
       .from(overtimes)
-      .where(eq(overtimes.id, input.id))
+      .where(and(eq(overtimes.id, input.id),outsideStop(overtimes.workerId,overtimes.overtimeDate)))
       .for("update");
     if (!row)
       throw new TRPCError({ code: "NOT_FOUND", message: "الطلب غير موجود" });

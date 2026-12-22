@@ -5,6 +5,8 @@ import { addCalendarDays, sundayOf } from "../../../shared/weekly-schedule";
 import { operationalDate } from "../../../shared/operational-day";
 import { scopeFor, assertDay } from "./operations.service";
 import { dayWorkers } from "./operations.repository";
+import { readStops, isStopped } from "../workers/inactivity";
+import { getDb } from "../../shared/db";
 import { TRPCError } from "@trpc/server";
 import { hasPermission } from "../../shared/rbac";
 import { listOvertime } from "../overtime/overtime.service";
@@ -57,7 +59,7 @@ export async function timeReport(viewer:Parameters<typeof scopeFor>[0], date:str
       first:row.first,last:row.last,
       observedLate:complete?row.observedLate:null,late:complete?row.late:null,
       excluded:complete?row.excludedMakeup:null,extra:complete?row.extra:null,
-      approved:approvedMinutes,pending:!complete,weekly:row.weekly,
+      approved:approvedMinutes,closure:complete?row.closure:null,pending:!complete,weekly:row.weekly,
     }];
   });
   return {from:report.from,to:report.to,source:report.source,rows};
@@ -78,8 +80,10 @@ export async function attendanceReport(
     else ids.forEach((id) => union.add(id));
     scopes.set(d, ids === undefined ? undefined : new Set(ids));
   }
-  const people = await dayWorkers(unrestricted ? undefined : [...union]);
+  const people = await dayWorkers(unrestricted ? undefined : [...union],from,to);
   const ids = people.map(p=>p.id);
+  const db=await getDb();
+  const stops=db ? await readStops(db,ids,from,to) : new Map();
   const {source, data} = await reportEvidence(ids, from, to, live);
   if (source === "partial") return {from,to,source,rows:[]};
   return {
@@ -90,7 +94,7 @@ export async function attendanceReport(
       .reverse()
       .flatMap(([date, allowed]) =>
         people
-          .filter((p) => !allowed || allowed.has(p.id))
+          .filter((p) => (!allowed || allowed.has(p.id)) && !isStopped(stops.get(p.id),date))
           .map(({ id, name, employeeId, department }) => ({
             id,
             name,

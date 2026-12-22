@@ -1,3 +1,4 @@
+import { isDepartureChoice, type DepartureChoice } from "../../../shared/departure-authorization";
 import { randomUUID } from "node:crypto";
 import { makeupByReview, type makeupEvidence } from "./late-makeup";
 import { ATTENDANCE_READ, hasPermission } from "../../shared/rbac";
@@ -87,7 +88,7 @@ export async function listPolicyReviews(actor: PolicyActor, input: { fromDate: s
 }
 export type PolicyReviewItem = typeof workPolicyReviews.$inferSelect & { name: string; nameEn?: string | null; nameUr?: string | null; employeeId: string; makeup: ReturnType<typeof makeupEvidence> };
 
-export async function explainPolicyReview(actor: PolicyActor, input: { id: string; reason: string; attendanceClaim?: "present" | "absent"; departureAuthorization?: "authorized" | "unauthorized" }) {
+export async function explainPolicyReview(actor: PolicyActor, input: { id: string; reason?: string; attendanceClaim?: "present" | "absent"; departureAuthorization?: DepartureChoice }) {
   requirePolicyExplanation(actor);
   const db = await requirePolicyDb();
   const [snapshot] = await db.select().from(workPolicyReviews).where(eq(workPolicyReviews.id, input.id));
@@ -98,13 +99,19 @@ export async function explainPolicyReview(actor: PolicyActor, input: { id: strin
     if (!assignment || assignment.supervisorId !== actor.id) throw new TRPCError({ code: "FORBIDDEN", message: "تفسير حالة الوردية لمشرفها المسؤول فقط" });
   }
   if (snapshot.kind === "possible_absence" && !input.attendanceClaim) throw new TRPCError({ code: "BAD_REQUEST", message: "حدد إفادة المشرف: حاضر أو غائب لم يحضر" });
-  if (snapshot.kind === "early" && !input.departureAuthorization) throw new TRPCError({ code: "BAD_REQUEST", message: "حدد تصنيف الخروج المبكر: بإذن أو بدون إذن" });
+  if (snapshot.kind === "early" && !isDepartureChoice(input.departureAuthorization))
+    throw new TRPCError({ code: "BAD_REQUEST", message: "حدد تصنيف الخروج المبكر" });
+  if (input.departureAuthorization === "early_closure" && snapshot.kind !== "early")
+    throw new TRPCError({ code: "BAD_REQUEST", message: "الإغلاق المبكر متاح لحالات الخروج المبكر فقط" });
+  const explanation = input.departureAuthorization === "early_closure" ? null : (input.reason ?? "").trim();
+  if (explanation !== null && (explanation.length < 3 || explanation.length > 2000))
+    throw new TRPCError({ code: "BAD_REQUEST", message: "اكتب سببًا أو تفسيرًا واضحًا" });
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(workPolicyReviews).where(eq(workPolicyReviews.id, input.id)).for("update");
-    if (!row || row.status !== "awaiting_explanation") throw new TRPCError({ code: "CONFLICT", message: "تمت معالجة الحالة أو إرسال تفسيرها؛ حدّث القائمة" });
-    const next = { status: "awaiting_hr", explanation: input.reason.trim(), attendanceClaim: row.kind === "possible_absence" ? input.attendanceClaim! : null, departureAuthorization: row.kind === "early" ? input.departureAuthorization! : null, explainedBy: actor.id, explainedAt: new Date(), updatedAt: new Date() };
+    if (!row || row.kind !== snapshot.kind || row.status !== "awaiting_explanation") throw new TRPCError({ code: "CONFLICT", message: "تمت معالجة الحالة أو إرسال تفسيرها؛ حدّث القائمة" });
+    const next = { status: "awaiting_hr", explanation, attendanceClaim: row.kind === "possible_absence" ? input.attendanceClaim! : null, departureAuthorization: row.kind === "early" ? input.departureAuthorization! : null, explainedBy: actor.id, explainedAt: new Date(), updatedAt: new Date() };
     await tx.update(workPolicyReviews).set(next).where(eq(workPolicyReviews.id, row.id));
-    await tx.insert(workPolicyReviewEvents).values({ id: randomUUID(), reviewId: row.id, actorId: actor.id, action: "explained", beforeSnapshot: { ...row }, afterSnapshot: next, reason: input.reason.trim() });
+    await tx.insert(workPolicyReviewEvents).values({ id: randomUUID(), reviewId: row.id, actorId: actor.id, action: "explained", beforeSnapshot: { ...row }, afterSnapshot: next, reason: explanation });
     return { success: true };
   });
 }

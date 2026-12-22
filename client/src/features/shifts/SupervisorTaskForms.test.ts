@@ -46,7 +46,12 @@ function render(task: unknown, date?: string) {
 it("asks for the correct supervisor evidence for attendance, early departure and break issues", () => {
   const explain = (kind: string) => render({ type: "explain", row: { kind } });
   expect(explain("possible_absence")).toContain("هل حضر العامل؟");
-  expect(explain("early")).toContain("هل استأذن قبل الانصراف؟");
+  const earlyForm = explain("early");
+  expect(earlyForm).toContain("هل استأذن قبل الانصراف؟");
+  expect(earlyForm).toContain('value="authorized">نعم');
+  expect(earlyForm).toContain('value="unauthorized">لا');
+  expect(earlyForm).toContain('value="early_closure">إغلاق مبكر');
+  expect(explain("possible_absence")).not.toContain("early_closure");
   const breakForm = explain("break_excess");
   expect(breakForm).toContain("إفادة المشرف");
   expect(breakForm).not.toContain("<select");

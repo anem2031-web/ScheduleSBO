@@ -1,3 +1,4 @@
+import { readStops, isStopped } from "../workers/inactivity";
 import { weeklyPlan } from "../../../shared/weekly-planning";
 import { readBreakBook } from "../policies/break-plans";
 import { guardStartChanges, readStartEvidence } from "./start-change";
@@ -391,6 +392,9 @@ async function persistWeeklyCells(
       lockedWorkers.some((w) => !w.isActive || w.status !== "active")
     )
       fail("أحد العمال غير موجود أو غير نشط");
+    const stops=await readStops(tx,ids,input.weekStart,addCalendarDays(input.weekStart,6));
+    if(input.changes.some(c=>isStopped(stops.get(c.workerId),c.workDate)))
+      fail("لا يمكن جدولة العامل خلال فترة إيقافه.");
     const [owner] = await tx
       .select()
       .from(users)

@@ -1,4 +1,5 @@
 import { breakSlots } from "../../../shared/paid-breaks";
+import { plannedClosureMinutes } from "../../../shared/early-closure";
 import { z } from "zod";
 import {
   operationalDayBounds,
@@ -47,6 +48,7 @@ const periodSchema = z.object({
   breakMinutes: z.number().int().min(0).max(120).default(0),
   supervisorId: z.number().int().positive().nullable().optional(),
   approvedSchedule: z.boolean().optional(),
+  closureTime: clock.optional(),
   role: z.enum(["morning", "evening"]).optional(),
   regularMinutes: z.number().min(0).max(1440).optional(),
 });
@@ -164,6 +166,7 @@ export type PolicyPeriodResult = ShiftAttendanceView & {
   countedLateMinutes: number;
   excludedMakeupMinutes: number;
   countedEarlyMinutes: number;
+  beforeClosure?: { earlyMinutes:number; countedEarlyMinutes:number };
   countedBreakExcessMinutes: number;
   isTakeoverBackup: boolean;
   takeoverState:
@@ -636,6 +639,25 @@ export function calculatePolicyDay(
     }
     return base;
   });
+  // Keep the recorded pair and the official schedule intact. A departure
+  // before closing still needs review for the time BEFORE the closure.
+  const originalEarly = minutePrecision(periods.reduce((sum,p)=>sum+(p.earlyMinutes??0),0));
+  const originalCounted = countedDifference(originalEarly,rules.earlyGraceMinutes);
+  for (const p of periods) {
+    const plan = ordered.find(row => row.id === p.id)!;
+    if (!plan.closureTime || plan.approvedSchedule === false || p.excluded || !sourceComplete ||
+        matched.unmatchedPunches || input.biometricAvailable === false ||
+        p.isTakeoverBackup || input.restDay || input.fullDayLeave ||
+        p.status !== "completed" || !p.checkInUtc || !p.checkOutUtc ||
+        p.actualMinutes == null || !p.earlyMinutes) continue;
+    const lost = Math.min(p.earlyMinutes, plannedClosureMinutes(plan, plan.closureTime));
+    if (lost > 0) {
+      p.beforeClosure = {earlyMinutes:p.earlyMinutes,countedEarlyMinutes:originalCounted?p.earlyMinutes:0};
+      p.closureMinutes = minutePrecision(lost);
+      p.earlyMinutes = minutePrecision(p.earlyMinutes - lost);
+      trace.push(`الوردية ${p.id} · إغلاق مبكر ${plan.closureTime} · ${p.closureMinutes} دقيقة`);
+    }
+  }
   const observedLateMinutes = minutePrecision(
     periods.reduce((sum, period) => sum + (period.lateMinutes ?? 0), 0),
   );

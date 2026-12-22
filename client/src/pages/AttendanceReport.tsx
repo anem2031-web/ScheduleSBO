@@ -214,6 +214,7 @@ export default function AttendanceReport({
                     labels.late,
                     t("بقاء مستبعد بعد الدوام", "Excluded after shift", "شفٹ کے بعد غیر شمار شدہ وقت"),
                     t("خروج مبكر", "Early exit", "جلد روانگی"),
+                    t("إغلاق مبكر", "Early closure", "جلد بندش"),
                     t("الاستراحة المرصودة", "Observed break", "وقفہ"),
                     t("إضافي محسوب", "Calculated OT", "اضافی"),
                   ].map((h) => (
@@ -245,10 +246,10 @@ export default function AttendanceReport({
                       {x.first ? riyadhTime(x.first) : "—"}
                     </td>
                     <td className="p-3">{x.last ? riyadhTime(x.last) : "—"}</td>
-                    {[x.minutes, x.includingPaidBreaks, x.displayLate, x.excludedMakeup, x.early, x.breaks, x.extra].map(
+                    {[x.minutes, x.includingPaidBreaks, x.displayLate, x.excludedMakeup, x.early, x.pendingEvidence?null:x.closure, x.breaks, x.extra].map(
                       (m, i) => (
                         <td className="p-3 text-start" key={i}>
-                          <bdi>{i===6 && x.weekly ? t("أسبوعي","Weekly","ہفتہ وار") : duration(m)}</bdi>
+                          <bdi>{i===7 && x.weekly ? t("أسبوعي","Weekly","ہفتہ وار") : duration(m)}</bdi>
                           {i === 2 && x.provisionalLate && <small className="block">{t("مبدئي", "Provisional", "ابتدائی")}</small>}
                         </td>
                       ),

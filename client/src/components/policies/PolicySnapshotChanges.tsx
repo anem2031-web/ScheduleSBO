@@ -1,6 +1,6 @@
 import type { Language } from "@/lib/i18n";
 import { formatDateTime, normalizeDigits } from "@shared/display-format";
-import { pickCopy, reviewStatusLabel } from "./policy-ui";
+import { departureLabels, pickCopy, reviewStatusLabel } from "./policy-ui";
 import {
   policySnapshotChanges,
   type SnapshotRow,
@@ -10,8 +10,7 @@ import {
 const states: Record<string, readonly [string, string, string]> = {
   present: ["حاضر", "Present", "حاضر"],
   absent: ["غائب — لم يحضر", "Absent — did not attend", "غائب — حاضر نہیں ہوا"],
-  authorized: ["بإذن", "Authorized", "اجازت کے ساتھ"],
-  unauthorized: ["بدون إذن", "Unauthorized", "بلا اجازت"],
+  ...departureLabels,
   unclassified: [
     "لم يصنّف بعد",
     "Not classified yet",

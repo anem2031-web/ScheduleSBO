@@ -48,6 +48,7 @@ export type WorkerActions = {
   openWorker: (worker: ShiftsWorkerView) => void;
 };
 export type RosterActions = WorkerActions & {
+  closures?: ReturnType<typeof import("./EarlyClosure").useClosures>;
   editWorkerId: number | null;
   quick?: ReturnType<typeof useShiftDrag> & {
     access: ShiftAccess;
@@ -330,6 +331,7 @@ export function ShiftCell({
     worker.days
       .find((d) => d.date === drag.sourceDate)
       ?.periods.find((p) => p.id === drag.periodId);
+  if(day.inactive)return <div className="sv-cell text-muted-foreground">{language==="ar"?"غير نشط":language==="en"?"Inactive":"غیر فعال"}</div>;
   const protectedDay =
     (drag?.mode === "fill" && day.kind === "weekly_rest") ||
     (swapping && (day.date <= today || drag.sourceDate <= today ||
@@ -422,6 +424,11 @@ export function ShiftCell({
           period.endTime.slice(0, 5),
         );
         const observed = period.attendance;
+        const estimate = !displayState && !observed.isTakeoverBackup && !observed.excluded &&
+          !observed.checkOutUtc && !day.recordedDayStates?.length &&
+          (day.date > today || (day.date === today && ["scheduled","active"].includes(observed.status)))
+          ? actions.closures?.planned(day.date,period) : 0;
+        const closed = observed.closureMinutes ?? estimate ?? 0;
         const destination = [period.costCenter, place]
           .filter(Boolean)
           .join(" · ");
@@ -455,6 +462,10 @@ export function ShiftCell({
                 </small>
               )
             )}
+            {closed > 0 && <small className="sv-closure-minutes">
+              {t("إغلاق مبكر","Early closure","جلد بندش")} · {Number(closed.toFixed(2))} {t("د","min","منٹ")}
+              {!observed.closureMinutes && t(" متوقع"," est."," متوقع")}
+            </small>}
             {detailed && destination && (
               <small className="sv-destination">{destination}</small>
             )}
@@ -705,7 +716,9 @@ export function ShiftRoster({
   );
   return (
     <>
-      {daily && <div className="sv-dates">{dates.map(dayButton)}</div>}
+      {actions.closures?.notice}
+      {actions.closures?.editor}
+      {daily && <div className="sv-dates">{dates.map(d=><div key={d}>{dayButton(d)}{actions.closures?.dayButton(d)}</div>)}</div>}
       {!workers.length ? (
         <p className="sv-empty">
           {t(
@@ -793,6 +806,7 @@ export function ShiftRoster({
                 {dates.map((d) => (
                   <th key={d} data-selected={d === selected}>
                     {dayButton(d)}
+                    {actions.closures?.dayButton(d)}
                   </th>
                 ))}
               </tr>

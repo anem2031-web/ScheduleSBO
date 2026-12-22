@@ -103,7 +103,7 @@ describe("daily operational scope", () => {
       "2026-10-18",
     );
     expect(repo.supervisorWorkerIds).toHaveBeenCalledWith(44, "2026-10-18");
-    expect(repo.dayWorkers).toHaveBeenCalledWith([]);
+    expect(repo.dayWorkers).toHaveBeenCalledWith([], "2026-10-18");
     expect(repo.dayAttendance).toHaveBeenCalledWith("2026-10-18", []);
     expect(repo.dayAssignments).toHaveBeenCalledWith("2026-10-18", []);
     expect(repo.dayCalendar).toHaveBeenCalledWith("2026-10-18", []);

@@ -128,6 +128,19 @@ export const branches = mysqlTable(
 export type Branch = typeof branches.$inferSelect;
 export type InsertBranch = typeof branches.$inferInsert;
 
+// A cancelled closure retains its revision so stale edits cannot restore it.
+export const centerEarlyClosures = mysqlTable("center_early_closures", {
+  id: int("id").autoincrement().primaryKey(),
+  workDate: date("work_date", { mode: "string" }).notNull(),
+  centerId: int("center_id").notNull(),
+  closureTime: time("closure_time"),
+  revision: int("revision").notNull().default(1),
+  updatedBy: int("updated_by").notNull(),
+  updatedAt: datetime("updated_at", { fsp: 6 }).default(sql`CURRENT_TIMESTAMP(6)`).notNull(),
+}, t => ({
+  uniqueDate: uniqueIndex("uq_closure_date_center").on(t.workDate, t.centerId),
+}));
+
 /** موقع عمل داخل فرع أو مشترك بين عدة فروع (مثل: مطبخ رئيسي) */
 export const locations = mysqlTable(
   "locations",
@@ -315,6 +328,17 @@ export const workers = mysqlTable(
 
 export type Worker = typeof workers.$inferSelect;
 export type InsertWorker = typeof workers.$inferInsert;
+
+export const workerInactivity = mysqlTable("worker_inactivity", {
+  id: int("id").autoincrement().primaryKey(),
+  workerId: int("worker_id").notNull().references(() => workers.id),
+  stoppedOn: date("stopped_on", {mode:"string"}).notNull(),
+  resumedOn: date("resumed_on", {mode:"string"}),
+  stoppedBy: int("stopped_by").notNull(),
+  resumedBy: int("resumed_by"),
+  reason: varchar("reason", {length:1000}).notNull(),
+  createdAt: datetime("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+}, t => ({ byDate: index("idx_inactivity_worker_dates").on(t.workerId,t.stoppedOn,t.resumedOn) }));
 
 export const shiftPunchSync = mysqlTable("shift_punch_sync", {
   streamId: char("stream_id", { length: 36 }).primaryKey(),

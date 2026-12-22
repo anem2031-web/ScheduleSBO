@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { closureWeek, previewClosure, saveClosure } from "./early-closure";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure, router } from "../../_core/trpc";
 import { isCalendarDate, sundayOf } from "../../../shared/weekly-schedule";
@@ -26,7 +27,19 @@ export const shiftsBoardInput = z
     limit: z.number().int().min(1).max(100).optional(),
   })
   .strict();
+const closureInput = z.object({
+  centerId: z.number().int().positive(),
+  date: z.string().refine(isCalendarDate),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+  revision: z.number().int().nonnegative(),
+}).strict();
 export const shiftsRouter = router({
+  closureWeek: protectedProcedure.input(shiftsBoardInput.pick({ weekStart: true }))
+    .query(({ctx,input}) => closureWeek(ctx.user,input.weekStart)),
+  previewClosure: protectedProcedure.input(closureInput)
+    .query(({ctx,input}) => previewClosure(ctx.user,input)),
+  saveClosure: protectedProcedure.input(closureInput.extend({fingerprint:z.string().length(64)}))
+    .mutation(({ctx,input}) => saveClosure(ctx.user,input)),
   changes: protectedProcedure
     .input(
       z

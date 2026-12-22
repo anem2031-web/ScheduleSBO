@@ -1,5 +1,17 @@
 import { operationalClockMinutes } from "@shared/operational-day";
 import type { Language } from "@/lib/i18n";
+import { isDepartureChoice } from "@shared/departure-authorization";
+
+export const departureLabels = {
+  authorized: ["بإذن", "Authorized", "اجازت کے ساتھ"],
+  unauthorized: ["بدون إذن", "Unauthorized", "بلا اجازت"],
+  early_closure: ["إغلاق مبكر", "Early closure", "وقت سے پہلے بندش"],
+} as const;
+
+export function departureLabel(value: string, language: Language) {
+  return pickCopy(language, isDepartureChoice(value) ? departureLabels[value] :
+    ["بانتظار التصنيف", "Awaiting classification", "درجہ بندی کا انتظار"]);
+}
 
 export type PolicyRuleField =
   | "breakMinutes"

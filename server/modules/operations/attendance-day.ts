@@ -89,6 +89,7 @@ export function describeDay(day?: PolicyDayEvaluation) {
     excludedMakeup: r?.actualMinutes == null ? null :
       r.periods.reduce((sum, p) => sum + (p.excludedMakeupMinutes ?? 0), 0),
     early: r?.earlyMinutes ?? 0,
+    closure: r?.periods.reduce((sum,p)=>sum+(p.closureMinutes??0),0) ?? 0,
     weekly,
     extra: weekly ? null : r?.overtimeMinutes ?? 0,
     breaks: r?.periods.reduce((s, p) => s + p.observedBreakMinutes, 0) ?? 0,

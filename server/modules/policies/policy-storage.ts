@@ -1,3 +1,4 @@
+import { visibleDuring } from "../workers/inactivity";
 import { compensationDates, overtimeHistory, policyForWeek } from "./worker-overtime";
 import type { WorkerOvertimePolicy } from "../../../shared/worker-duty";
 import { createHash, randomUUID } from "node:crypto";
@@ -247,6 +248,14 @@ export async function recordWorkerHoursChange(input: { workerId: number; previou
 
 export type EvaluationIssue = { code: string; kind: PolicyReviewKind; minutes: number; note: string; periodId?: number };
 export function reviewEvidenceHash(issues: EvaluationIssue[], policyVersionId: number, evidence: unknown) {
+  // Closure attribution must not reopen a settled late arrival or break.
+  function originalPeriod(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(originalPeriod);
+    if (!value || typeof value !== "object" || !("closureMinutes" in value)) return value;
+    const { closureMinutes: _minutes, beforeClosure, ...raw } = value as Record<string,unknown>;
+    return beforeClosure && typeof beforeClosure === "object" ? {...raw,...beforeClosure} : value;
+  }
+  if (!issues.some(i=>i.kind==="early")) evidence=originalPeriod(evidence);
   // Preserve existing decisions when only the new break display fields changed.
   function stablePeriod(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(stablePeriod);
@@ -271,8 +280,8 @@ export type EvaluationRecordInput = {
 /** Persists immutable evidence/results. Actions are queued; this method never performs them. */
 export async function recordEvaluation(input: EvaluationRecordInput, client?: PolicyClient) {
   const save = async (tx: PolicyClient) => {
-    const [worker] = await tx.select({ id: workers.id }).from(workers).where(eq(workers.id, input.workerId)).for("update");
-    if (!worker) throw new TRPCError({ code: "NOT_FOUND", message: "العامل غير موجود" });
+    const [worker] = await tx.select({ id: workers.id }).from(workers).where(and(eq(workers.id, input.workerId),visibleDuring(input.workDate))).for("update");
+    if (!worker) return { stale:true, changed:false, evaluationId:null, contentHash:"", reviewCount:0 };
     const stableInput = { ...input.input }; delete stableInput.now;
     const contentHash = policyContentHash({ input: stableInput, result: input.result });
     // Deduplicate consecutive observations only. A -> B -> A is a new immutable

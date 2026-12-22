@@ -25,7 +25,7 @@ vi.mock("../../shared/db", () => ({
         rows = mocks.tables[getTableName(table)] ?? [];
         return query;
       };
-      for (const method of ["where", "innerJoin", "orderBy", "limit"])
+      for (const method of ["where", "innerJoin", "leftJoin", "orderBy", "limit"])
         query[method] = () => query;
       return query;
     },
@@ -139,6 +139,16 @@ beforeEach(() => {
 });
 
 describe("Policy read-model integration preserves evidence, decisions and effective dates", () => {
+  it("uses the assigned center at checkout and recalculates when the closure is removed", async () => {
+    mocks.tables.shift_assignments = [{...period(1,day,"07:00","17:00",570),status:"confirmed",costCenterId:4}];
+    const read = async () => (await evaluateWorkersForRange([12],day,day,closed())).get(12)!.get(day)!.result;
+    mocks.tables.center_early_closures = [{workDate:day,centerId:5,closureTime:"16:30:00"}];
+    expect((await read()).earlyMinutes).toBe(30);
+    mocks.tables.center_early_closures[0].centerId=4;
+    expect((await read()).periods[0]).toMatchObject({closureMinutes:30,earlyMinutes:0});
+    mocks.tables.center_early_closures[0].closureTime=null;
+    expect((await read()).earlyMinutes).toBe(30);
+  });
   it("proposes work only after approval and a complete linked scan, and removes it on a late break pair", async () => {
     mocks.tables.shift_assignments = [period(1,day,"07:00","16:30",540)];
     mocks.evidence.items = morningPunches().filter(p => p.eventType.startsWith("check_"));

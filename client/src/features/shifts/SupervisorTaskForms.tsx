@@ -8,7 +8,8 @@ import {
   dayLabel,
   type OvertimeRow,
 } from "@/components/overtime/overtime-model";
-import { approveAndForwardLabel } from "@/components/policies/policy-ui";
+import { approveAndForwardLabel, departureLabel } from "@/components/policies/policy-ui";
+import { isDepartureChoice } from "@shared/departure-authorization";
 import { RestEvidenceNotice } from "@/components/policies/RestEvidenceNotice";
 import { useLanguage } from "@/lib/i18n";
 import { trpc } from "@/lib/trpc";
@@ -40,10 +41,12 @@ function ExplanationForm({
   const explain = trpc.policies.explain.useMutation({ onSuccess: saved });
   const claim = row.kind === "possible_absence";
   const early = row.kind === "early";
+  const closure = early && answer === "early_closure";
   const disabled =
     explain.isPending ||
-    reason.trim().length < 3 ||
-    ((early || claim) && !answer);
+    (!closure && reason.trim().length < 3) ||
+    (early && !isDepartureChoice(answer)) ||
+    (claim && answer !== "present" && answer !== "absent");
   return (
     <div className="space-y-3">
       <p>{row.note}</p>
@@ -89,18 +92,15 @@ function ExplanationForm({
             if (!disabled)
               explain.mutate({
                 id: row.id,
-                reason: reason.trim(),
+                reason: closure ? undefined : reason.trim(),
                 ...(claim
                   ? {
                       attendanceClaim:
                         answer === "present" ? "present" : "absent",
                     }
                   : {}),
-                ...(early
-                  ? {
-                      departureAuthorization:
-                        answer === "authorized" ? "authorized" : "unauthorized",
-                    }
+                ...(early && isDepartureChoice(answer)
+                  ? { departureAuthorization: answer }
                   : {}),
               });
           }}
@@ -131,21 +131,28 @@ function ExplanationForm({
                 <option value={claim ? "absent" : "unauthorized"}>
                   {t("لا", "No", "نہیں")}
                 </option>
+                {early && (
+                  <option value="early_closure">
+                    {departureLabel("early_closure", language)}
+                  </option>
+                )}
               </select>
             </label>
           )}
-          <label>
-            {t("إفادة المشرف", "Supervisor explanation", "سپروائزر کی وضاحت")}
-            <textarea
-              disabled={explain.isPending}
-              required
-              minLength={3}
-              maxLength={2000}
-              rows={3}
-              value={reason}
-              onChange={(event) => setReason(event.currentTarget.value)}
-            />
-          </label>
+          {!closure && (
+            <label>
+              {t("إفادة المشرف", "Supervisor explanation", "سپروائزر کی وضاحت")}
+              <textarea
+                disabled={explain.isPending}
+                required
+                minLength={3}
+                maxLength={2000}
+                rows={3}
+                value={reason}
+                onChange={(event) => setReason(event.currentTarget.value)}
+              />
+            </label>
+          )}
           {explain.error && <p role="alert">{explain.error.message}</p>}
           <button type="submit" disabled={disabled}>
             {t(

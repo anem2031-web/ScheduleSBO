@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { visibleDuring } from "../workers/inactivity";
 import { workers } from "../../../drizzle/schema";
 import { operationalDate } from "../../../shared/operational-day";
 import { addCalendarDays } from "../../../shared/weekly-schedule";
@@ -18,7 +18,7 @@ export async function runPolicyCycle(){
     const db=await getDb();if(!db)return;
     try { await scanLatePunches(db,today); }
     catch(error){console.warn("[Policy Center] Late punch scan will resume next cycle",error instanceof Error?error.name:"unknown");}
-    const people=await db.select({id:workers.id}).from(workers).where(eq(workers.isActive,true));
+    const people=await db.select({id:workers.id}).from(workers).where(visibleDuring(from,today));
     for(let offset=0;offset<people.length;offset+=40){
       const evaluations=await evaluateWorkersForRange(people.slice(offset,offset+40).map(row=>row.id),from,today);
       for (const [workerId,days] of evaluations) for (const [workDate,evaluation] of days) {

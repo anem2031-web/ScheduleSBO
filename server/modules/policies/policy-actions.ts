@@ -148,6 +148,16 @@ export async function dispatchPolicyActions(limit=40){
   for(const candidate of candidates){
     if(candidate.action==="refresh_worker_balances" && ++refreshCount>6)continue;
     const claimed=await db.transaction(async tx=>{
+      if(candidate.action==="notify_supervisor" || candidate.action==="notify_shift_correction"){
+        const {visibleDuring}=await import("../workers/inactivity");
+        const [person]=await tx.select({id:workers.id}).from(workers)
+          .where(and(eq(workers.id,candidate.workerId),visibleDuring(candidate.workDate))).for("update");
+        if(!person){
+          await tx.update(workPolicyOutbox).set({status:"completed",completedAt:new Date(),lastError:"STALE: العامل غير نشط في تاريخ الإشعار"})
+            .where(and(eq(workPolicyOutbox.id,candidate.id),eq(workPolicyOutbox.status,"pending")));
+          return false;
+        }
+      }
       const [row]=await tx.select().from(workPolicyOutbox).where(eq(workPolicyOutbox.id,candidate.id)).for("update");
       if(row?.status!=="pending")return false;
       await tx.update(workPolicyOutbox).set({status:"processing",claimedAt:new Date(),attempts:row.attempts+1}).where(eq(workPolicyOutbox.id,row.id));return true;

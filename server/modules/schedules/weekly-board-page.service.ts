@@ -1,4 +1,5 @@
 import { weeklyPlan } from "../../../shared/weekly-planning";
+import { visibleDuring, readStops, isStopped } from "../workers/inactivity";
 import { readBreakBook } from "../policies/break-plans";
 import { TRPCError } from "@trpc/server";
 import {
@@ -168,8 +169,7 @@ export function weeklyWorkerScopeCondition(
 ) {
   // Workers on leave stay visible so their V day counters can be followed across weeks.
   const clauses: SQL[] = [
-    eq(workers.isActive, true),
-    inArray(workers.status, ["active", "on_leave"]),
+    visibleDuring(weekStart,weekEnd),
   ];
   if (actor.role !== "admin" && actor.accessScope != null) {
     const allowed = centers
@@ -551,6 +551,7 @@ async function loadWeeklyBoard(
         ),
     ]);
   const ids = selectedWorkers.map(({ worker }) => worker.id);
+  const stops = await readStops(db,ids,weekStart,weekEnd);
   const policyDates = Array.from({ length: 7 }, (_, index) =>
     addCalendarDays(weekStart, index),
   );
@@ -848,6 +849,7 @@ async function loadWeeklyBoard(
         id: worker.id,
         employeeId: worker.employeeId,
         status: worker.status,
+        ...(stops.has(worker.id) && {inactiveDates:policyDates.filter(day=>isStopped(stops.get(worker.id),day))}),
         name: (plannerLanguage === "en" ? worker.nameEn?.trim() : plannerLanguage === "ur" ? worker.nameUr?.trim() : null) || worker.nameAr,
         ...(operational
           ? { nameEn: worker.nameEn, nameUr: worker.nameUr, rosterSupervisor: leadsTeam === 1 }
@@ -919,6 +921,7 @@ async function loadWeeklyBoard(
       };
     }),
     assignments: assignments
+      .filter(a=>!isStopped(stops.get(a.workerId),dateString(a.workDate)))
       .map((assignment) => {
         return {
           ...assignment,

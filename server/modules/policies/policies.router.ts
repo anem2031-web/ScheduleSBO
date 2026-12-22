@@ -13,6 +13,7 @@ import * as service from "./policies.service";
 import { previewWorkerPolicy } from "./policy-preview";
 import { policyRestRouter } from "./policy-rest";
 import { listPolicyDepartures } from "./policy-departures";
+import { departureChoices } from "../../../shared/departure-authorization";
 import { listWorkerPolicyHistory } from "./policy-worker-history";
 
 const day = z.string().refine(isCalendarDate, "اختر تاريخًا صحيحًا");
@@ -45,7 +46,12 @@ export const policiesRouter = router({
   workerHistory: protectedProcedure.input(z.object({workerId:z.number().int().positive(),fromDate:day,toDate:day}).refine(input=>input.toDate>=input.fromDate&&input.toDate<=addCalendarDays(input.fromDate,366),"اختر مدة صحيحة لا تزيد على سنة")).query(({ctx,input})=>listWorkerPolicyHistory(ctx.user,input)),
   reviews: protectedProcedure.input(range).query(({ ctx, input }) => service.listPolicyReviews(ctx.user, input)),
   departures: protectedProcedure.input(range).query(({ ctx, input }) => listPolicyDepartures(ctx.user, input)),
-  explain: protectedProcedure.input(z.object({ id: z.string().uuid(), reason, attendanceClaim: z.enum(["present", "absent"]).optional(), departureAuthorization: z.enum(["authorized", "unauthorized"]).optional() })).mutation(({ ctx, input }) => safe(() => service.explainPolicyReview(ctx.user, input))),
+  explain: protectedProcedure.input(z.object({
+    id: z.string().uuid(),
+    reason: z.string().trim().max(2000).optional(),
+    attendanceClaim: z.enum(["present", "absent"]).optional(),
+    departureAuthorization: z.enum(departureChoices).optional(),
+  })).mutation(({ ctx, input }) => safe(() => service.explainPolicyReview(ctx.user, input))),
   resolve: protectedProcedure.input(z.object({ id: z.string().uuid(), decision: z.enum(["confirmed", "excused", "unauthorized_absence", "corrected", "refer_overtime", "refer_salary"]), reason, issueHash: z.string().length(64).optional(), checkInTime: z.string().datetime({ offset: true }).optional(), checkOutTime: z.string().datetime({ offset: true }).optional() })).mutation(({ ctx, input }) => safe(() => service.resolvePolicyReview(ctx.user, input))),
   history: protectedProcedure.input(z.object({ id: z.string().uuid() })).query(({ ctx, input }) => safe(() => service.policyReviewHistory(ctx.user, input.id))),
 });

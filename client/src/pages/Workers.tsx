@@ -1,4 +1,5 @@
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { operationalDate } from "@shared/operational-day";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { WorkerBatchTools } from "@/components/workers/WorkerBatchTools";
@@ -193,8 +194,13 @@ export default function Workers() {
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [originalStatus,setOriginalStatus]=useState<WorkerStatus>("active");
+  const [stoppedOn,setStoppedOn]=useState("");
+  const [stopReason,setStopReason]=useState("");
 
   const [form, setForm] = useState<WorkerForm>(createEmptyForm);
+  const stopping=!!editingId && (originalStatus==="active" || originalStatus==="on_leave") &&
+    (form.status==="inactive" || form.status==="terminated");
 
   const [pendingEditId, setPendingEditId] = useState<number | null>(() => {
     const query = new URLSearchParams(window.location.search);
@@ -313,6 +319,7 @@ export default function Workers() {
 
   const updateMutation = trpc.workers.update.useMutation({
     onSuccess: async () => {
+      if(originalStatus!==form.status) await utils.invalidate();
       await Promise.all([
         utils.workers.photos.list.reset(),
         utils.workers.list.invalidate(),
@@ -388,6 +395,9 @@ export default function Workers() {
   },[canCreate]);
   const openEdit = (worker: (typeof workers)[number]) => {
     setEditingId(worker.id);
+    setOriginalStatus(worker.status);
+    setStoppedOn(operationalDate());
+    setStopReason("");
 
     const currentAssignment = activeAssignments.find(
       (a: any) => a.workerId === worker.id && a.assignmentType === "primary",
@@ -506,7 +516,7 @@ export default function Workers() {
       jobTitleId: Number(form.jobTitleId),
 
       hireDate: form.hireDate || null,
-      status: form.status,
+      ...(!editingId || form.status!==originalStatus ? {status:form.status} : {}),
     };
 
     let workerId = editingId;
@@ -516,6 +526,7 @@ export default function Workers() {
         await updateMutation.mutateAsync({
           id: editingId,
           ...payload,
+          ...(stopping?{stoppedOn,stopReason:stopReason.trim()}:{}),
         });
       } else {
         const created = await createMutation.mutateAsync({
@@ -944,6 +955,7 @@ export default function Workers() {
                           >
                             {statusLabel(worker.status)}
                           </Badge>
+                          {worker.stoppedOn && <div dir="ltr" className="mt-1 text-xs text-muted-foreground">{worker.stoppedOn}</div>}
                         </TableCell>
 
                         <TableCell className="worker-actions">
@@ -1396,10 +1408,19 @@ export default function Workers() {
               </Select>
             </Field>
 
+            {stopping && <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-3 md:col-span-2">
+              <Field label={text("أول يوم إيقاف","First inactive day","غیر فعالیت کا پہلا دن")} required>
+                <Input type="date" required value={stoppedOn} max={operationalDate()} onChange={e=>setStoppedOn(e.target.value)}/>
+              </Field>
+              <Field label={text("سبب الإيقاف","Reason for deactivation","غیر فعال کرنے کی وجہ")} required>
+                <Input required minLength={3} maxLength={1000} value={stopReason} onChange={e=>setStopReason(e.target.value)}/>
+              </Field>
+              <p className="text-sm">{text("من هذا التاريخ تُلغى الفترات المخططة والمؤكدة وتُسحب المراجعات المفتوحة. تبقى البصمات والسجلات السابقة. إعادة التنشيط لا تعيد الفترات الملغاة.","From this day, planned and confirmed shifts are cancelled and open reviews withdrawn. Punches and earlier history remain. Reactivation does not restore shifts.","اس دن سے شفٹیں اور کھلے جائزے منسوخ ہوں گے۔ سابقہ ریکارڈ محفوظ رہیں گے۔ بحالی سے شفٹیں واپس نہیں آئیں گی۔")}</p>
+            </div>}
             <DialogFooter className="mt-2 gap-2 border-t border-border pt-5 md:col-span-2 sm:justify-start">
               <Button
                 type="submit"
-                disabled={busy}
+                disabled={busy || (stopping && (!stoppedOn || stopReason.trim().length<3))}
                 className="executive-button-primary min-w-32 gap-2"
               >
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}

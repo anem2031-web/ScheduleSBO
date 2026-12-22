@@ -493,6 +493,12 @@ export function ShiftDetails({
                       </dd>
                     </div>
                   )}
+                  {!!period.attendance.closureMinutes && (
+                    <div>
+                      <dt>{text("إغلاق مبكر","Early closure","جلد بندش")}</dt>
+                      <dd>{Number(period.attendance.closureMinutes.toFixed(2))} {text("دقيقة","min","منٹ")}</dd>
+                    </div>
+                  )}
                   {period.attendance.earlyMinutes != null && (
                     <div>
                       <dt>
@@ -716,14 +722,16 @@ export function ShiftDetails({
               open={day.periods.length === 0}
             >
               <summary>
-                {text("الحركات الأصلية", "Original movements", "اصل اندراجات")}{" "}
+                {movements.some(m => m.id.startsWith("manual:"))
+                  ? text("حركات الجهاز والتصحيحات", "Device events and corrections", "مشین کے اندراجات اور تصحیحات")
+                  : text("الحركات الأصلية", "Original movements", "اصل اندراجات")}{" "}
                 · {day.movementCount ?? day.movements?.length}
               </summary>
               <p>
                 {text(
-                  "حركات المصدر المعروضة للمراجعة؛ إسنادها للفترة وحالة المطابقة يظهران بشكل مستقل أعلاه.",
-                  "Source observations for review; shift attribution and reconciliation status are shown separately above.",
-                  "جائزے کے لیے ماخذ کے اندراجات؛ شفٹ کی نسبت اور مطابقت کی حیثیت اوپر الگ دکھائی گئی ہے۔",
+                  "تظهر أوقات الحضور المعتمدة وحالة المطابقة في تفاصيل الفترة أعلاه.",
+                  "See the shift details above for effective attendance times and reconciliation status.",
+                  "حاضری کے منظور شدہ اوقات اور مطابقت کی صورت حال اوپر شفٹ کی تفصیل میں دیکھیں۔",
                 )}
               </p>
               <div className="sp-movements-scroll">
@@ -747,6 +755,8 @@ export function ShiftDetails({
                       <tr key={movement.id}>
                         <td>
                           {shiftMovementLabel(movement.eventType, language)}
+                          {movement.id.startsWith("manual:") &&
+                            text(" (تصحيح يدوي معتمد)", " (approved manual correction)", " (منظور شدہ دستی تصحیح)")}
                         </td>
                         <td>
                           {shiftMovementTime(movement.eventTimeUtc, language)}

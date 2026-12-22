@@ -97,8 +97,8 @@ function transactionFixture(results: unknown[][]) {
       [{ locationId: 11, departmentId: 1 }],
     );
   const tx = {
-    select: vi.fn((fields?: { time?: unknown; correctionId?: unknown }) =>
-      query(fields?.time ? mocks.attendance() ?? [] :
+    select: vi.fn((fields?: { time?: unknown; correctionId?: unknown; stoppedOn?:unknown }) =>
+      query(fields?.stoppedOn ? [] : fields?.time ? mocks.attendance() ?? [] :
         fields?.correctionId ? mocks.corrections() ?? [] : results.shift() ?? [])),
     insert: vi.fn(),
     update: vi.fn(),

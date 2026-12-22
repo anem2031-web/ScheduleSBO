@@ -108,8 +108,10 @@ async function main() {
         "server/modules/schedules/shift-corrections.integration.test.ts",
         "server/modules/schedules/shift-roster.integration.test.ts",
         "server/modules/schedules/shift-target.integration.test.ts",
+        "server/modules/shifts/early-closure.integration.test.ts",
         "server/modules/policies/late-punches.integration.test.ts",
         "server/modules/workers/worker-photos.integration.test.ts",
+        "server/modules/workers/inactivity.test.ts",
       ],
       { env, stdio: "inherit", windowsHide: true },
     );

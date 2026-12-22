@@ -177,7 +177,7 @@ export async function dailyOverview(viewer: Viewer, date: string) {
   assertDay(date);
   const ids = await scopeFor(viewer, date);
   const [workers, punches, assignments, calendar] = await Promise.all([
-    repo.dayWorkers(ids),
+    repo.dayWorkers(ids,date),
     repo.dayAttendance(date, ids),
     repo.dayAssignments(date, ids),
     repo.dayCalendar(date, ids),

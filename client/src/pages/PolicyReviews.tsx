@@ -30,6 +30,7 @@ import {
   type PolicyReviewTab,
 } from "@/components/policies/policy-review-model";
 import {
+  departureLabel,
   pickCopy,
   reviewKindLabel,
   reviewKinds,
@@ -38,6 +39,7 @@ import {
   type ReviewKind,
   type ReviewStatus,
 } from "@/components/policies/policy-ui";
+import { departureChoices, type DepartureChoice } from "@shared/departure-authorization";
 import { useLanguage } from "@/lib/i18n";
 import { operationalDate } from "@shared/operational-day";
 import { addCalendarDays, sundayOf } from "@shared/weekly-schedule";
@@ -93,7 +95,7 @@ export default function PolicyReviews() {
   const [reason, setReason] = useState("");
   const [claim, setClaim] = useState<"present" | "absent" | "">("");
   const [departureAuthorization, setDepartureAuthorization] = useState<
-    "authorized" | "unauthorized" | ""
+    DepartureChoice | ""
   >("");
   const [decision, setDecision] = useState<Decision | "">("");
   const [checkInTime, setCheckInTime] = useState("");
@@ -303,8 +305,10 @@ export default function PolicyReviews() {
       : selected?.kind === "possible_absence"
         ? ["unauthorized_absence", "corrected", "excused"]
         : ["confirmed", "excused"];
+  const closure = canExplain && !canResolve && selected?.kind === "early" &&
+    departureAuthorization === "early_closure";
   const validAction =
-    reason.trim().length >= 3 &&
+    (closure || reason.trim().length >= 3) &&
     (canResolve
       ? decision !== "" &&
         (decision !== "corrected" || Boolean(checkInTime && checkOutTime))
@@ -342,7 +346,7 @@ export default function PolicyReviews() {
     } else if (canExplain)
       explain.mutate({
         id: selected.id,
-        reason: reason.trim(),
+        reason: closure ? undefined : reason.trim(),
         ...(selected.kind === "possible_absence" && claim
           ? { attendanceClaim: claim }
           : {}),
@@ -599,6 +603,9 @@ export default function PolicyReviews() {
                         ? <>{text("مستبعد من الإضافي", "Excluded from overtime", "اوور ٹائم سے خارج")} · {Number(row.makeup.excludedMinutes.toFixed(2))} {text("دقيقة", "min", "منٹ")}</>
                         : normalizeDigits(row.note ?? "")}
                     </p>
+                    {row.departureAuthorization === "early_closure" && (
+                      <p>{departureLabel(row.departureAuthorization, language)}</p>
+                    )}
                     {row.explanation && (
                       <div className="rounded-lg bg-muted/50 p-3 text-sm">
                         <p className="mb-1 font-medium">
@@ -959,9 +966,7 @@ export default function PolicyReviews() {
                           "Departure classification:",
                           "روانگی کی درجہ بندی:",
                         )}{" "}
-                        {selected.departureAuthorization === "authorized"
-                          ? text("بإذن", "Authorized", "اجازت کے ساتھ")
-                          : text("بدون إذن", "Unauthorized", "بلا اجازت")}
+                        {departureLabel(selected.departureAuthorization, language)}
                       </p>
                     )}
                     {history.isLoading && (
@@ -1215,16 +1220,15 @@ export default function PolicyReviews() {
                               "درجہ بندی منتخب کریں",
                             )}
                           </option>
-                          <option value="authorized">
-                            {text("بإذن", "Authorized", "اجازت کے ساتھ")}
-                          </option>
-                          <option value="unauthorized">
-                            {text("بدون إذن", "Unauthorized", "بلا اجازت")}
-                          </option>
+                          {departureChoices.map(value => (
+                            <option key={value} value={value}>
+                              {departureLabel(value, language)}
+                            </option>
+                          ))}
                         </select>
                       </div>
                     )}
-                    {(canExplain || canResolve) && (
+                    {(canExplain || canResolve) && !closure && (
                       <div className="space-y-2">
                         <Label htmlFor="review-reason">
                           {canResolve

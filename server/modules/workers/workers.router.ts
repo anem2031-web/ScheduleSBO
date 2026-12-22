@@ -27,6 +27,7 @@ function requireWorkerRead(user: rbac.AuthorizedUser) {
 }
 
 function handleDatabaseError(error: unknown): never {
+  if(error instanceof TRPCError) throw error;
   const mysqlError = error as {
     code?: string;
     sqlMessage?: string;
@@ -409,7 +410,7 @@ export const workersRouter = router({
         });
       }
 
-      const { id, hireDate, sourceLanguage, ...rawChanges } = input;
+      const { id, hireDate, sourceLanguage, stoppedOn, stopReason, ...rawChanges } = input;
 
       /*
        * لا نضيف hireDate إلى التحديث إلا إذا
@@ -471,7 +472,9 @@ export const workersRouter = router({
       }
 
       try {
-        const updated = await db.updateWorker(id, changes, targetCenterCode);
+        const updated = await db.updateWorker(id, changes, targetCenterCode, {
+          actorId:ctx.user.id, expectedStatus:current.status, effectiveFrom:stoppedOn, reason:stopReason,
+        });
 
         await createAuditLog(
           "worker",
@@ -498,6 +501,7 @@ export const workersRouter = router({
         id: z.number().int().positive(),
 
         status: workerStatusSchema,
+        stoppedOn:z.string().date().optional(),
 
         reason: z.string().trim().min(3, "سبب تغيير الحالة مطلوب").max(1000),
       }),
@@ -518,7 +522,7 @@ export const workersRouter = router({
       const updated = await db.updateWorker(input.id, {
         status: input.status,
         isActive: input.status === "active" || input.status === "on_leave",
-      });
+      }, undefined,{actorId:ctx.user.id,expectedStatus:current.status,effectiveFrom:input.stoppedOn,reason:input.reason});
 
       await createAuditLog(
         "worker",
@@ -562,8 +566,8 @@ export const workersRouter = router({
 
       const updated = await db.updateWorker(input.id, {
         status: "terminated",
-        isActive: false,
-      });
+        isActive:false,
+      }, undefined,{actorId:ctx.user.id,expectedStatus:current.status,effectiveFrom:operationalDate(),reason:input.reason});
 
       await createAuditLog(
         "worker",

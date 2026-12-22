@@ -1,7 +1,11 @@
+import { isStopped, readStops } from "../workers/inactivity";
+import { readClosures } from "../shifts/early-closure";
 import { readBreakBook } from "./break-plans";
+import { withManualAttendance } from "./manual-attendance";
 import { and, eq, gte, inArray, isNotNull, lte } from "drizzle-orm";
 import {
   attendanceCorrections,
+  auditLogs,
   dayTypes,
   overtimes,
   shiftAssignments,
@@ -110,6 +114,7 @@ export async function evaluateWorkersForRange(
   if (![...policies.values()].some(Boolean)) return result;
   const db = await getDb();
   if (!db) return result;
+  const stops=await readStops(db,workerIds,fromDate,toDate);
   const [
     people,
     settings,
@@ -119,6 +124,7 @@ export async function evaluateWorkersForRange(
     biometric,
     absences,
     approvedOvertime,
+    closures,
   ] = await Promise.all([
     planning?.people ?? db.select().from(workers).where(inArray(workers.id, workerIds)),
     planning ? [] : db
@@ -183,7 +189,9 @@ export async function evaluateWorkersForRange(
           inArray(overtimes.status, ["approved", "paid"]),
         ),
       ),
+    readClosures(db,fromDate,toDate),
   ]);
+  const closingTimes = new Map(closures?.map(c=>[c.workDate+"/"+c.centerId,c.closureTime?.slice(0,5)]));
   const calendar = latestDatedEntries(
     calendarHistory,
     (row) => `${row.entry.workerId}:${ds(row.entry.date)}`,
@@ -192,8 +200,15 @@ export async function evaluateWorkersForRange(
   const recordIds = records.map((row) => row.id);
   const corrections = recordIds.length
     ? await db
-        .select({ attendanceId: attendanceCorrections.attendanceId })
+        .select({ attendanceId: attendanceCorrections.attendanceId,
+          approval: auditLogs.newValues, correctionId: attendanceCorrections.id })
         .from(attendanceCorrections)
+        .leftJoin(auditLogs, and(
+          eq(auditLogs.entityType, "attendance_corrections"),
+          eq(auditLogs.entityId, attendanceCorrections.id),
+          eq(auditLogs.action, "approve"),
+          eq(auditLogs.performedBy, attendanceCorrections.approvedBy),
+        ))
         .where(
           and(
             inArray(attendanceCorrections.attendanceId, recordIds),
@@ -202,6 +217,8 @@ export async function evaluateWorkersForRange(
         )
     : [];
   const corrected = new Set(corrections.map((row) => row.attendanceId));
+  const approvals = new Map(corrections.sort((a,b) => a.correctionId - b.correctionId)
+    .map(row => [row.attendanceId, row.approval]));
   const linked = new Set(biometric.linkedEmployeeIds);
   const settingsById = new Map(settings.map((row) => [row.workerId, row]));
   const effective = planning?.effective ?? await getWorkerSettingsByDate(
@@ -268,6 +285,7 @@ export async function evaluateWorkersForRange(
       .map((row) => ({ ...row, policyCorrected: corrected.has(row.id) }));
     const takeoverByDate = new Map<string, MorningTakeover>();
     for (const day of days) {
+      if(isStopped(stops.get(person.id),day))continue;
       const rules = workerRules.get(day);
       if (!rules) continue;
       const code = calendar.find(
@@ -308,6 +326,7 @@ export async function evaluateWorkersForRange(
     );
     const byDate = new Map<string, PolicyDayEvaluation>();
     for (const date of days) {
+      if(isStopped(stops.get(person.id),date))continue;
       const policy = policies.get(date);
       if (!policy) continue;
       const inDay = periods.filter((row) => row.workDate === date);
@@ -332,7 +351,7 @@ export async function evaluateWorkersForRange(
         (!!dayCalendar &&
           /LEAVE|HOLIDAY/.test(dayCalendar.code.toUpperCase())) ||
         officialState?.status === "excused";
-      const input: PolicySimulationInput = {
+      const evidenceInput: PolicySimulationInput = {
         workDate: date,
         requiredMinutes: Math.max(
           0,
@@ -347,6 +366,7 @@ export async function evaluateWorkersForRange(
           .map((row) => row.assignmentId!))],
         periods: inDay.map((row) => ({
           id: row.id,
+          closureTime: officialState?.status === "absent" ? undefined : closingTimes.get(date+"/"+row.costCenterId),
           approvedSchedule: row.status === "confirmed" || row.status === "completed",
           startTime: row.startTime,
           endTime: row.endTime,
@@ -399,6 +419,8 @@ export async function evaluateWorkersForRange(
           biometric.state === "ready" || biometric.state === "partial",
         attendanceAvailable: evidence?.attendanceAvailable ?? true,
       };
+      const approval = approvals.get(evidenceInput.records?.[0]?.id ?? -1);
+      const input = approval ? withManualAttendance(evidenceInput, person.id, approval) : evidenceInput;
       const dayResult = planning ? calculateShiftDay(person.id, input) : calculatePolicyDay(input);
       if (
         officialState?.status === "absent" &&

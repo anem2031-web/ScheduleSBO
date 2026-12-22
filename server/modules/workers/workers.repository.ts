@@ -1,4 +1,5 @@
 import { syncWeeklyTarget } from "../policies/weekly-target";
+import { transitionWorker, type WorkerTransition } from "./inactivity";
 import { and, asc, desc, eq, inArray, like, or, sql } from "drizzle-orm";
 import {
   branches,
@@ -9,6 +10,7 @@ import {
   jobTitles,
   workers,
   workerSalaries,
+  workerInactivity,
   workerScheduleSettings,
   supervisorAssignments,
   type InsertWorker,
@@ -143,8 +145,12 @@ export async function listWorkers(filters: WorkerListFilters) {
     whereClause ? countQuery.where(whereClause) : countQuery,
   ]);
   const total = Number(countRows[0]?.count ?? 0);
+  const inactiveIds=items.filter(w=>!w.isActive).map(w=>w.id);
+  const dates=inactiveIds.length ? await db.select({workerId:workerInactivity.workerId,stoppedOn:workerInactivity.stoppedOn})
+    .from(workerInactivity).where(and(inArray(workerInactivity.workerId,inactiveIds),sql`${workerInactivity.resumedOn} is null`)) : [];
+  const byId=new Map(dates.map(d=>[d.workerId,d.stoppedOn]));
   return {
-    items,
+    items:items.map(worker=>({...worker,...(byId.has(worker.id) && {stoppedOn:byId.get(worker.id)})})),
     total,
     page: filters.page,
     pageSize: filters.pageSize,
@@ -166,10 +172,15 @@ export async function updateWorker(
   workerId: number,
   values: Partial<InsertWorker>,
   centerCode?: string,
+  transition?: WorkerTransition,
 ) {
   const db = await getDb();
   if (!db) throw new Error("DATABASE_NOT_AVAILABLE");
   await db.transaction(async tx => {
+    if(values.status) {
+      if (!transition) throw new TRPCError({code:"BAD_REQUEST",message:"بيانات تغيير الحالة مطلوبة"});
+      values={...values,isActive:await transitionWorker(tx,workerId,values.status,transition)};
+    }
     await tx.update(workers).set(values).where(eq(workers.id, workerId));
     if (centerCode) await tx.update(workerScheduleSettings).set({branch:centerCode}).where(eq(workerScheduleSettings.workerId,workerId));
   });

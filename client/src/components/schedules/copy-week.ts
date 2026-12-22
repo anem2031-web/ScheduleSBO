@@ -201,7 +201,8 @@ export function prepareWeekCopy({
       const date = draft.workDate;
       const permissions = worker.permissions.filter(p => p.workDate === date && p.mode !== "departure");
       let reason: CopyIssue | undefined;
-      if (!linked.has(date)) reason = "blocked";
+      if (worker.inactiveDates?.includes(date)) reason = "inactive";
+      else if (!linked.has(date)) reason = "blocked";
       else if (draft.intervals.some(interval => intervalOverlapMinutes(interval, permissions) > 0))
         reason = "permission";
       else reason = canCopy(worker, draft);

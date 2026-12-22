@@ -1,3 +1,4 @@
+import { visibleDuring } from "../workers/inactivity";
 import { TRPCError } from "@trpc/server";
 import { readBreakBook, freezeBreakPlan } from "../policies/break-plans";
 import { getPolicyForDate, getEffectiveWorkerBreakMinutesByDate, getEffectiveWorkerMinutesByDate, type PolicyClient } from "../policies/policy-storage";
@@ -160,6 +161,8 @@ export async function insertAssignment(
   const changes = original ? [removalChange(original), change] : [change];
   const evidence = await readStartEvidence(changes);
   return db.transaction(async tx=>{
+    const [eligible] = await tx.select({id:workers.id}).from(workers).where(and(eq(workers.id,values.workerId),visibleDuring(workDate),eq(workers.status,"active"))).for("update");
+    if(!eligible)throw new TRPCError({code:"BAD_REQUEST",message:"العامل غير نشط في تاريخ الفترة"});
     await checkBreakDay(tx,values.workerId,values.workDate,{add:values.breakMinutes??0});
     if (changes.some(c => c.workDate <= operationalDate())) {
       const people = await tx.select({id:workers.id, employeeId:workers.employeeId})

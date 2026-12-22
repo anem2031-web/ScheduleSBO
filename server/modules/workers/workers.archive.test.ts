@@ -35,7 +35,7 @@ describe("worker archive and restore", () => {
       expect(updateWorker).toHaveBeenCalledWith(9, {
         status: "terminated",
         isActive: false,
-      });
+      },undefined,{actorId:1,expectedStatus:"active",effectiveFrom:expect.stringMatching(/^\d{4}-\d\d-\d\d$/),reason:"انتهاء ارتباط العامل"});
       expect(result).toMatchObject({
         success: true,
         worker: { id: 9, status: "terminated", isActive: false },
@@ -91,7 +91,7 @@ describe("worker archive and restore", () => {
       expect(updateWorker).toHaveBeenCalledWith(9, {
         status: "active",
         isActive: true,
-      });
+      },undefined,{actorId:1,expectedStatus:"terminated",effectiveFrom:undefined,reason:"استعادة العامل للعمل"});
     },
   );
   it("does not let a supervisor restore an archived worker", async () => {

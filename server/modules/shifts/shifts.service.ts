@@ -304,7 +304,8 @@ export async function getShiftsBoard(
         const allPeriods = workerPeriods.filter(
           (period) => period.workDate === date,
         );
-        const inDateScope = inScope(worker, date);
+        const inactive=worker.inactiveDates?.includes(date);
+        const inDateScope = !inactive && inScope(worker, date);
         const movements =
           attendanceAllowed &&
           inDateScope &&
@@ -413,6 +414,7 @@ export async function getShiftsBoard(
               period.attendance.actualMinutes = null;
               period.attendance.lateMinutes = null;
               period.attendance.earlyMinutes = null;
+              period.attendance.closureMinutes = undefined;
               period.attendance.extraMinutes = null;
             }
           }
@@ -440,7 +442,8 @@ export async function getShiftsBoard(
                   : "unplanned";
         return {
           date,
-          kind,
+          kind:inactive?"unplanned":kind,
+          ...(inactive && {inactive:true}),
           label: calendar?.label ?? (kind === "weekly_rest" ? "راحة أسبوعية" : null),
           calendarCode: code,
           annualLeaveDay: calendar?.annualLeaveDay ?? null,

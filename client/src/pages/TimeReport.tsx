@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { monthlyClosures } from "@shared/early-closure";
 import { trpc } from "@/lib/trpc";
 import { useLanguage } from "@/lib/i18n";
 import { riyadhTime } from "@/lib/operational-date";
@@ -50,6 +51,7 @@ export default function TimeReport({
   );
   const data = query.data;
   const fields = {
+    closure: t("خروج بسبب الإغلاق المبكر","Early closure","جلد بندش"),
     observedLate: t("التأخير الفعلي", "Arrival delay", "اصل تاخیر"),
     late: t("التأخير بعد السماح", "Counted late", "مہلت کے بعد تاخیر"),
     excluded: t("مستبعد من الإضافي", "Excluded from OT", "اوور ٹائم سے خارج"),
@@ -73,6 +75,9 @@ export default function TimeReport({
           : (row[filter as keyof typeof fields] ?? 0) > 0)),
   );
   const pending = rows.filter((r) => r.pending).length;
+  const visibleWorkers = new Set(rows.map(r=>r.workerId));
+  const settlement = period === "month" ? monthlyClosures(data?.rows??[])
+    .filter(r=>visibleWorkers.has(r.workerId) && r.closure>0) : [];
   const time = (m: number | null) => (
     <bdi dir="ltr" className="tabular-nums">
       {elapsedTime(m)}
@@ -185,8 +190,8 @@ export default function TimeReport({
               ({pending})
             </p>
           )}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {(["late", "extra", "approved"] as const).map((key) => {
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {(["late", "extra", "approved","closure"] as const).map((key) => {
               const available = rows.filter((r) => r[key] != null);
               const total = available.reduce(
                 (sum, r) => sum + (r[key] ?? 0),
@@ -207,6 +212,17 @@ export default function TimeReport({
               );
             })}
           </div>
+          {!!settlement.length && <section className="rounded-xl border p-3">
+            <h3 className="font-bold">{t("تسوية الإغلاق المبكر للشهر","Monthly closure settlement","ماہانہ بندش کا حساب")}</h3>
+            <p className="text-xs text-muted-foreground">{t("حسب السجلات المتاحة للشهر كاملًا قبل تصفية الأيام. تتحدّث التسوية عند اكتمال البصمات والاعتمادات.","Based on available monthly records before day filters. Updated as attendance and approvals arrive.","دستیاب ماہانہ ریکارڈ کے مطابق، دنوں کی چھانٹی سے پہلے۔")}</p>
+            <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-sm">
+              <thead><tr>{[t("العامل","Worker","کارکن"),fields.approved,fields.closure,t("المخصوم من الإضافي","Offset","کٹوتی"),t("صافي الإضافي","Net OT","خالص اضافی"),t("إغلاق مدفوع","Paid closure","بااجرت بندش")].map(h=><th key={h} className="text-start p-2">{h}</th>)}</tr></thead>
+              <tbody>{settlement.map(r=><tr key={r.workerId} className="border-t">
+                <td className="p-2">{r.name} · {r.employeeId} {r.pending && t("(مبدئي)","(provisional)","(عارضی)")}</td>
+                {[r.approved,r.closure,r.offset,r.net,r.paid].map((v,i)=><td key={i} className="p-2">{time(v)}</td>)}
+              </tr>)}</tbody>
+            </table></div>
+          </section>}
           <p className="text-xs text-muted-foreground">
             {t(
               "المدد بالساعات والدقائق، وتظهر الثواني عند وجودها. الزيادة المرصودة بعد استبعاد تعويض التأخير، وقد تختلف عن المعتمد بسبب التسوية الأسبوعية أو قرارات المراجعة.",

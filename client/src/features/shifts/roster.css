@@ -468,6 +468,52 @@ html:root .executive-page .sv-head h1 {
 .sv-grid .sv-date:hover {
   background: #0001;
 }
+.sv button.sv-closure {
+  display: grid;
+  place-items: center;
+  margin: 3px auto 6px;
+  padding: 0;
+  width: 36px;
+  height: 33px;
+  border-radius: 11px;
+  color: #4f5453;
+  background: linear-gradient(white,#f6f6f4);
+  border: 1px solid #dedfdc;
+  box-shadow: 0 2px 0 #d7d8d3,0 3px 6px #3233301c;
+  touch-action: manipulation;
+}
+.sv button.sv-closure[data-on=true] {
+  background: linear-gradient(#ffda91,#ffbd5b);
+  border-color: #eeaf52;
+  color: #833700;
+  box-shadow: 0 2px 0 #d89437,0 3px 7px #a865211f;
+}
+.sv button.sv-closure:hover { transform: translateY(-1px); border-color: #d39137 }
+.sv button.sv-closure:active { transform: translateY(2px); box-shadow: inset 0 1px 3px #483d2d24 }
+.sv .sv-slot small.sv-closure-minutes {
+  display: inline-block;
+  border-radius: 18px;
+  background: #ffebd5;
+  color: #943c00;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  white-space: normal;
+}
+.sv-closure-time { display: flex; align-items:center; justify-content:center; gap:8px; margin:10px 0; }
+.sv-closure-time select {
+  width: 30%;
+  text-align: center;
+  padding: 10px 0;
+  border: 1px solid #dddeda;
+  font-size: 18px;
+  border-radius: 12px;
+  font-weight: 700;
+}
+@media(max-width:760px) {
+  .sv button.sv-closure { width:min(100%,40px); height:40px; margin-top:6px }
+  .sv-dates > div { min-width:0 }
+}
 .sv-edit-hint {
   display: block;
   color: var(--dim);

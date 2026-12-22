@@ -53,6 +53,7 @@ const WeeklyRosterCell = memo(function WeeklyRosterCell({
   const text = (ar: string, en: string, ur: string) =>
     ({ ar, en, ur })[language];
   const { mine, others, rest, total, changed, permissions } = cell;
+  if(worker.inactiveDates?.includes(date))return <td className="border-r p-2 text-center text-xs text-muted-foreground">{text("غير نشط","Inactive","غیر فعال")}</td>;
   return (
     <td
       className={`border-r p-2 ${changed ? "bg-amber-50/70" : rest ? "bg-muted/40" : ""}`}

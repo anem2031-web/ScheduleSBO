@@ -72,7 +72,7 @@ export const createWorkerSchema = workerFieldsSchema.extend({ overtimePolicy, re
 export const updateWorkerSchema = workerFieldsSchema
   .omit({ employeeId: true })
   .partial()
-  .extend({ id: z.number().int().positive() });
+  .extend({ id: z.number().int().positive(), stoppedOn:z.string().date().optional(), stopReason:z.string().trim().min(3).max(1000).optional() });
 
 export const workerDutySettingsSchema = z.object({
   overtimePolicy,

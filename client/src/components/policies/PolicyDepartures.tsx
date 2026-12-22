@@ -7,7 +7,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { pickCopy } from "./policy-ui";
+import { departureLabel, pickCopy } from "./policy-ui";
+import { departureChoices } from "@shared/departure-authorization";
 import type { PolicyReviewContext } from "./policy-review-model";
 
 const selectClass =
@@ -52,16 +53,7 @@ export function PolicyDepartures({
   const permissionOnlyCount = items.filter(
     (row) => row.evidence === "permission_only",
   ).length;
-  const authorizationLabel = (value: string) =>
-    value === "authorized"
-      ? text("بإذن", "Authorized", "اجازت کے ساتھ")
-      : value === "unauthorized"
-        ? text("بدون إذن", "Unauthorized", "بلا اجازت")
-        : text(
-            "بانتظار التصنيف",
-            "Awaiting classification",
-            "درجہ بندی کا انتظار",
-          );
+  const authorizationLabel = (value: string) => departureLabel(value, language);
 
   return (
     <div className="space-y-5">
@@ -106,7 +98,7 @@ export function PolicyDepartures({
               }}
             >
               <option value="all">{text("الكل", "All", "سب")}</option>
-              {["authorized", "unauthorized", "unclassified"].map((value) => (
+              {[...departureChoices, "unclassified"].map((value) => (
                 <option key={value} value={value}>
                   {authorizationLabel(value)}
                 </option>

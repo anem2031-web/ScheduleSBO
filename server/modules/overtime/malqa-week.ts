@@ -80,6 +80,7 @@ export function settlementDay(
 type Day = {
   card: number;
   worked: number;
+  closure?: number;
   leave?: boolean;
   partial?: boolean;
   comp?: boolean;
@@ -91,6 +92,7 @@ export function settleWeek(
   target = LEGACY_WEEKLY_MINUTES,
 ) {
   let attendance = 0,
+    closure = 0,
     leave = 0,
     compensation = 0;
   for (const d of days) {
@@ -104,6 +106,7 @@ export function settleWeek(
       continue;
     }
     attendance += d.worked;
+    if (!d.partial) closure += d.closure ?? 0;
     if (d.partial) leave += Math.max(0, d.card - d.worked);
   }
   const total = attendance + leave + compensation - daily;
@@ -117,7 +120,8 @@ export function settleWeek(
     total,
     exempt,
     extra: exempt ? 0 : Math.max(0, total - target),
-    deficit: exempt ? 0 : Math.max(0, target - total),
+    // A closure can excuse a shortfall but cannot create overtime.
+    deficit: exempt ? 0 : Math.max(0, target - total - closure),
   };
 }
 export type WeekSummary = ReturnType<typeof settleWeek> & {
@@ -298,7 +302,8 @@ export async function weeklyEvaluations(
           if (!p.excluded && !p.isTakeoverBackup) worked += minutes;
         }
         if (partial && !worked) blocked = true;
-        entries.push({ card, worked, leave, partial, comp, rest });
+        const closure = d.result.periods.reduce((sum,p)=>sum+(p.closureMinutes??0),0);
+        entries.push({ card, worked, leave, partial, comp, rest, ...(closure ? {closure}: {}) });
       }
       let daily = 0,
         reserved = 0;
@@ -332,7 +337,8 @@ export async function weeklyEvaluations(
       const fingerprint = policyContentHash({
         worker,
         start,
-        entries,
+        // A closure excuses a deficit only. It does not alter earned OT.
+        entries: entries.map(({closure: _closure,...entry})=>entry),
         ...(policy && { policy }),
         daily,
         periods: [...periods].sort(([a], [b]) => a - b),

@@ -51,7 +51,7 @@ export function shiftEditTarget(
   if (
     periodId == null &&
     !day.periods.length &&
-    day.kind === "unplanned" &&
+    !day.inactive && day.kind === "unplanned" &&
     access.create
   )
     return { date: day.date, periodId: undefined };

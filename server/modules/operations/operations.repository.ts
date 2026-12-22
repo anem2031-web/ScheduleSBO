@@ -1,3 +1,4 @@
+import { visibleDuring } from "../workers/inactivity";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   attendance,
@@ -52,7 +53,7 @@ export async function supervisorWorkerIds(supervisorId: number, date: string) {
   return Array.from(new Set(rows.map((row) => row.id)));
 }
 
-export async function dayWorkers(ids?: number[]) {
+export async function dayWorkers(ids?: number[], from?:string, to?:string) {
   const db = await database();
   return db
     .select({
@@ -72,8 +73,7 @@ export async function dayWorkers(ids?: number[]) {
     )
     .where(
       and(
-        eq(workers.isActive, true),
-        inArray(workers.status, ["active", "on_leave"]),
+        from ? visibleDuring(from,to) : and(eq(workers.isActive,true),inArray(workers.status,["active","on_leave"])),
         scoped(workers.id, ids),
       ),
     )

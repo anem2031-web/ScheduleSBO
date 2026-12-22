@@ -41,6 +41,7 @@ import {
   type ShiftsWorkerView,
 } from "@shared/shifts";
 import { ShiftRoster, copyFor, type RosterActions } from "./ShiftRoster";
+import { useClosures } from "./EarlyClosure";
 import { ShiftReport, WorkerSummary } from "./ShiftSummary";
 import {
   useSupervisorTasks,
@@ -224,6 +225,10 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
       data?.weekStart === weekStart && !!data.temporaryPunchEdit,
   };
   const photos = useWorkerPhotos(user, data?.workers);
+  const closures = useClosures(weekStart,access.update && !reports,filters.center,language,()=>{
+    void query.refetch();
+    tasks.refresh();
+  });
   useEffect(() => {
     if (!data) return;
     setCatalog(data.filters);
@@ -433,6 +438,7 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
   }
   const actions: RosterActions | undefined = data
     ? {
+        closures,
         sources: data.sources,
         photos,
         language,

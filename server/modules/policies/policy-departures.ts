@@ -5,13 +5,14 @@ import { getDb } from "../../shared/db";
 import { getScopedWorkerIdsInRange } from "../../shared/worker-scope";
 import { requirePolicyRead, type PolicyActor } from "./policy-access";
 import { isPolicySchemaMissing } from "./policy-storage";
+import { isDepartureChoice, type DepartureChoice } from "../../../shared/departure-authorization";
 
 const dayKey = (value:Date|string) => value instanceof Date ? value.toISOString().slice(0,10) : value.slice(0,10);
 const riyadhClock = (value:string|null|undefined) => value ? new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(value)) : null;
 export type DepartureRow = {
   id:string; workerId:number; name:string; employeeId:string; workDate:string;
   startTime:string|null; endTime:string|null; minutes:number;
-  authorization:"authorized"|"unauthorized"|"unclassified";
+  authorization:DepartureChoice|"unclassified";
   reason:string; source:"permission"|"review"; evidence:"observed"|"permission_only";
 };
 
@@ -36,7 +37,8 @@ export async function listPolicyDepartures(actor:PolicyActor,input:{fromDate:str
       const startTime=riyadhClock(period?.checkOutUtc),endTime=period?.endTime?.slice(0,5)??null;
       const permission=permissions.find(({request})=>request.workerId===review.workerId&&dayKey(request.startDate!)===review.workDate&&request.startTime&&request.endTime&&startTime&&endTime&&permissionMinutes(request.startTime,request.endTime)>0&&permissionCoversDeparture(request.startTime,request.endTime,startTime,endTime));
       if(permission)matchedPermissions.add(permission.request.id);
-      const authorization = review.departureAuthorization === "authorized" ? "authorized" : review.departureAuthorization === "unauthorized" ? "unauthorized" : permission ? "authorized" : "unclassified";
+      const authorization = isDepartureChoice(review.departureAuthorization)
+        ? review.departureAuthorization : permission ? "authorized" : "unclassified";
       return {id:review.id,workerId:review.workerId,name,employeeId,workDate:review.workDate,startTime,endTime,minutes:Number(review.minutes),authorization,reason:review.explanation??review.note,source:"review",evidence:"observed"};
     });
     for(const {request,name,employeeId} of permissions)if(!matchedPermissions.has(request.id)&&request.startTime&&request.endTime)rows.push({id:`permission:${request.id}`,workerId:request.workerId,name,employeeId,workDate:dayKey(request.startDate!),startTime:request.startTime,endTime:request.endTime,minutes:permissionMinutes(request.startTime,request.endTime),authorization:"authorized",reason:request.reason,source:"permission",evidence:"permission_only"});

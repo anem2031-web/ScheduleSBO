@@ -37,7 +37,7 @@ export function WorkerArchiveAction({
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [submitted, setSubmitted] = useState(false);
-  const restoring = worker.status === "terminated";
+  const restoring = worker.status === "terminated" || worker.status === "inactive";
   const allowed = permits(user?.permissions ?? [], restoring ? "workers:update" : "workers:delete");
   const completed = async (restored: boolean) => {
     setOpen(false);
@@ -55,7 +55,9 @@ export function WorkerArchiveAction({
       utils.workers.getById.invalidate({ id: worker.id }),
       utils.workers.referenceData.invalidate(),
       utils.workers.listAll.invalidate(),
-      utils.schedules.getWeeklyBoard.invalidate(),
+      utils.schedules.invalidate(),
+      utils.shifts.invalidate(),
+      utils.policies.invalidate(),
       utils.operations.dailyOverview.invalidate(),
     ]);
   };

@@ -225,6 +225,30 @@ describe("Evaluation evidence and review lifecycle", () => {
     expect(mocks.db.writes.some((write: any) => write.table === "attendance")).toBe(false);
     expect(mocks.db.writes.find((write: any) => write.table === "work_policy_reviews").values).toMatchObject({ status: "awaiting_hr", attendanceClaim: "present" });
   });
+  it.each([undefined, "نص سابق"])("forwards early closure to HR without saving a reason (%s)", async reason => {
+    const row = review({ kind: "early", periodId: 8, status: "awaiting_explanation", explanation: null });
+    mocks.db = fakeDb([[row], [{ supervisorId: supervisor.id }], [row]]);
+    await explainPolicyReview(supervisor, { id: row.id, reason, departureAuthorization: "early_closure" });
+    const next = { status: "awaiting_hr", departureAuthorization: "early_closure", explanation: null };
+    expect(mocks.db.writes).toMatchObject([
+      { table: "work_policy_reviews", values: next },
+      { table: "work_policy_review_events", values: { afterSnapshot: next, reason: null } },
+    ]);
+  });
+  it.each(["authorized", "unauthorized"] as const)("still requires a reason for %s", async departureAuthorization => {
+    const row = review({ kind: "early", status: "awaiting_explanation" });
+    mocks.db = fakeDb([[row]]);
+    await expect(explainPolicyReview(supervisor, { id: row.id, departureAuthorization, reason: "  " }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(mocks.db.writes).toEqual([]);
+  });
+  it("does not exempt a late arrival from explaining by submitting an early closure", async () => {
+    const row = review({ kind: "late", status: "awaiting_explanation" });
+    mocks.db = fakeDb([[row]]);
+    await expect(explainPolicyReview(supervisor, { id: row.id, departureAuthorization: "early_closure" }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(mocks.db.writes).toEqual([]);
+  });
   it("does not let a shared worker's morning supervisor explain another supervisor's evening-period case", async () => {
     const row = review({ kind: "early", periodId: 8, status: "awaiting_explanation" });
     mocks.db = fakeDb([[row], [{ supervisorId: 9 }]]);
