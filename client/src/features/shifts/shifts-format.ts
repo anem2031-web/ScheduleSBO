@@ -53,6 +53,23 @@ export function shiftDateLabel(
   ).format(new Date(`${date}T12:00:00Z`));
 }
 
+export function shiftClockRange(startTime: string, endTime: string) {
+  return `${startTime.slice(0, 5)}–${endTime.slice(0, 5)}`;
+}
+
+export function plannedDifference(minutes: number | undefined, language: Language) {
+  if (!minutes || !Number.isFinite(minutes)) return null;
+  const hours = Number((Math.abs(minutes) / 60).toFixed(2));
+  const label = minutes > 0
+    ? shiftText(language, "زيادة مخططة عن ساعات البطاقة", "Planned above daily target", "روزانہ ہدف سے زیادہ")
+    : shiftText(language, "نقص مخطط عن ساعات البطاقة", "Planned below daily target", "روزانہ ہدف سے کم");
+  return {
+    text: (minutes > 0 ? "+" : "-") + hours,
+    tone: minutes > 0 ? "over" : "under",
+    title: `${label} · ${Math.abs(minutes)} ${shiftText(language, "دقيقة", "min", "منٹ")}`,
+  };
+}
+
 export function shiftTimeLabel(
   value: string | null | undefined,
   language: Language,

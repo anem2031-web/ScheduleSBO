@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef } from "react";
 import { Link } from "wouter";
 import { ArrowUpRight, X } from "lucide-react";
 import type { Language } from "@/lib/i18n";
-import { periodClockRange } from "@/components/schedules/period-destination";
 import { WorkerPhoto } from "@/components/workers/WorkerPhoto";
 import type {
   ShiftDayView,
@@ -14,6 +13,7 @@ import { ShiftReviewAction } from "./ShiftCorrectionAction";
 import { plannedSpan } from "./roster-model";
 import {
   shiftAttendanceLabel,
+  shiftClockRange,
   shiftDateLabel,
   shiftDayLabel,
   shiftDuration,
@@ -339,7 +339,7 @@ export function ShiftDetails({
                 </dt>
                 <dd>
                   <bdi className="sp-clock">
-                    {periodClockRange(period.startTime, period.endTime)}
+                    {shiftClockRange(period.startTime, period.endTime)}
                   </bdi>
                 </dd>
               </div>
@@ -673,7 +673,7 @@ export function ShiftDetails({
               <div key={permission.id} className="sp-permission">
                 <strong>
                   <bdi>
-                    {periodClockRange(permission.startTime, permission.endTime)}
+                    {shiftClockRange(permission.startTime, permission.endTime)}
                   </bdi>
                 </strong>
                 <span>

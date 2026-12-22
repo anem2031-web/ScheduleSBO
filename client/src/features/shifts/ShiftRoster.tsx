@@ -9,7 +9,6 @@ import {
 } from "lucide-react";
 import type { Language } from "@/lib/i18n";
 import { WorkerPhoto } from "@/components/workers/WorkerPhoto";
-import { periodClockRange } from "@/components/schedules/period-destination";
 import type { ShiftAccess } from "./shift-access";
 import {
   canCopyFrom,
@@ -32,6 +31,8 @@ import {
 } from "./roster-model";
 import {
   shiftText,
+  shiftClockRange,
+  plannedDifference,
   shiftTimeLabel,
   shiftAttendanceLabel,
   shiftWorkerName,
@@ -317,6 +318,12 @@ export function ShiftCell({
         ? ""
         : shiftTone(day.periods[0].startTime);
   const total = assigned.reduce((sum, p) => sum + plannedSpan(p), 0);
+  const difference = assigned.length ? plannedDifference(day.plannedDifferenceMinutes, language) : null;
+  const badge = difference && (
+    <bdi dir="ltr" className={"sv-difference " + difference.tone} title={difference.title}>
+      {difference.text}
+    </bdi>
+  );
   const hasTask = actions.hasDay(worker.id, day.date);
   const open = (id?: number) => actions.select(worker, day, id);
   const quick = worker.id === actions.editWorkerId ? actions.quick : undefined;
@@ -366,7 +373,7 @@ export function ShiftCell({
             <>
               {t("نسخ", "Copy", "نقل")}
               <bdi dir="ltr">
-                {periodClockRange(preview.startTime, preview.endTime)}
+                {shiftClockRange(preview.startTime, preview.endTime)}
               </bdi>
             </>
           )}
@@ -419,10 +426,7 @@ export function ShiftCell({
         const tone = shiftTone(period.startTime),
           Icon = tone === "morning" ? Sun : Moon;
         const place = periodPlace(period);
-        const range = periodClockRange(
-          period.startTime.slice(0, 5),
-          period.endTime.slice(0, 5),
-        );
+        const range = shiftClockRange(period.startTime, period.endTime);
         const observed = period.attendance;
         const estimate = !displayState && !observed.isTakeoverBackup && !observed.excluded &&
           !observed.checkOutUtc && !day.recordedDayStates?.length &&
@@ -436,6 +440,7 @@ export function ShiftCell({
           shiftWorkerName(worker, language),
           day.date,
           range,
+          !split && difference?.title,
           destination,
           period.supervisorName,
         ]
@@ -445,6 +450,7 @@ export function ShiftCell({
           <>
             <Icon size={14} />
             <bdi dir="ltr">{range}</bdi>
+            {!split && badge}
           </>
         );
         const details = (
@@ -568,7 +574,9 @@ export function ShiftCell({
       })}
       {split && (
         <button className="sv-sum" onClick={() => open()}>
-          {t("المجموع", "Total", "کل")} <bdi>{balanceTime(total)}</bdi>
+          {t("المجموع", "Total", "کل")} <bdi>{balanceTime(total)}</bdi>{" "}
+          {badge}
+          {difference && <span className="sr-only">{difference.title}</span>}
         </button>
       )}
       {remaining && (
@@ -609,7 +617,7 @@ export function ShiftCell({
             {day.permissions.map((p) => (
               <span key={p.id}>
                 {t("استئذان معتمد", "Approved time off", "منظور شدہ اجازت")}{" "}
-                <bdi dir="ltr">{periodClockRange(p.startTime, p.endTime)}</bdi>
+                <bdi dir="ltr">{shiftClockRange(p.startTime, p.endTime)}</bdi>
               </span>
             ))}
           </button>

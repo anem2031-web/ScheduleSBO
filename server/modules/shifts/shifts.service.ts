@@ -6,6 +6,7 @@ import type {
   ShiftAttendanceView,
 } from "../../../shared/shifts";
 import { addCalendarDays } from "../../../shared/weekly-schedule";
+import { plannedSpan } from "../../../shared/shifts";
 import { operationalDate } from "../../../shared/operational-day";
 import { rosterLabels } from "./roster-labels";
 import { createHash } from "node:crypto";
@@ -487,7 +488,16 @@ export async function getShiftsBoard(
         const label =
           day.label ??
           (day.periods.length && !periods.length ? "تكليف في جهة أخرى" : null);
-        return { ...day, periods, label };
+        // Compare the whole workday before destination filters. Match copy-week's
+        // dated card convention, independently of punches and evaluated breaks.
+        const assigned = day.periods.filter(p => !p.attendance.isTakeoverBackup);
+        const required = worker.requiredMinutesByDate?.[day.date] ?? worker.requiredDailyMinutes;
+        if (day.kind !== "work" || !assigned.length || !periods.length ||
+            required == null || required <= 0) return { ...day, periods, label };
+        const paidBreak = worker.cardBreakMinutesByDate?.[day.date] ??
+          assigned.reduce((sum, p) => sum + (p.originalBreakMinutes ?? 0), 0);
+        const planned = assigned.reduce((sum, p) => sum + plannedSpan(p), 0);
+        return { ...day, periods, label, plannedDifferenceMinutes: planned - (required + paidBreak) };
       });
       const periods = visibleDays.flatMap((day) => day.periods),
         actuals = periods

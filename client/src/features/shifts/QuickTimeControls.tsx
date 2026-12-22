@@ -115,9 +115,7 @@ export function QuickTimeControls({
                 <span>
                   {labels[key]}
                   {minutes != null && minutes >= 1440 && (
-                    <bdi dir="ltr" title={nextDay}>
-                      +1<span className="sr-only"> {nextDay}</span>
-                    </bdi>
+                    <bdi title={nextDay}>{nextDay}</bdi>
                   )}
                 </span>
                 <input

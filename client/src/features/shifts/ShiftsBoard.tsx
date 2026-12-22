@@ -944,9 +944,9 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
               )}
               <small>
                 {t(
-                  "بتوقيت الرياض · ‎+1 يعني اليوم التالي",
-                  "Riyadh time · +1 means next day",
-                  "ریاض کا وقت · ‎+1 اگلا دن ہے",
+                  "بتوقيت الرياض · الفرق عن ساعات البطاقة اليومية بالساعات · زيادة (+) أو نقص (−)",
+                  "Riyadh time · Planned hours above (+) or below (−) the daily target",
+                  "ریاض کا وقت · روزانہ ہدف سے زیادہ (+) یا کم (−) گھنٹے",
                 )}
               </small>
             </div>

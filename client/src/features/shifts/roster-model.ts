@@ -1,6 +1,7 @@
 import { operationalClockMinutes } from "@shared/operational-day";
 import { getShiftBreakHistory } from "@shared/shift-break-history";
-import { hasOperationalPunch, isOperationalPeriod } from "@shared/shifts";
+import { hasOperationalPunch, isOperationalPeriod, plannedSpan } from "@shared/shifts";
+export { plannedSpan };
 import type {
   ShiftPeriodView,
   ShiftDayView,
@@ -42,15 +43,6 @@ export function weekProgress(week?: ShiftWeekView) {
           ? "near"
           : "normal",
   };
-}
-
-// Use the full clock span, including the paid break, excluding gaps between shifts.
-export function plannedSpan(
-  period: Pick<ShiftPeriodView, "startTime" | "endTime">,
-) {
-  const start = operationalClockMinutes(period.startTime);
-  const end = operationalClockMinutes(period.endTime);
-  return (end - start + 1440) % 1440;
 }
 
 /** A displayed day or week excludes hidden sites and counts paid breaks once. */

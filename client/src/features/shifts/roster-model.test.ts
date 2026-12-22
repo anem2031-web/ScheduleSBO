@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ShiftRoster } from "./ShiftRoster";
+import { plannedDifference } from "./shifts-format";
 import type {
   ShiftAttendanceView,
   ShiftDayView,
@@ -78,6 +82,41 @@ function day(changes: Partial<ShiftDayView> = {}): ShiftDayView {
     ...changes,
   };
 }
+
+it("renders one signed daily difference, never a midnight offset", () => {
+  vi.stubGlobal("React", React);
+  try {
+    const render = (daily: boolean, minutes: number, split = false) => {
+      const periods = [{ ...shift(), startTime: "14:30", endTime: "00:00" }];
+      if (split) periods.unshift({ ...shift(), id: 8, startTime: "07:00", endTime: "08:00" });
+      const worker: ShiftsWorkerView = {
+        id: 1, name: "Marco", employeeId: "1", departmentName: "", jobTitleName: "",
+        requiredDailyMinutes: 540, plannedMinutes: 540, actualMinutes: null,
+        days: [day({ periods, plannedDifferenceMinutes: minutes })],
+      };
+      return renderToStaticMarkup(React.createElement(ShiftRoster, {
+        daily, dates: [date], selected: date, workers: [worker], pickDay: vi.fn(),
+        actions: { language: "ar", photos: {}, now, today: date, sources, detailed: !daily,
+          attendance: false, openWorker: vi.fn(), select: vi.fn(), hasDay: () => false, editWorkerId: null },
+      }));
+    };
+    for (const daily of [true, false]) {
+      const equal = render(daily, 0);
+      expect(equal).toContain("14:30–00:00");
+      expect(equal).not.toContain("(+1)");
+      expect(equal).not.toContain("sv-difference");
+      expect(render(daily, -30)).toContain(">-0.5</bdi>");
+      const split = render(daily, 60, true);
+      expect(split.match(/sv-difference over/g)).toHaveLength(1);
+      expect(split).toContain(">+1</bdi>");
+    }
+    expect(plannedDifference(15, "en")?.text).toBe("+0.25");
+    expect(plannedDifference(-90, "ur")?.text).toBe("-1.5");
+    expect(plannedDifference(undefined, "ar")).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it("counts shown periods with paid breaks once and excludes backup shifts", () => {
   const rows = [

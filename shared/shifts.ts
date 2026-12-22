@@ -1,3 +1,5 @@
+import { operationalClockMinutes } from "./operational-day";
+
 /** Read-only operational view. Scheduled times and observed attendance stay separate. */
 export type ShiftAttendanceStatus =
   | "scheduled" | "active" | "completed" | "incomplete"
@@ -72,6 +74,13 @@ export interface ShiftPeriodView {
   overtime: ShiftOvertimeView[];
 }
 
+/** Full clock span includes paid breaks, without gaps between periods. */
+export function plannedSpan(period: Pick<ShiftPeriodView, "startTime" | "endTime">) {
+  const start = operationalClockMinutes(period.startTime);
+  const end = operationalClockMinutes(period.endTime);
+  return (end - start + 1440) % 1440;
+}
+
 export interface ShiftDayView {
   inactive?: boolean;
   date: string;
@@ -80,6 +89,8 @@ export interface ShiftDayView {
   calendarCode: string | null;
   annualLeaveDay: number | null;
   periods: ShiftPeriodView[];
+  /** Whole workday vs dated card, for display only. Never an overtime decision. */
+  plannedDifferenceMinutes?: number;
   permissions: ShiftPermissionView[];
   unmatchedPunches: number;
   /** Display only. Never used for overtime or settlement. */

@@ -109,6 +109,49 @@ function fixture() {
   };
 }
 describe("integrated Shifts read model", () => {
+  it("compares the shift to the dated card with the included break exactly once", async () => {
+    const { board, read } = fixture();
+    Object.assign(board.workers[0], {
+      requiredDailyMinutes: 480,
+      requiredMinutesByDate: { [date]: 540 },
+      cardBreakMinutesByDate: { [date]: 30 },
+    });
+    const period = board.assignments[0];
+    period.startTime = "14:30";
+    period.breakMinutes = 0;
+    for (const [end, delta] of [
+      ["00:00", 0], ["01:00", 60], ["00:30", 30], ["23:00", -60], ["23:30", -30],
+    ] as const) {
+      period.endTime = end;
+      expect((await read()).workers[0].days[0].plannedDifferenceMinutes).toBe(delta);
+    }
+  });
+
+  it("uses all assigned shifts across supervisors before filtering and ignores backup hours", async () => {
+    const { board, read } = fixture();
+    board.assignments = [
+      { ...assignment, startTime: "07:00", endTime: "10:00", breakMinutes: 0 },
+      { ...assignment, id: 2, startTime: "17:00", endTime: "00:00", supervisorId: 22, locationId: 22 },
+      { ...assignment, id: 3, startTime: "11:00", endTime: "12:00", takeoverBackup: true } as typeof assignment,
+    ];
+    const day = (await read(undefined, { locationId: 22 })).workers[0].days[0];
+    expect(day.periods).toHaveLength(1);
+    expect(day.plannedDifferenceMinutes).toBe(30);
+    Object.assign(board.workers[0], { cardBreakMinutesByDate: { [date]: 0 } });
+    expect((await read()).workers[0].days[0].plannedDifferenceMinutes).toBe(60);
+  });
+
+  it("does not label weekly rest, leave, unscheduled days or unknown targets as short", async () => {
+    const { board, read } = fixture();
+    board.assignments.push({ ...assignment, id: 2, workDate: "2026-11-30" },
+      { ...assignment, id: 3, workDate: "2026-12-04" });
+    const days = (await read()).workers[0].days;
+    expect(days[0].plannedDifferenceMinutes).toBe(0);
+    expect(days.slice(1).every(day => day.plannedDifferenceMinutes == null)).toBe(true);
+    Object.assign(board.workers[0], { requiredDailyMinutes: null });
+    expect((await read()).workers[0].days[0].plannedDifferenceMinutes).toBeUndefined();
+  });
+
   it("matches existing Sunday and Monday punches on first draft, re-edit, publication and cancellation", async () => {
     const {board, deps, read} = fixture();
     board.workers[0].calendar=[];

@@ -8,7 +8,6 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { periodClockRange } from "@/components/schedules/period-destination";
 import { addCalendarDays, sundayOf } from "@shared/weekly-schedule";
 import { shiftDaySnapshot } from "@shared/shift-day-snapshot";
 import { trpc } from "@/lib/trpc";
@@ -20,7 +19,7 @@ import {
   quickPlan,
   type QuickSession,
 } from "./quick-shift-model";
-import { shiftDateLabel, shiftText, shiftWorkerName } from "./shifts-format";
+import { shiftClockRange, shiftDateLabel, shiftText, shiftWorkerName } from "./shifts-format";
 import { balanceTime } from "./roster-model";
 import type { ShiftAccess } from "./shift-access";
 
@@ -353,7 +352,7 @@ export function ShiftQuickEdit({
         <div className="sv-q-scroll">
           <div className="sv-q-source">
             <bdi dir="ltr">
-              {periodClockRange(original.startTime, original.endTime)}
+              {shiftClockRange(original.startTime, original.endTime)}
             </bdi>
             <span>
               {[
@@ -457,7 +456,7 @@ export function ShiftQuickEdit({
                                   <>
                                     {t("استبدال", "Replace", "تبدیل کریں")}{" "}
                                     <bdi dir="ltr">
-                                      {periodClockRange(
+                                      {shiftClockRange(
                                         prev.startTime,
                                         prev.endTime,
                                       )}

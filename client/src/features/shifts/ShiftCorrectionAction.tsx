@@ -3,8 +3,7 @@ import { PencilLine } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import type { Language } from "@/lib/i18n";
 import type { ShiftPeriodView } from "@shared/shifts";
-import { periodClockRange } from "@/components/schedules/period-destination";
-import { shiftText } from "./shifts-format";
+import { shiftClockRange, shiftText } from "./shifts-format";
 
 type MakeupRef = { id: string; issueHash: string };
 type Period = Pick<ShiftPeriodView, "id" | "startTime" | "endTime">;
@@ -337,7 +336,7 @@ export function ShiftCorrectionAction({
           <div>
             {decision && <strong>{title} · </strong>}
             {t("الوقت الحالي", "Current hours", "موجودہ وقت")}{" "}
-            <bdi>{periodClockRange(originalStart, originalEnd)}</bdi>
+            <bdi>{shiftClockRange(originalStart, originalEnd)}</bdi>
           </div>
           {!remove && (
             <div className="sp-correction-times flex flex-wrap gap-3 [&_label]:grid">
