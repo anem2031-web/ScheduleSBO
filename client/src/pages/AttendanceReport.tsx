@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { reportLabels } from "@/lib/localized-data";
 import { useLanguage } from "@/lib/i18n";
 import { riyadhTime } from "@/lib/operational-date";
 import { operationalDate } from "@shared/operational-day";
@@ -39,8 +40,8 @@ export default function AttendanceReport({
     waiting: t("دون تسجيل", "No check-in", "اندراج نہیں"),
     unknown: t("غير متاح", "Unavailable", "دستیاب نہیں"),
   };
-  const rows = (q.data?.rows ?? []).filter((x) =>
-    [x.name, x.employeeId, x.department]
+  const rows = (q.data?.rows ?? []).map(row => reportLabels(row, language)).filter((x) =>
+    [x.name, x.originalName, x.employeeId, x.department, x.originalDepartment]
       .join(" ")
       .toLowerCase()
       .includes(term.trim().toLowerCase()),

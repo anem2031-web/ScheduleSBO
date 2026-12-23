@@ -1,4 +1,4 @@
-import { WEEK_DAY_NAMES } from "@shared/weekly-schedule";
+import { scheduleWords, calendarText } from "./schedule-language";
 import { normalizeDigits } from "@shared/display-format";
 import type { BoardAssignment, BoardWorker } from "./weekly-board-model";
 import { productBrand, productSignature, BRAND_PRINT_COLOR } from "@shared/brand";
@@ -71,15 +71,17 @@ const destinationKey = (destination: Destination) =>
     destination.locationId ?? destination.locationName,
     destination.departmentId ?? destination.departmentName,
   ]);
-const destinationLabel = (destination: Destination) =>
+const destinationLabel = (destination: Destination, language?: string) =>
   [destination.costCenter, destination.locationName, destination.departmentName]
     .filter(Boolean)
-    .join(" / ") || "جهة العمل غير محددة";
+    .join(" / ") || scheduleWords(language).t("جهة العمل غير محددة", "Workplace unspecified", "کام کی جگہ متعین نہیں");
 
 function describePeriod(
   assignment: ExportAssignment,
   worker: ExportWorker,
+  language?: string,
 ): ExportPeriod {
+  const { t } = scheduleWords(language);
   const start = clockMinute(assignment.startTime),
     end = clockMinute(assignment.endTime);
   const startNext = start < 270;
@@ -93,16 +95,16 @@ function describePeriod(
   return {
     time,
     phase: startNext
-      ? "بعد منتصف الليل"
+      ? t("بعد منتصف الليل", "After midnight", "آدھی رات کے بعد")
       : start < 720
-        ? "صباحًا"
+        ? t("صباحًا", "Morning", "صبح")
         : start < 960
-          ? "ظهرًا"
-          : "مساءً",
+          ? t("ظهرًا", "Afternoon", "دوپہر")
+          : t("مساءً", "Evening", "شام"),
     details: [
-      task ? `المهمة: ${task}` : "",
-      assignment.supervisorName ? `المشرف: ${assignment.supervisorName}` : "",
-      assignment.breakMinutes ? `راحة ${assignment.breakMinutes}د` : "",
+      task ? `${t("المهمة", "Task", "کام")}: ${task}` : "",
+      assignment.supervisorName ? `${t("المشرف", "Supervisor", "نگران")}: ${assignment.supervisorName}` : "",
+      assignment.breakMinutes ? t(`راحة ${assignment.breakMinutes}د`, `Break ${assignment.breakMinutes} min`, `وقفہ ${assignment.breakMinutes} منٹ`) : "",
       ...(worker.permissions ?? [])
         .filter((permission) => permission.workDate === assignment.workDate)
         .flatMap((permission) => {
@@ -112,7 +114,7 @@ function describePeriod(
           const end = Math.min(periodEnd, permissionEnd);
           if (end <= start) return [];
           const clock = (minute: number) => `${String(Math.floor(minute / 60) % 24).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}${minute >= 1440 ? " (+1)" : ""}`;
-          return [`استئذان ${clock(start)}–${clock(end)} · ${permission.mode === "departure" ? "خروج بإذن" : permission.mode === "excused" ? "معفى" : "يُعوّض"}`];
+          return [`${t("استئذان", "Time off", "اجازت")} ${clock(start)}–${clock(end)} · ${permission.mode === "departure" ? t("خروج بإذن", "Authorized departure", "اجازت سے روانگی") : permission.mode === "excused" ? t("معفى", "Excused", "معاف") : t("يُعوّض", "Make-up required", "وقت پورا کرنا ہوگا")}`];
         }),
     ].filter(Boolean),
   };
@@ -123,6 +125,7 @@ export function buildWeeklyExportRows({
   workers,
   assignments,
   dates,
+  language,
 }: ExportPayload): ExportRow[] {
   const byWorker = new Map<number, ExportAssignment[]>();
   for (const assignment of assignments) {
@@ -157,7 +160,7 @@ export function buildWeeklyExportRows({
       rows.push({
         worker,
         groupKey: key,
-        groupLabel: destinationLabel(group.destination),
+        groupLabel: destinationLabel(group.destination, language),
         days: dates.map((date): ExportDay => {
           const dayPeriods = group.periods
             .filter((period) => period.workDate === date)
@@ -170,7 +173,7 @@ export function buildWeeklyExportRows({
               kind: "work",
               label: "",
               periods: dayPeriods.map((period) =>
-                describePeriod(period, worker),
+                describePeriod(period, worker, language),
               ),
             };
           const calendar = worker.calendar.find((entry) => entry.date === date);
@@ -182,11 +185,11 @@ export function buildWeeklyExportRows({
                 : calendar.label.includes("راحة")
                   ? "rest"
                   : "leave";
-            return { kind, label: calendar.label, periods: [] };
+            return { kind, label: calendarText(calendar.label, language, calendar.code), periods: [] };
           }
           return new Date(`${date}T00:00:00Z`).getUTCDay() ===
             worker.weeklyRestDay
-            ? { kind: "rest", label: "راحة أسبوعية", periods: [] }
+            ? { kind: "rest", label: calendarText("راحة أسبوعية", language), periods: [] }
             : { kind: "empty", label: "—", periods: [] };
         }),
       });
@@ -201,19 +204,20 @@ export function buildWeeklyExportRows({
   );
 }
 
-function renderHtmlDay(day: ExportDay) {
+function renderHtmlDay(day: ExportDay, direction: "rtl" | "ltr") {
   if (!day.periods.length)
     return `<span class="day-label">${escape(day.label)}</span>`;
   return day.periods
     .map(
       (period) =>
-        `<div class="period"><small class="phase">${escape(period.phase)}</small><bdi dir="ltr">${escape(period.time)}</bdi>${period.details.map((detail) => `<small dir="rtl">${escape(detail)}</small>`).join("")}</div>`,
+        `<div class="period"><small class="phase">${escape(period.phase)}</small><bdi dir="ltr">${escape(period.time)}</bdi>${period.details.map((detail) => `<small dir="${direction}">${escape(detail)}</small>`).join("")}</div>`,
     )
     .join("");
 }
 
 export function buildWeeklyRosterHtml(payload: ExportPayload) {
   const brand = productBrand(payload.language);
+  const words = scheduleWords(payload.language);
   const rows = buildWeeklyExportRows(payload);
   let group = "";
   const body = rows
@@ -223,10 +227,10 @@ export function buildWeeklyRosterHtml(payload: ExportPayload) {
           ? `<tr class="group"><th colspan="8">${escape(groupLabel)}</th></tr>`
           : "";
       group = groupKey;
-      return `${heading}<tr><td><b>${escape(worker.name)}</b><br><small>${escape(worker.employeeId)}</small></td>${days.map((day) => `<td class="day-${day.kind}">${renderHtmlDay(day)}</td>`).join("")}</tr>`;
+      return `${heading}<tr><td><b>${escape(worker.name)}</b><br><small>${escape(worker.employeeId)}</small></td>${days.map((day) => `<td class="day-${day.kind}">${renderHtmlDay(day, words.direction)}</td>`).join("")}</tr>`;
     })
     .join("");
-  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${escape(brand.name)} — جدول ${escape(payload.center)} ${escape(payload.weekStart)}</title><style>${exportFontCss()}@page{size:A4 landscape;margin:10mm}body{font-family:Cairo,Arial,sans-serif;color:#172033;font-size:10px}h1{font-size:20px;margin-bottom:6px}p{margin:5px 0 15px}table{width:100%;table-layout:fixed;border-collapse:collapse}th,td{border:1px solid #bcc7d5;padding:6px;text-align:center;line-height:1.7;overflow-wrap:anywhere}thead{display:table-header-group;background:#edf2f7}tr{break-inside:avoid}.period{padding:4px 0}.period+.period{border-top:1px dashed #bcc7d5}.period bdi{white-space:nowrap;font-size:11px;font-weight:bold}.period small{display:block}.phase{color:#475569}.group th{text-align:right;background:#e5edf9}.day-annual{background:#dcfce7}.day-leave{background:#e0f2fe}.day-rest{background:#fef9c3}.day-empty{color:#64748b}.brand-footer{padding-top:12px!important;border:0!important;color:${BRAND_PRINT_COLOR};font-family:${brand.font},Cairo,sans-serif;font-size:11px;font-weight:700;text-align:center}tfoot{display:table-footer-group}@media print{thead{display:table-header-group}}</style></head><body><h1>الجدول الأسبوعي — ${escape(payload.center)}</h1><p>الأحد <bdi dir="ltr">${escape(payload.weekStart)}</bdi> إلى السبت <bdi dir="ltr">${escape(payload.dates[6] ?? "")}</bdi> · الأوقات بتوقيت الرياض · (+1) اليوم التالي</p><table><thead><tr><th style="width:14%">العامل</th>${payload.dates.map((date, i) => `<th>${WEEK_DAY_NAMES[i]}<br><bdi dir="ltr">${escape(date)}</bdi></th>`).join("")}</tr></thead><tbody>${body || '<tr><td colspan="8">لا توجد بيانات لهذا المركز خلال الأسبوع</td></tr>'}</tbody><tfoot><tr><td colspan="8" class="brand-footer" dir="${brand.direction}" lang="${payload.language === "ar" || !payload.language ? "ar" : "en"}">${escape(productSignature(payload.language))}</td></tr></tfoot></table><p>ساعات مخططة · مركز تكلفة واحد · مرتب حسب جهة الفترة الفعلية ثم الموقع والقسم · V27 = اليوم 27 من الإجازة السنوية</p></body></html>`;
+  return `<!doctype html><html lang="${payload.language === "en" ? "en" : payload.language === "ur" ? "ur" : "ar"}" dir="${words.direction}"><head><meta charset="utf-8"><title>${escape(brand.name)} — ${words.t("جدول", "Schedule", "شیڈول")} ${escape(payload.center)} ${escape(payload.weekStart)}</title><style>${exportFontCss()}@page{size:A4 landscape;margin:10mm}body{font-family:Cairo,Arial,sans-serif;color:#172033;font-size:10px}h1{font-size:20px;margin-bottom:6px}p{margin:5px 0 15px}table{width:100%;table-layout:fixed;border-collapse:collapse}th,td{border:1px solid #bcc7d5;padding:6px;text-align:center;line-height:1.7;overflow-wrap:anywhere}thead{display:table-header-group;background:#edf2f7}tr{break-inside:avoid}.period{padding:4px 0}.period+.period{border-top:1px dashed #bcc7d5}.period bdi{white-space:nowrap;font-size:11px;font-weight:bold}.period small{display:block}.phase{color:#475569}.group th{text-align:start;background:#e5edf9}.day-annual{background:#dcfce7}.day-leave{background:#e0f2fe}.day-rest{background:#fef9c3}.day-empty{color:#64748b}.brand-footer{padding-top:12px!important;border:0!important;color:${BRAND_PRINT_COLOR};font-family:${brand.font},Cairo,sans-serif;font-size:11px;font-weight:700;text-align:center}tfoot{display:table-footer-group}@media print{thead{display:table-header-group}}</style></head><body><h1>${words.title} — ${escape(payload.center)}</h1><p>${words.weekday(0)} <bdi dir="ltr">${escape(payload.weekStart)}</bdi> ${words.t("إلى", "to", "تا")} ${words.weekday(6)} <bdi dir="ltr">${escape(payload.dates[6] ?? "")}</bdi> · ${words.zone} · (+1) ${words.next}</p><table><thead><tr><th style="width:14%">${words.worker}</th>${payload.dates.map((date, i) => `<th>${words.weekday(i)}<br><bdi dir="ltr">${escape(date)}</bdi></th>`).join("")}</tr></thead><tbody>${body || `<tr><td colspan="8">${words.empty}</td></tr>`}</tbody><tfoot><tr><td colspan="8" class="brand-footer" dir="${brand.direction}" lang="${payload.language === "ar" || !payload.language ? "ar" : "en"}">${escape(productSignature(payload.language))}</td></tr></tfoot></table><p>${words.planned} · ${words.t("مركز تكلفة واحد · مرتب حسب جهة الفترة الفعلية ثم الموقع والقسم", "One cost center · grouped by workplace, location and department", "ایک لاگت مرکز · کام کی جگہ، مقام اور شعبے کے مطابق")} · ${words.annual}</p></body></html>`;
 }
 
 type TextLine = { text: string; direction: CanvasDirection; bold?: boolean };
@@ -315,6 +319,7 @@ export function paginateWeeklyExportRows<
 
 export async function exportWeeklyPng(payload: ExportPayload) {
   const brand = productBrand(payload.language);
+  const words = scheduleWords(payload.language);
   await document.fonts.load(`700 20px ${brand.font}`, brand.name);
   await document.fonts.ready;
   const canvas = document.createElement("canvas"),
@@ -325,7 +330,7 @@ export async function exportWeeklyPng(payload: ExportPayload) {
     text: string,
     width: number,
     bold = false,
-    direction: CanvasDirection = "rtl",
+    direction: CanvasDirection = words.direction,
   ): TextLine[] => {
     ctx.font = `${bold ? "bold " : ""}20px Cairo, Arial`;
     return wrapText(ctx, text, width).map((line) => ({
@@ -387,18 +392,18 @@ export async function exportWeeklyPng(payload: ExportPayload) {
     ctx.fillStyle = "white";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = "#172033";
-    ctx.direction = "rtl";
+    ctx.direction = words.direction;
     ctx.textAlign = "right";
     ctx.font = "bold 32px Cairo, Arial";
-    draw(`الجدول الأسبوعي — ${payload.center}`, PNG_WIDTH - PNG_MARGIN, 50);
+    draw(`${words.title} — ${payload.center}`, PNG_WIDTH - PNG_MARGIN, 50);
     ctx.font = "21px Cairo, Arial";
     draw(
-      `الأحد \u2066${payload.weekStart}\u2069 إلى السبت \u2066${payload.dates[6]}\u2069 · (+1) اليوم التالي · جزء ${pageIndex + 1}/${pages.length}`,
+      `${words.weekday(0)} \u2066${payload.weekStart}\u2069 ${words.t("إلى", "to", "تا")} ${words.weekday(6)} \u2066${payload.dates[6]}\u2069 · (+1) ${words.next} · ${words.part} ${pageIndex + 1}/${pages.length}`,
       PNG_WIDTH - PNG_MARGIN,
       90,
     );
     draw(
-      "V27 = اليوم 27 من الإجازة السنوية · الأوقات بتوقيت الرياض",
+      `${words.annual} · ${words.zone}`,
       PNG_WIDTH - PNG_MARGIN,
       125,
     );
@@ -407,13 +412,13 @@ export async function exportWeeklyPng(payload: ExportPayload) {
     ctx.fillRect(PNG_MARGIN, y, PNG_WIDTH - PNG_MARGIN * 2, 70);
     ctx.fillStyle = "#172033";
     ctx.font = "bold 22px Cairo, Arial";
-    draw("العامل", PNG_WIDTH - PNG_MARGIN - 12, y + 42);
+    draw(words.worker, PNG_WIDTH - PNG_MARGIN - 12, y + 42);
     payload.dates.forEach((date, i) => {
       const x =
         PNG_WIDTH - PNG_MARGIN - PNG_NAME_WIDTH - i * PNG_COL_WIDTH - 12;
-      ctx.direction = "rtl";
+      ctx.direction = words.direction;
       ctx.font = "bold 22px Cairo, Arial";
-      draw(WEEK_DAY_NAMES[i], x, y + 28);
+      draw(words.weekday(i), x, y + 28);
       ctx.direction = "ltr";
       ctx.font = "19px Arial";
       draw(date, x, y + 56);
@@ -466,19 +471,19 @@ export async function exportWeeklyPng(payload: ExportPayload) {
       y += item.height;
     }
     if (!page.length) {
-      ctx.direction = "rtl";
+      ctx.direction = words.direction;
       ctx.font = "22px Cairo, Arial";
       draw(
-        "لا توجد بيانات لهذا المركز خلال الأسبوع",
+        words.empty,
         PNG_WIDTH - PNG_MARGIN,
         y + 40,
       );
     }
-    ctx.direction = "rtl";
+    ctx.direction = words.direction;
     ctx.font = "19px Cairo, Arial";
     ctx.fillStyle = "#475569";
     draw(
-      `ساعات مخططة · ${pageIndex + 1}/${pages.length}`,
+      `${words.planned} · ${pageIndex + 1}/${pages.length}`,
       PNG_WIDTH - PNG_MARGIN,
       canvas.height - 58,
     );
@@ -495,7 +500,7 @@ export async function exportWeeklyPng(payload: ExportPayload) {
       url = URL.createObjectURL(blob);
     link.href = url;
     link.download = normalizeDigits(
-      `${brand.name}-جدول-${payload.center}-${payload.weekStart}${pages.length > 1 ? `-جزء-${pageIndex + 1}` : ""}.png`,
+      `${brand.name}-${words.t("جدول", "Schedule", "شیڈول")}-${payload.center}-${payload.weekStart}${pages.length > 1 ? `-${words.part}-${pageIndex + 1}` : ""}.png`,
     );
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);

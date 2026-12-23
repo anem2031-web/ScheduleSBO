@@ -1,3 +1,4 @@
+import { supervisorMessage } from "@/lib/supervisor-message";
 import { useEffect, useState } from "react";
 import { PencilLine } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -263,7 +264,7 @@ export function ShiftCorrectionAction({
               )}
             </p>
           )}
-          {confirm.error && <p role="alert">{confirm.error.message}</p>}
+          {confirm.error && <p role="alert">{supervisorMessage(confirm.error.message, language)}</p>}
           <button
             type="button"
             className="sp-button rounded-lg border px-3 py-2"
@@ -394,7 +395,7 @@ export function ShiftCorrectionAction({
           </p>
           {submit.error && (
             <p role="alert" className="sp-detail-issue">
-              {submit.error.message}
+              {supervisorMessage(submit.error.message, language)}
             </p>
           )}
           {query.isError && (

@@ -197,6 +197,26 @@ function fixture(
   return records;
 }
 describe("server-paged destination-aware weekly roster", () => {
+  it("localizes supervisor planning and export without changing canonical filters or IDs", async () => {
+    fixture([{ ...row, worker: { ...row.worker, nameEn: "Khokan", nameUr: "کھوکن" } }], {
+      branches: [centers[0], { ...centers[1], nameEn: "Office" }],
+      departments: [depts[0], { ...depts[1], nameEn: "Support", nameUr: "معاونت" }],
+      job_titles: [jobs[0], { ...jobs[1], titleEn: "Attendant" }],
+    });
+    const actor = { id: 12, role: "supervisor" as const };
+    const en = await getWeeklyBoardPage(actor, week, { displayLanguage: "en" });
+    expect(en.workers[0]).toMatchObject({ id: 7, name: "Khokan", departmentName: "Support", jobTitleName: "Attendant", costCenter: "Office" });
+    expect(en.centers).toContain("الإدارة");
+    expect(en.displayLabels?.centers[2]).toBe("Office");
+    expect(en.assignments[0]).toMatchObject({ costCenterId: 2, costCenter: "Office", departmentName: "Support" });
+    const ur = await getWeeklyBoardExport(actor, week, { center: "الإدارة", displayLanguage: "ur" });
+    expect(ur.workers[0]).toMatchObject({ name: "کھوکن", departmentName: "معاونت", jobTitleName: "بوفيه" });
+    expect(ur.assignments.map(a => a.costCenterId)).toEqual([2]);
+    const ar = await getWeeklyBoardPage(actor, week, { displayLanguage: "ar" });
+    expect(ar.workers[0].name).toBe("كوكن");
+    expect(ar.displayLabels).toBeUndefined();
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.absences.mockResolvedValue(new Map());

@@ -63,6 +63,7 @@ import { temporaryPunchEdit } from "./punch-edit-window";
 import { deriveMorningTakeover } from "../../../shared/work-policy";
 import { policyCalendarRest } from "../../../shared/policy-scheduling";
 import { SHIFTS_PAGE_SIZE } from "../../../shared/shifts";
+import { rosterLabels } from "../shifts/roster-labels";
 import { shiftRosterOrder, type RosterLanguage } from "./shift-roster-order";
 
 type Actor = Pick<
@@ -72,6 +73,7 @@ type Actor = Pick<
 type CostCenter = Pick<typeof branches.$inferSelect, "id" | "code" | "nameAr">;
 export type WeeklyBoardPageInput = {
   sortLanguage?: RosterLanguage;
+  displayLanguage?: RosterLanguage;
   center?: string;
   search?: string;
   offset?: number;
@@ -375,7 +377,7 @@ export async function getWeeklyBoardComplete(actor: Actor, weekStart: string) {
 export async function getWeeklyBoardExport(
   actor: Actor,
   weekStart: string,
-  input: Pick<WeeklyBoardPageInput, "center"> = {},
+  input: Pick<WeeklyBoardPageInput, "center" | "displayLanguage"> = {},
 ) {
   if (!rbac.hasPermission(actor, rbac.SCHEDULE_EXPORT))
     throw new TRPCError({
@@ -390,7 +392,7 @@ export async function getWeeklyBoardExport(
   return loadWeeklyBoard(
     actor,
     weekStart,
-    { center: input.center.trim() },
+    { center: input.center.trim(), displayLanguage: input.displayLanguage },
     true,
   );
 }
@@ -461,6 +463,9 @@ async function loadWeeklyBoard(
   // and destination permissions. Exports keep their existing grouping.
   const plannerLanguage = !exporting && !operational && actor.role === "supervisor"
     ? input.sortLanguage : undefined;
+  // Switching labels must not change the current page, filters, draft or ownership.
+  const displayLanguage = operational ? undefined : input.displayLanguage ?? plannerLanguage;
+  const labelLanguage = rosterLanguage ?? displayLanguage;
   const sortLanguage = rosterLanguage ?? plannerLanguage;
   const roster = sortLanguage && shiftRosterOrder(sortLanguage, weekStart, weekEnd);
   const scopedWorkers = db
@@ -633,9 +638,9 @@ async function loadWeeklyBoard(
       : new Map<number, ApprovedAbsence>(),
     db.select().from(departments),
     db.select().from(jobTitles),
-    rosterLanguage && rosterLanguage !== "ar"
+    labelLanguage && labelLanguage !== "ar"
       ? db.select().from(translations).where(and(
-          eq(translations.language, rosterLanguage),
+          eq(translations.language, labelLanguage),
           inArray(translations.entityType, ["shift_center", "shift_location", "shift_supervisor"]),
         ))
       : [],
@@ -731,6 +736,13 @@ async function loadWeeklyBoard(
     branchLocations: orgBranchLocations,
     locationDepartments: orgLocationDepartments,
   };
+  const scoped = authorizedDestinations(actor, catalog);
+  const labels = displayLanguage && displayLanguage !== "ar"
+    ? rosterLabels(scoped, displayLanguage, rosterAliases) : undefined;
+  const supervisorLabel = (id: number, name?: string | null) => {
+    const source = name ?? `مشرف ${id}`;
+    return labels?.supervisor(id, source) ?? source;
+  };
   const primariesByWorker = new Map(
     selectedWorkers.map(({ worker, settings }) => [
       worker.id,
@@ -820,12 +832,19 @@ async function loadWeeklyBoard(
           ),
       ]),
     ).sort((a, b) => a.localeCompare(b, "ar")),
-    destinations: authorizedDestinations(actor, catalog),
+    destinations: scoped,
+    // Only authorized catalog entries are exposed. Center filter values stay canonical.
+    ...(labels && { displayLabels: {
+      centers: Object.fromEntries(labels.centers),
+      departments: Object.fromEntries(labels.departments),
+      locations: Object.fromEntries(labels.locations),
+      jobs: Object.fromEntries(labels.jobs),
+    }}),
     supervisors,
     workers: selectedWorkers.map(({ worker, settings, departmentName, leadsTeam }) => {
       const job = orgJobTitles.find((item) => item.id === worker.jobTitleId);
       const translatedTitle =
-        rosterLanguage === "en" ? job?.titleEn : rosterLanguage === "ur" ? job?.titleUr : null;
+        labelLanguage === "en" ? job?.titleEn : labelLanguage === "ur" ? job?.titleUr : null;
       const center = orgBranches.find((item) =>
         centerKeys(item).includes(settings?.branch ?? ""),
       );
@@ -850,24 +869,24 @@ async function loadWeeklyBoard(
         employeeId: worker.employeeId,
         status: worker.status,
         ...(stops.has(worker.id) && {inactiveDates:policyDates.filter(day=>isStopped(stops.get(worker.id),day))}),
-        name: (plannerLanguage === "en" ? worker.nameEn?.trim() : plannerLanguage === "ur" ? worker.nameUr?.trim() : null) || worker.nameAr,
+        name: (displayLanguage === "en" ? worker.nameEn?.trim() : displayLanguage === "ur" ? worker.nameUr?.trim() : null) || worker.nameAr,
         ...(operational
           ? { nameEn: worker.nameEn, nameUr: worker.nameUr, rosterSupervisor: leadsTeam === 1 }
           : {}),
         departmentId: worker.departmentId,
-        departmentName: departmentName ?? "قسم غير محدد",
+        departmentName: labels?.departments.get(worker.departmentId ?? 0) ?? departmentName ?? labels?.fallback("قسم غير محدد") ?? "قسم غير محدد",
         costCenterId: center?.id ?? null,
         locationId: primariesByWorker.get(worker.id)!.locationId,
         jobTitleId: worker.jobTitleId,
-        jobTitleName: translatedTitle?.trim() || job?.titleAr || "مهمة غير محددة",
-        costCenter: centerLabel(settings?.branch ?? null, orgBranches),
+        jobTitleName: translatedTitle?.trim() || job?.titleAr || labels?.fallback("مهمة غير محددة") || "مهمة غير محددة",
+        costCenter: labels?.centers.get(center?.id ?? 0) ?? centerLabel(settings?.branch ?? null, orgBranches),
         locationName:
-          explicitLocation?.nameAr ??
+          labels?.locations.get(explicitLocation?.id ?? 0) ?? explicitLocation?.nameAr ??
           (inferredLocations.length === 1
-            ? inferredLocations[0].nameAr
+            ? labels?.locations.get(inferredLocations[0].id) ?? inferredLocations[0].nameAr
             : inferredLocations.length
-              ? "مواقع متعددة — يلزم تحديد الموقع"
-              : "موقع غير محدد"),
+              ? labels?.fallback("مواقع متعددة — يلزم تحديد الموقع") ?? "مواقع متعددة — يلزم تحديد الموقع"
+              : labels?.fallback("موقع غير محدد") ?? "موقع غير محدد"),
         weeklyPlan:weeklyPlan(policyDates,settingsByWorker.get(worker.id)!,day=>
           calendarByWorker.get(worker.id)?.find(e=>dateString(e.date)===day)?.code),
         requiredDailyMinutes: settings
@@ -896,7 +915,7 @@ async function loadWeeklyBoard(
         supervisors: (linksByWorker.get(worker.id) ?? []).map(
           ({ link, name, isActive }) => ({
             id: link.supervisorId,
-            name: name ?? `مشرف ${link.supervisorId}`,
+            name: supervisorLabel(link.supervisorId, name),
             isActive,
             effectiveFrom: dateString(link.effectiveFrom),
             effectiveTo: link.effectiveTo ? dateString(link.effectiveTo) : null,
@@ -923,19 +942,21 @@ async function loadWeeklyBoard(
     assignments: assignments
       .filter(a=>!isStopped(stops.get(a.workerId),dateString(a.workDate)))
       .map((assignment) => {
+        const destination = destinationLabels(
+          resolveStoredDestination(assignment, primariesByWorker.get(assignment.workerId)!),
+          catalog,
+        );
         return {
           ...assignment,
           takeoverBackup: backupPeriodIds.has(assignment.id),
-          ...destinationLabels(
-            resolveStoredDestination(
-              assignment,
-              primariesByWorker.get(assignment.workerId)!,
-            ),
-            catalog,
-          ),
-          supervisorName:
-            supervisorNames.get(assignment.supervisorId) ??
-            `مشرف ${assignment.supervisorId}`,
+          ...destination,
+          ...(labels && {
+            costCenter: labels.centers.get(destination.costCenterId ?? 0) ?? labels.fallback(destination.costCenter),
+            locationName: labels.locations.get(destination.locationId ?? 0) ?? labels.fallback(destination.locationName),
+            departmentName: labels.departments.get(destination.departmentId ?? 0) ?? labels.fallback(destination.departmentName),
+            jobTitleName: labels.jobs.get(destination.jobTitleId ?? 0) ?? labels.fallback(destination.jobTitleName),
+          }),
+          supervisorName: supervisorLabel(assignment.supervisorId, supervisorNames.get(assignment.supervisorId)),
           workDate: dateString(assignment.workDate),
           startTime: assignment.startTime.slice(0, 5),
           endTime: assignment.endTime.slice(0, 5),

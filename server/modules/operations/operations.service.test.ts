@@ -33,8 +33,12 @@ import {
 const worker = {
   id: 12,
   name: "عامل",
+  nameEn: "Worker",
+  nameUr: "کارکن",
   employeeId: "12",
   department: "تشغيل",
+  departmentEn: "Operations",
+  departmentUr: null,
   requiredHours: "9",
   restDay: 5,
   costCenter: "حديقة",

@@ -1,3 +1,4 @@
+import { supervisorMessage } from "@/lib/supervisor-message";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -219,7 +220,7 @@ export function PlannedOvertimeDialog({
               )}
             {options.isError && (
               <p role="alert" className="text-sm text-destructive">
-                {normalizeDigits(options.error.message)}
+                {normalizeDigits(supervisorMessage(options.error.message, language))}
               </p>
             )}
           </div>

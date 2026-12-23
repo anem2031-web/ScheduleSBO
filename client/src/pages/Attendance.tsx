@@ -1,3 +1,4 @@
+import { supervisorMessage } from "@/lib/supervisor-message";
 import AttendanceReport from "./AttendanceReport";
 import TimeReport from "./TimeReport";
 import { operationalDate } from "@shared/operational-day";
@@ -117,7 +118,7 @@ export default function Attendance() {
       void refreshReports();
     } catch (error: any) {
       console.error("Check-in failed:", error);
-      toast.error(error?.message || text("تعذّر تسجيل الحضور", "Could not record check-in", "حاضری درج نہیں ہو سکی"));
+      toast.error((error?.message && supervisorMessage(error.message, language)) || text("تعذّر تسجيل الحضور", "Could not record check-in", "حاضری درج نہیں ہو سکی"));
     }
   };
 
@@ -134,7 +135,7 @@ export default function Attendance() {
       void refreshReports();
     } catch (error: any) {
       console.error("Check-out failed:", error);
-      toast.error(error?.message || text("تعذّر تسجيل الانصراف", "Could not record check-out", "روانگی درج نہیں ہو سکی"));
+      toast.error((error?.message && supervisorMessage(error.message, language)) || text("تعذّر تسجيل الانصراف", "Could not record check-out", "روانگی درج نہیں ہو سکی"));
     }
   };
 
@@ -184,7 +185,7 @@ export default function Attendance() {
       closeCorrectionDialog();
     } catch (error: any) {
       console.error("Attendance correction failed:", error);
-      toast.error(error?.message || text("تعذّر إرسال طلب التصحيح", "Could not submit correction", "درستگی کی درخواست نہیں بھیجی جا سکی"));
+      toast.error((error?.message && supervisorMessage(error.message, language)) || text("تعذّر إرسال طلب التصحيح", "Could not submit correction", "درستگی کی درخواست نہیں بھیجی جا سکی"));
     }
   };
 
@@ -199,7 +200,7 @@ export default function Attendance() {
       await Promise.all([refreshReports(), refetchPendingCorrections(), refetchToday()]);
     } catch (error: any) {
       console.error("Attendance correction review failed:", error);
-      toast.error(error?.message || text("تعذّر معالجة طلب التصحيح", "Could not process correction", "درستگی پر کارروائی نہیں ہو سکی"));
+      toast.error((error?.message && supervisorMessage(error.message, language)) || text("تعذّر معالجة طلب التصحيح", "Could not process correction", "درستگی پر کارروائی نہیں ہو سکی"));
     }
   };
 

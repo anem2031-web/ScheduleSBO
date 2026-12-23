@@ -1,4 +1,5 @@
 import { memo, useCallback } from "react";
+import { calendarText } from "./schedule-language";
 import { Button } from "@/components/ui/button";
 import {
   activeSupervisorLink,
@@ -63,9 +64,7 @@ const WeeklyRosterCell = memo(function WeeklyRosterCell({
           <div
             className={`rounded px-2 py-1 text-xs ${/سنوية|V\d+/.test(rest) ? "bg-emerald-100 text-emerald-950" : "bg-muted"}`}
           >
-            {rest === "راحة أسبوعية"
-              ? text("راحة أسبوعية", "Weekly day off", "ہفتہ وار چھٹی")
-              : normalizeDigits(rest)}
+            {normalizeDigits(calendarText(rest, language, worker.calendar.find(item => item.date === date)?.code))}
           </div>
         )}
         {permissions.map((permission) => (
@@ -238,7 +237,7 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
             <input
               className="mt-1"
               type="checkbox"
-              aria-label={`تحديد ${normalizeDigits(worker.name)}`}
+              aria-label={`${text("تحديد", "Select", "منتخب کریں")} ${normalizeDigits(worker.name)}`}
               checked={selected}
               onChange={(event) => onSelect(worker.id, event.target.checked)}
             />

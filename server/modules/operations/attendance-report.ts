@@ -55,7 +55,8 @@ export async function timeReport(viewer:Parameters<typeof scopeFor>[0], date:str
     if(!approvedMinutes && !row.first && !row.last && !row.review && row.status!=="unknown")return [];
     const complete=!row.pendingEvidence;
     return [{
-      workerId:row.id,name:row.name,employeeId:row.employeeId,department:row.department,date:row.date,
+      workerId:row.id,name:row.name,nameEn:row.nameEn,nameUr:row.nameUr,employeeId:row.employeeId,
+      department:row.department,departmentEn:row.departmentEn,departmentUr:row.departmentUr,date:row.date,
       first:row.first,last:row.last,
       observedLate:complete?row.observedLate:null,late:complete?row.late:null,
       excluded:complete?row.excludedMakeup:null,extra:complete?row.extra:null,
@@ -95,11 +96,8 @@ export async function attendanceReport(
       .flatMap(([date, allowed]) =>
         people
           .filter((p) => (!allowed || allowed.has(p.id)) && !isStopped(stops.get(p.id),date))
-          .map(({ id, name, employeeId, department }) => ({
-            id,
-            name,
-            employeeId,
-            department,
+          .map(({ id, name, nameEn, nameUr, employeeId, department, departmentEn, departmentUr }) => ({
+            id, name, nameEn, nameUr, employeeId, department, departmentEn, departmentUr,
             date,
             ...describeDay(data.get(id)?.get(date)),
           })),

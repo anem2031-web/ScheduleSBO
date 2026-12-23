@@ -1,3 +1,4 @@
+import { supervisorMessage } from "@/lib/supervisor-message";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -157,7 +158,7 @@ export default function PolicyReviews() {
     );
   };
   const onError = (error: { message: string }) =>
-    toast.error(normalizeDigits(error.message));
+    toast.error(normalizeDigits(supervisorMessage(error.message, language)));
   const explain = trpc.policies.explain.useMutation({
     onSuccess: saved,
     onError,
@@ -499,7 +500,7 @@ export default function PolicyReviews() {
           role="alert"
           className="rounded-xl border border-destructive/30 bg-destructive/5 p-4"
         >
-          <p>{normalizeDigits(query.error.message)}</p>
+          <p>{normalizeDigits(supervisorMessage(query.error.message, language))}</p>
           <Button
             variant="outline"
             className="mt-3"
@@ -983,7 +984,7 @@ export default function PolicyReviews() {
                     )}
                     {history.isError && (
                       <p role="alert" className="text-sm text-destructive">
-                        {normalizeDigits(history.error.message)}
+                        {normalizeDigits(supervisorMessage(history.error.message, language))}
                       </p>
                     )}
                     {history.data && history.data.length > 0 && (
@@ -1292,7 +1293,7 @@ export default function PolicyReviews() {
                           "کیس لوڈ ہو رہا ہے…",
                         )
                       : query.isError
-                        ? normalizeDigits(query.error.message)
+                        ? normalizeDigits(supervisorMessage(query.error.message, language))
                         : text(
                             "الحالة لم تعد ضمن النتائج الحالية. حدّث القائمة.",
                             "This case is no longer in the current results. Refresh the list.",

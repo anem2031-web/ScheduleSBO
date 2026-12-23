@@ -1,3 +1,4 @@
+import { supervisorMessage } from "@/lib/supervisor-message";
 import { useState } from "react";
 import { Clock3 } from "lucide-react";
 import { toast } from "sonner";
@@ -282,7 +283,7 @@ function Editor({
         <div className="rounded-xl bg-muted p-3 text-sm" aria-live="polite">
           {current.locked
             ? t("هذا اليوم مقفل للتعديل", "Editing locked", "ترمیم بند ہے")
-            : (preview.error?.message ??
+            : (preview.error ? supervisorMessage(preview.error.message, language) :
               (!available
                 ? t("جارٍ التحقق…", "Checking…", "جانچ جاری ہے…")
                 : removing
@@ -301,7 +302,7 @@ function Editor({
         </div>
         {save.error && (
           <p role="alert" className="text-sm text-red-700">
-            {save.error.message}
+            {supervisorMessage(save.error.message, language)}
           </p>
         )}
         <div className="flex flex-wrap items-center gap-2 text-sm">

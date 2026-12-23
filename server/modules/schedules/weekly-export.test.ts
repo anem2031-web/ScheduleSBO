@@ -27,6 +27,22 @@ const fixture = () =>
   }) as unknown as Payload;
 
 describe("weekly print roster readability and escaping", () => {
+  it.each([
+    ["en", "ltr", "Weekly schedule", "Sunday", "Weekly day off", "Break 30 min", "Annual leave"],
+    ["ur", "rtl", "ہفتہ وار شیڈول", "اتوار", "ہفتہ وار چھٹی", "وقفہ 30 منٹ", "سالانہ چھٹی"],
+  ])("exports the selected language including shift details in %s", (language, dir, title, day, rest, pause, annual) => {
+    const payload = fixture();
+    payload.language = language;
+    payload.assignments = [{ workerId: 1, workDate: payload.dates[1], startTime: "14:30",
+      endTime: "00:00", breakMinutes: 30 }] as Payload["assignments"];
+    payload.workers[0].calendar = [{ date: payload.dates[2], code: "ANNUAL_LEAVE",
+      label: "إجازة سنوية V13", annualLeaveStartDate: null, annualLeaveDay: 13 }];
+    const html = buildWeeklyRosterHtml(payload);
+    expect(html).toContain(`<html lang="${language}" dir="${dir}">`);
+    for (const value of [title, day, rest, pause, annual, "V13", "14:30–00:00"]) expect(html).toContain(value);
+    expect(html).not.toMatch(/الجدول الأسبوعي|إجازة سنوية|راحة أسبوعية|راحة 30د/);
+  });
+
   it("prints approved permission only over the matching period and clips it to that destination", () => {
     const payload = fixture();
     payload.workers[0].permissions = [

@@ -1,3 +1,4 @@
+import { supervisorMessage } from "@/lib/supervisor-message";
 import { useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { useLanguage } from "@/lib/i18n";
@@ -187,7 +188,7 @@ export function PolicyDepartures({
           role="alert"
           className="rounded-lg border border-destructive/30 p-4 text-sm"
         >
-          {normalizeDigits(query.error.message)}
+          {normalizeDigits(supervisorMessage(query.error.message, language))}
         </p>
       )}
       {query.data?.ready === false && (

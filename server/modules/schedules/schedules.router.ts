@@ -251,6 +251,7 @@ export const schedulesRouter = router({
   getWeeklyBoardPage: protectedProcedure
     .input(z.object({
       sortLanguage: z.enum(["ar", "en", "ur"]).optional(),
+      displayLanguage: z.enum(["ar", "en", "ur"]).optional(),
       weekStart: dateStr,
       center: z.string().max(255).optional(),
       search: z.string().max(100).optional(),
@@ -261,7 +262,7 @@ export const schedulesRouter = router({
     .query(({ ctx, input }) => weeklyBoardService.getWeeklyBoardPage(ctx.user, input.weekStart, input)),
 
   getWeeklyBoardExport: protectedProcedure
-    .input(z.object({ weekStart: dateStr, center: z.string().max(255).optional() }))
+    .input(z.object({ weekStart: dateStr, center: z.string().max(255).optional(), displayLanguage: z.enum(["ar", "en", "ur"]).optional() }))
     .query(({ ctx, input }) => weeklyBoardService.getWeeklyBoardExport(ctx.user, input.weekStart, input)),
 
   swapWeeklyRest: protectedProcedure

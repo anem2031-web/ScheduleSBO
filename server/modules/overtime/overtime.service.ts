@@ -574,20 +574,20 @@ export async function listOvertime(
   );
   const localCenters=centers.filter(c=>isCostCenterAllowed(actor,c.id));
   const branchKeys=localCenters.flatMap(c=>[String(c.id),c.code,c.nameAr,c.nameEn].filter((s):s is string=>!!s));
-  const members=branchKeys.length?await db.select({id:workers.id,name:workers.nameAr,branch:workerScheduleSettings.branch}).from(workerScheduleSettings)
+  const members=branchKeys.length?await db.select({id:workers.id,name:workers.nameAr,nameEn:workers.nameEn,nameUr:workers.nameUr,branch:workerScheduleSettings.branch}).from(workerScheduleSettings)
     .innerJoin(workers,eq(workers.id,workerScheduleSettings.workerId))
     .where(and(inArray(workerScheduleSettings.branch,branchKeys),ids?inArray(workers.id,ids):undefined,visibleDuring(input.fromDate,input.toDate))):[];
   const evaluationIds=Array.from(new Set([...members.map(m=>m.id),...assignments.map(x=>x.assignment.workerId)]));
   const weeks=evaluationIds.length?await weeklyEvaluations(evaluationIds,input.fromDate,input.toDate):undefined;
   const evaluations=weeks?.evaluations;
-  const weeklyRows=new Map<string,WeekSummary & {name:string;workerId:number;costCenterId:number|null}>();
+  const weeklyRows=new Map<string,WeekSummary & {name:string;nameEn?:string|null;nameUr?:string|null;workerId:number;costCenterId:number|null}>();
   for(const member of members){
     const center=localCenters.find(c=>[String(c.id),c.nameAr,c.nameEn,c.code].includes(member.branch));
     if(!center)continue;
     for(let start=settlementSunday(input.fromDate);start<=input.toDate;start=addCalendarDays(start,7)){
       const k=member.id+":"+start;
       const summary=weeks?.summaries.get(k);
-      if(summary?.exempt)weeklyRows.set(k,{...summary,workerId:member.id,name:member.name,costCenterId:center.id});
+      if(summary?.exempt)weeklyRows.set(k,{...summary,workerId:member.id,name:member.name,nameEn:member.nameEn,nameUr:member.nameUr,costCenterId:center.id});
     }
   }
   const settlementCandidates = assignments.flatMap(({assignment,primaryBranch,workerName,nameEn,nameUr,employeeId})=>{
@@ -597,7 +597,7 @@ export async function listOvertime(
     const evidence=settlementEvidence(evaluations?.get(assignment.workerId)?.get(workDate),assignment.id,week);
     const origin=source(assignment,primaryBranch);
     if(!allowed(origin))return [];
-    if(week?.part==="weekly")weeklyRows.set(assignment.workerId+":"+settlementSunday(workDate),{...week.summary,name:workerName??String(assignment.workerId),workerId:assignment.workerId,costCenterId:origin.costCenterId});
+    if(week?.part==="weekly")weeklyRows.set(assignment.workerId+":"+settlementSunday(workDate),{...week.summary,name:workerName??String(assignment.workerId),nameEn,nameUr,workerId:assignment.workerId,costCenterId:origin.costCenterId});
     if(!evidence)return [];
     const person=records.find(x=>x.overtime.workerId===assignment.workerId) ?? punches.find(x=>x.punch.workerId===assignment.workerId);
     const actualRecords=records.filter(x=>x.overtime.assignmentId===assignment.id && x.overtime.overtimeKind==="actual");

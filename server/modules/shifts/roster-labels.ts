@@ -56,6 +56,7 @@ export function rosterLabels(
     fallback(source: string) {
       switch (source) {
         case "مركز غير محدد": return localized("Unspecified center", "مرکز متعین نہیں") ?? source;
+        case "مواقع متعددة — يلزم تحديد الموقع": return localized("Multiple locations — select one", "متعدد مقامات — ایک منتخب کریں") ?? source;
         case "موقع غير محدد": return localized("Unspecified location", "مقام متعین نہیں") ?? source;
         case "قسم غير محدد": return localized("Unspecified department", "شعبہ متعین نہیں") ?? source;
         case "مهمة غير محددة": return localized("Unspecified role", "ذمہ داری متعین نہیں") ?? source;

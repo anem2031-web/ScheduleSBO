@@ -1,3 +1,4 @@
+import { supervisorMessage } from "@/lib/supervisor-message";
 import { useEffect, useState } from "react";
 import { ChevronDown, ClipboardList } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -212,7 +213,7 @@ export function ShiftCorrections({
           )}
           {error && (
             <p role="alert" className="text-destructive">
-              {error.message}
+              {supervisorMessage(error.message, language)}
             </p>
           )}
           {list.isLoading && (

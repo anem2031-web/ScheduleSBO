@@ -7,6 +7,26 @@ export function localizedName(
   return selected?.trim() || item.nameAr?.trim() || item.nameEn?.trim() || item.nameUr?.trim() || "";
 }
 
+/** Project display names only. Keep the source name for search and the ID for grouping. */
+export function reportLabels<T extends {
+  name: string | null;
+  nameEn?: string | null;
+  nameUr?: string | null;
+  department?: string | null;
+  departmentEn?: string | null;
+  departmentUr?: string | null;
+}>(row: T, language: "ar" | "en" | "ur") {
+  return {
+    ...row,
+    originalName: row.name,
+    originalDepartment: row.department,
+    name: localizedName({ nameAr: row.name, nameEn: row.nameEn, nameUr: row.nameUr }, language),
+    department: localizedName({
+      nameAr: row.department, nameEn: row.departmentEn, nameUr: row.departmentUr,
+    }, language),
+  };
+}
+
 export function localizedJobTitle(
   item: { titleAr?: string | null; titleEn?: string | null; titleUr?: string | null },
   language: "ar" | "en" | "ur",

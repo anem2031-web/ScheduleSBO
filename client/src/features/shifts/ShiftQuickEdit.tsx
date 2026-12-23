@@ -1,3 +1,4 @@
+import { supervisorMessage } from "@/lib/supervisor-message";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, RotateCcw, Save, X } from "lucide-react";
@@ -72,7 +73,7 @@ export function ShiftQuickEdit({
   const utils = trpc.useUtils();
   // Fetch only this worker. Never infer missing periods from a filtered roster.
   const board = trpc.schedules.getWeeklyBoardPage.useQuery(
-    { weekStart, workerIds: [worker.id], limit: 1, offset: 0 },
+    { weekStart, displayLanguage: language, workerIds: [worker.id], limit: 1, offset: 0 },
     {
       enabled: active,
       refetchOnMount: "always",
@@ -385,7 +386,7 @@ export function ShiftQuickEdit({
           )}
           {problem ? (
             <div className="sv-q-error" role="alert">
-              {problem}
+              {supervisorMessage(problem, language)}
               {board.isError && (
                 <button type="button" onClick={() => void board.refetch()}>
                   {t("إعادة المحاولة", "Retry", "دوبارہ کوشش")}
@@ -586,7 +587,7 @@ export function ShiftQuickEdit({
         </div>
         {error && (
           <p role="alert" className="sv-q-error">
-            {error}
+            {supervisorMessage(error, language)}
           </p>
         )}
         <div className="sv-q-foot">

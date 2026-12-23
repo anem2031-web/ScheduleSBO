@@ -1,3 +1,4 @@
+import { supervisorMessage } from "@/lib/supervisor-message";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -171,6 +172,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     refetch: refreshBoard,
   } = trpc.schedules.getWeeklyBoardPage.useQuery({
     weekStart,
+    displayLanguage: language,
     ...(supervisor && !focusedWorkerId && { sortLanguage }),
     center: center || undefined,
     search: querySearch || undefined,
@@ -214,7 +216,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
   const sendWhatsAppProbe = trpc.schedules.sendWhatsAppTrialProbe.useMutation({
     onSuccess: (result) => {
       setError("");
-      setMessage(result.message);
+      setMessage(text(result.message, "Meta test message sent. Check delivery on the selected phone.", "Meta کا آزمائشی پیغام بھیج دیا گیا۔ منتخب فون پر وصولی چیک کریں۔"));
     },
     onError: (err) => setError(err.message),
   });
@@ -268,7 +270,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
       const trial = result.whatsappTrial;
       setMessage(
         result.supervisorPublished
-          ? "تم اعتماد ونشر فتراتك. تبقى فترات المشرفين الآخرين ضمن صلاحياتهم."
+          ? text("تم اعتماد ونشر فتراتك. تبقى فترات المشرفين الآخرين ضمن صلاحياتهم.", "Your shifts were approved and published. Other supervisors manage their own shifts.", "آپ کی شفٹیں منظور ہو کر شائع ہو گئیں۔ باقی نگران اپنی شفٹوں کے ذمہ دار ہیں۔")
           : `تم اعتماد ونشر الجدول الأسبوعي. ${trial.mode === "test" ? `واتساب التجريبي: ${trial.eligible} رقم مطابق لقائمة التجربة، قبلت Meta ${trial.sent} طلب إرسال، وفشل ${trial.failed}. ${trial.note}` : trial.note}`,
       );
       utils.schedules.getWeeklyBoard.invalidate();
@@ -293,7 +295,24 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
   const supervisors =
     data?.supervisors.filter((item) => item.isActive !== false) ?? [];
   const visibleWorkers = useMemo(() => data?.workers ?? [], [data?.workers]);
-  const destinations = data?.destinations ?? EMPTY_DESTINATIONS;
+  const destinations = useMemo(() => {
+    const catalog = data?.destinations ?? EMPTY_DESTINATIONS;
+    const labels = data?.displayLabels;
+    if (!labels) return catalog;
+    // The editor reads these labels and submits only IDs.
+    return {
+      ...catalog,
+      centers: catalog.centers.map(c => ({ ...c, nameAr: labels.centers[c.id] ?? c.nameAr })),
+      locations: catalog.locations.map(c => ({ ...c, nameAr: labels.locations[c.id] ?? c.nameAr })),
+      departments: catalog.departments.map(c => ({ ...c, nameAr: labels.departments[c.id] ?? c.nameAr })),
+      jobTitles: catalog.jobTitles.map(c => ({ ...c, titleAr: labels.jobs[c.id] ?? c.titleAr })),
+    };
+  }, [data?.destinations, data?.displayLabels]);
+  const centerName = (name: string) => {
+    const item = data?.destinations.centers.find(c => c.nameAr === name);
+    return item ? data?.displayLabels?.centers[item.id] ?? name
+      : name === "مركز غير محدد" ? text(name, "Unspecified center", "مرکز متعین نہیں") : name;
+  };
   const editingWorker = visibleWorkers.find(
     (worker) => worker.id === editor?.workerId,
   );
@@ -340,7 +359,11 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     onSuccess: async (report, input) => {
       setError("");
       setMessage(
-        `حُفظ ${report.savedCells} يوم عمل. أُرسل إشعار إلى ${report.notifiedSupervisors} من المشرفين المرتبطين.`,
+        text(
+          `حُفظ ${report.savedCells} يوم عمل. أُرسل إشعار إلى ${report.notifiedSupervisors} من المشرفين المرتبطين.`,
+          `Workdays saved: ${report.savedCells}. Supervisors notified: ${report.notifiedSupervisors}.`,
+          `محفوظ کام کے دن: ${report.savedCells}۔ اطلاع پانے والے نگران: ${report.notifiedSupervisors}۔`,
+        ),
       );
       utils.schedules.getWeeklyBoard.invalidate();
       void utils.policies.breakReport.invalidate();
@@ -368,7 +391,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
         await refreshBoard({ throwOnError: true });
       } catch {
         setError(
-          "حُفظت التعديلات، وتعذر تحديث عرض الجدول. حدّث العرض عند عودة الاتصال.",
+          text("حُفظت التعديلات، وتعذر تحديث عرض الجدول. حدّث العرض عند عودة الاتصال.", "Changes saved. Refresh the schedule when you reconnect.", "تبدیلیاں محفوظ ہو گئیں۔ رابطہ بحال ہونے پر شیڈول تازہ کریں۔"),
         );
       }
     },
@@ -379,7 +402,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     if (
       Object.keys(drafts).length &&
       !window.confirm(
-        "توجد تعديلات لم تحفظ. هل تريد تركها والانتقال إلى أسبوع آخر؟",
+        text("توجد تعديلات لم تحفظ. هل تريد تركها والانتقال إلى أسبوع آخر؟", "Discard unsaved changes and switch weeks?", "غیر محفوظ تبدیلیاں چھوڑ کر دوسرے ہفتے پر جائیں؟"),
       )
     )
       return;
@@ -398,7 +421,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
   const changeOwner = (value: string) => {
     if (
       Object.keys(drafts).length &&
-      !window.confirm("توجد تعديلات لم تحفظ. هل تريد تركها وتغيير المشرف؟")
+      !window.confirm(text("توجد تعديلات لم تحفظ. هل تريد تركها وتغيير المشرف؟", "Discard unsaved changes and switch supervisors?", "غیر محفوظ تبدیلیاں چھوڑ کر نگران تبدیل کریں؟"))
     )
       return;
     setSupervisorId(value ? Number(value) : undefined);
@@ -483,7 +506,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
         `حُفظ ${savedDays} يوم عمل. يمكنك إعادة محاولة حفظ الأيام المتبقية. `,
         `Saved ${savedDays} workdays. You can retry saving the remaining days. `,
         `${savedDays} کام کے دن محفوظ ہوئے۔ باقی دن دوبارہ محفوظ کریں۔ `,
-      ) + (err as Error).message);
+      ) + supervisorMessage((err as Error).message, language));
     } finally {
       setSavingWeek(false);
     }
@@ -560,7 +583,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     const workerIds = bulk ? selectedWorkers : [editor.workerId],
       targetDates = bulk ? selectedDates : [editor.date];
     if (!workerIds.length || !targetDates.length) {
-      setError("اختر العمال والأيام في الجدول أولًا");
+      setError(text("اختر العمال والأيام في الجدول أولًا", "Select workers and days in the schedule first.", "پہلے شیڈول میں کارکن اور دن منتخب کریں۔"));
       return;
     }
     if (
@@ -573,7 +596,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
       ]).size > 1
     ) {
       setError(
-        "تعديل المشرف يخص يومًا واحدًا. احفظ تعديل اليوم المختار قبل الانتقال ليوم آخر.",
+        text("تعديل المشرف يخص يومًا واحدًا. احفظ تعديل اليوم المختار قبل الانتقال ليوم آخر.", "Supervisors can edit one day at a time. Save this day before editing another.", "نگران ایک وقت میں ایک دن میں تبدیلی کر سکتے ہیں۔ دوسرا دن منتخب کرنے سے پہلے اس دن کی تبدیلیاں محفوظ کریں۔"),
       );
       return;
     }
@@ -618,7 +641,11 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     setEditor(null);
     setError("");
     setMessage(
-      `أُضيفت التعديلات إلى ${Object.keys(changes).length} يوم عمل. ${skipped ? `تُرك ${skipped} يوم غير متاح للتعديل.` : ""} احفظ التعديلات ثم اعتمد وانشر فتراتك.`,
+      text(
+        `أُضيفت التعديلات إلى ${Object.keys(changes).length} يوم عمل. ${skipped ? `تُرك ${skipped} يوم غير متاح للتعديل.` : ""} احفظ التعديلات ثم اعتمد وانشر فتراتك.`,
+        `Workdays edited: ${Object.keys(changes).length}. ${skipped ? `Unavailable days skipped: ${skipped}. ` : ""}Save your changes, then approve and publish your shifts.`,
+        `تبدیل شدہ دن: ${Object.keys(changes).length}۔ ${skipped ? `ناقابل ترمیم دن چھوڑے گئے: ${skipped}۔ ` : ""}تبدیلیاں محفوظ کریں، پھر شفٹیں منظور اور شائع کریں۔`,
+      ),
     );
   };
   const copyLastWeek = async () => {
@@ -670,19 +697,19 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
   };
   const exportRoster = async (image: boolean) => {
     if (!canExport) {
-      setError("ليس لديك صلاحية تصدير الجداول");
+      setError(text("ليس لديك صلاحية تصدير الجداول", "You do not have permission to export schedules.", "آپ کو شیڈول برآمد کرنے کی اجازت نہیں ہے۔"));
       return;
     }
     if (!center) {
-      setError("اختر مركز تكلفة واحدًا لتصدير جدوله بصورة مستقلة");
+      setError(text("اختر مركز تكلفة واحدًا لتصدير جدوله بصورة مستقلة", "Select one cost center to export its schedule.", "شیڈول برآمد کرنے کے لیے ایک لاگت مرکز منتخب کریں۔"));
       return;
     }
     if (center === "مركز غير محدد") {
-      setError("حدد مركز التكلفة في بطاقات هؤلاء العمال قبل التصدير");
+      setError(text("حدد مركز التكلفة في بطاقات هؤلاء العمال قبل التصدير", "Set a cost center on these workers’ profiles before exporting.", "برآمد کرنے سے پہلے ان کارکنوں کے پروفائل میں لاگت مرکز درج کریں۔"));
       return;
     }
     if (Object.keys(drafts).length) {
-      setError("احفظ التعديلات أو تراجع عنها قبل تصدير الجدول الرسمي");
+      setError(text("احفظ التعديلات أو تراجع عنها قبل تصدير الجدول الرسمي", "Save or discard changes before exporting the official schedule.", "سرکاری شیڈول برآمد کرنے سے پہلے تبدیلیاں محفوظ یا منسوخ کریں۔"));
       return;
     }
     setExporting(true);
@@ -691,10 +718,11 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
       const fullCenter = await utils.schedules.getWeeklyBoardExport.fetch({
         weekStart,
         center,
+        displayLanguage: language,
       });
       const payload = {
         language,
-        center,
+        center: centerName(center),
         weekStart,
         dates,
         workers: fullCenter.workers,
@@ -704,12 +732,12 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
         const parts = await exportWeeklyPng(payload);
         setMessage(
           parts > 1
-            ? `تم تصدير جدول المركز على ${formatNumber(parts)} صور مرقمة.`
-            : "تم تصدير صورة جدول المركز.",
+            ? text(`تم تصدير جدول المركز على ${formatNumber(parts)} صور مرقمة.`, `Schedule exported as ${formatNumber(parts)} numbered images.`, `شیڈول ${formatNumber(parts)} نمبر وار تصاویر میں برآمد ہوا۔`)
+            : text("تم تصدير صورة جدول المركز.", "Schedule image exported.", "مرکز کے شیڈول کی تصویر برآمد ہو گئی۔"),
         );
       } else {
         setPrintReady(false);
-        setPrintPreview({ center, html: buildWeeklyRosterHtml(payload) });
+        setPrintPreview({ center: payload.center, html: buildWeeklyRosterHtml(payload) });
       }
     } catch (err) {
       setError((err as Error).message);
@@ -751,7 +779,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                 </p>
               ) : (
                 <p role="alert">
-                  {queryError ? normalizeDigits(queryError.message) : text(
+                  {queryError ? normalizeDigits(supervisorMessage(queryError.message, language)) : text(
                     "هذه الفترة غير متاحة للتعديل. راجع تاريخها وحالة الجدول والمشرف المسؤول.",
                     "This shift cannot be edited. Check the date, schedule status and supervisor.",
                     "شفٹ میں ترمیم ممکن نہیں۔ تاریخ، شیڈول کی حالت اور سپروائزر دیکھیں۔",
@@ -882,7 +910,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
               </option>
               {centers.map((name) => (
                 <option key={name} value={name}>
-                  {normalizeDigits(name)}
+                  {normalizeDigits(centerName(name))}
                 </option>
               ))}
             </select>
@@ -973,7 +1001,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
           role="alert"
           className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800"
         >
-          {normalizeDigits(error || queryError?.message || "")}
+          {normalizeDigits(supervisorMessage(error || queryError?.message || "", language))}
         </div>
       ) : null}
       {permits(user?.permissions??[],"schedule:update") &&
@@ -1041,25 +1069,25 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
       )}
       {canApprove && whatsappTrial.data && (
         <div role="status" className="rounded-lg border bg-muted p-3 text-sm">
-          واتساب التجريبي:{" "}
+          {text("واتساب التجريبي", "WhatsApp trial", "آزمائشی واٹس ایپ")} ·{" "}
           {whatsappTrial.data.ready
-            ? `الربط جاهز حتى ${whatsappTrial.data.recipients} مستلمين محددين`
-            : "غير مفعّل على الخادم"}
+            ? text(`الربط جاهز حتى ${whatsappTrial.data.recipients} مستلمين محددين`, `Ready for up to ${whatsappTrial.data.recipients} selected recipients`, `زیادہ سے زیادہ ${whatsappTrial.data.recipients} منتخب وصول کنندگان کے لیے تیار ہے`)
+            : text("غير مفعّل على الخادم", "Disabled on the server", "سرور پر غیر فعال ہے")}
           .
           {whatsappTrial.data.ready &&
             !whatsappTrial.data.autoSend &&
-            " الإرسال عند اعتماد الأسبوع متوقف؛ يمكن الإرسال يدويًا بعد المراجعة."}
+            text(" الإرسال عند اعتماد الأسبوع متوقف؛ يمكن الإرسال يدويًا بعد المراجعة.", " Automatic sending on approval is off. You can send manually after review.", " منظوری پر خودکار ارسال بند ہے۔ جائزے کے بعد دستی طور پر بھیج سکتے ہیں۔")}
           {whatsappTrial.data.ready &&
             !whatsappTrial.data.connectionTest &&
             !whatsappTrial.data.updateTemplateApproved &&
             !whatsappTrial.data.enTemplatesApproved &&
-            " إرسال التعديلات ينتظر اعتماد قالب التعديل وضبطه."}
+            text(" إرسال التعديلات ينتظر اعتماد قالب التعديل وضبطه.", " Sending changes requires an approved and configured update template.", " تبدیلیاں بھیجنے کے لیے منظور شدہ اور تیار شدہ تبدیلی کا سانچہ درکار ہے۔")}
           {whatsappTrial.data.ready &&
             (whatsappTrial.data.connectionTest
-              ? " وضع اختبار الاتصال مفعّل، وتحتوي رسالة الاختبار على نص Meta التجريبي دون تفاصيل الجداول."
+              ? text(" وضع اختبار الاتصال مفعّل، وتحتوي رسالة الاختبار على نص Meta التجريبي دون تفاصيل الجداول.", " Connection test mode is on. The test message contains only Meta’s sample text.", " کنکشن ٹیسٹ فعال ہے۔ پیغام میں صرف Meta کا آزمائشی متن ہوگا۔")
               : !whatsappTrial.data.scheduleTemplateApproved &&
                 !whatsappTrial.data.enTemplatesApproved &&
-                " إرسال الجدول ينتظر اعتماد قالب Meta. يمكنك إعداد الأسبوع واعتماده الآن.")}
+                text(" إرسال الجدول ينتظر اعتماد قالب Meta. يمكنك إعداد الأسبوع واعتماده الآن.", " Schedule delivery awaits Meta template approval. You can still prepare and approve the week.", " شیڈول بھیجنے کے لیے Meta کی منظوری درکار ہے۔ آپ ہفتہ ابھی تیار اور منظور کر سکتے ہیں۔"))}
           {!whatsappTrial.data.connectionTest && canSendWholeWhatsAppTrial && (
             <div className="mt-3 max-w-sm space-y-1">
               <Label htmlFor="whatsapp-pilot-format">
@@ -1124,7 +1152,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                     sendWhatsAppProbe.mutate({ recipientIndex: target.index })
                   }
                 >
-                  إرسال تجربة إلى الرقم المنتهي بـ{target.ending}
+                  {text("إرسال تجربة إلى الرقم المنتهي بـ", "Send test to number ending in ", "آزمائشی پیغام بھیجیں، آخری ہندسے ")}<bdi>{target.ending}</bdi>
                 </Button>
               ))}
             {period?.status === "published" && canSendWholeWhatsAppTrial && (
@@ -1817,7 +1845,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
           </DialogHeader>
           <iframe
             ref={printFrame}
-            title="معاينة طباعة الجدول الأسبوعي"
+            title={text("معاينة طباعة الجدول الأسبوعي", "Weekly schedule print preview", "ہفتہ وار شیڈول پرنٹ کرنے سے پہلے دیکھیں")}
             srcDoc={printPreview?.html ?? ""}
             onLoad={async () => {
               await printFrame.current?.contentDocument?.fonts.ready;
@@ -2025,7 +2053,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                   {!lockedDay && <Button
                     size="icon"
                     variant="ghost"
-                    aria-label={`حذف الفترة ${i + 1}`}
+                    aria-label={text(`حذف الفترة ${i + 1}`, `Remove shift ${i + 1}`, `شفٹ ${i + 1} ہٹائیں`)}
                     onClick={() =>
                       setEditor(
                         (current) =>

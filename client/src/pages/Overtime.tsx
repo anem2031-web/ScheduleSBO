@@ -1,3 +1,4 @@
+import { supervisorMessage } from "@/lib/supervisor-message";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { ChevronLeft, ChevronRight, Plus, RefreshCw } from "lucide-react";
@@ -30,7 +31,7 @@ import { riyadhDateKey } from "@/lib/operational-date";
 import { isCalendarDate } from "@shared/weekly-schedule";
 import { normalizeDigits } from "@shared/display-format";
 import { useLanguage } from "@/lib/i18n";
-import { localizedName } from "@/lib/localized-data";
+import { localizedName, reportLabels } from "@/lib/localized-data";
 import { permits } from "@shared/access-control";
 import { toast } from "sonner";
 
@@ -117,7 +118,7 @@ export function OvertimeWorkspace({initial}: {initial?:{workerId:number;fromDate
     );
   };
   const error = (failure: { message: string }) =>
-    toast.error(normalizeDigits(failure.message));
+    toast.error(normalizeDigits(supervisorMessage(failure.message, language)));
   const create = trpc.overtime.create.useMutation({
     onSuccess: changed,
     onError: error,
@@ -140,8 +141,8 @@ export function OvertimeWorkspace({initial}: {initial?:{workerId:number;fromDate
     decide.isPending ||
     reopen.isPending;
   const rows = useMemo(
-    () => overtimeRows(validRange ? query.data : undefined),
-    [query.data, validRange],
+    () => overtimeRows(validRange ? query.data : undefined).map(row => reportLabels(row, language)),
+    [query.data, validRange, language],
   );
   const centers = useMemo(() => {
     const result = new Map<number, OvertimeCenter>();
@@ -162,7 +163,7 @@ export function OvertimeWorkspace({initial}: {initial?:{workerId:number;fromDate
         (!centerId || String(row.costCenterId ?? -1) === centerId) &&
         rowMatchesFilter(row, status) &&
         (!needle ||
-          normalizeDigits(`${row.name} ${row.employeeId}`)
+          normalizeDigits(`${row.name} ${row.originalName} ${row.employeeId}`)
             .toLocaleLowerCase()
             .includes(needle)),
     );
@@ -410,7 +411,7 @@ export function OvertimeWorkspace({initial}: {initial?:{workerId:number;fromDate
                 role="alert"
                 className="rounded-lg border border-destructive/50 p-4 text-sm text-destructive"
               >
-                {normalizeDigits(query.error.message)}
+                {normalizeDigits(supervisorMessage(query.error.message, language))}
               </p>
             )}
             {query.data &&
@@ -460,11 +461,12 @@ export function OvertimeWorkspace({initial}: {initial?:{workerId:number;fromDate
                       </thead>
                       <tbody>
                         {query.data.weeklyRows
+                          .map(row => reportLabels(row, language))
                           .filter(
                             (w) =>
                               (!centerId ||
                                 String(w.costCenterId) === centerId) &&
-                              w.name
+                              [w.name, w.originalName].join(" ")
                                 .toLowerCase()
                                 .includes(search.trim().toLowerCase()),
                           )

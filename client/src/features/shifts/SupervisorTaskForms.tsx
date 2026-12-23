@@ -1,3 +1,4 @@
+import { supervisorMessage } from "@/lib/supervisor-message";
 import { useState } from "react";
 import {
   OvertimeDetails,
@@ -153,7 +154,7 @@ function ExplanationForm({
               />
             </label>
           )}
-          {explain.error && <p role="alert">{explain.error.message}</p>}
+          {explain.error && <p role="alert">{supervisorMessage(explain.error.message, language)}</p>}
           <button type="submit" disabled={disabled}>
             {t(
               "إرسال للشؤون الإدارية",
@@ -270,7 +271,7 @@ function RestForm({ row, saved }: { row: RestMove; saved: Saved }) {
           onChange={(e) => setReason(e.currentTarget.value)}
         />
       </label>
-      {decide.error && <p role="alert">{decide.error.message}</p>}
+      {decide.error && <p role="alert">{supervisorMessage(decide.error.message, language)}</p>}
       <button disabled={disabled} type="submit">
         {approved
           ? approveAndForwardLabel(language)
@@ -372,7 +373,7 @@ function OvertimeForm({
           </select>
         </label>
       )}
-      {error && <p role="alert">{error.message}</p>}
+      {error && <p role="alert">{supervisorMessage(error.message, language)}</p>}
       {selected && (
         <OvertimeDetails
           key={selected.key + ":" + selected.minutes}

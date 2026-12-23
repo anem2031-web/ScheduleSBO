@@ -26,6 +26,7 @@ import { Badge } from "@/components/ui/badge";
 import { permits } from "@shared/access-control";
 import { operationalDate } from "@shared/operational-day";
 import { workspaceEntry } from "@/lib/workspace-entry";
+import { reportLabels } from "@/lib/localized-data";
 import { useLanguage } from "@/lib/i18n";
 
 export default function Dashboard() {
@@ -64,8 +65,8 @@ function DailyDashboard() {
   );
   const rows = useMemo(
     () =>
-      (query.data?.rows ?? []).filter((row) => {
-        const matches = [row.name, row.employeeId, row.department ?? ""].some(
+      (query.data?.rows ?? []).map(row => reportLabels(row, language)).filter((row) => {
+        const matches = [row.name, row.originalName ?? "", row.employeeId, row.department, row.originalDepartment ?? ""].some(
           (value) => value.toLowerCase().includes(search.toLowerCase()),
         );
         return (
@@ -78,7 +79,7 @@ function DailyDashboard() {
             (filter === "unplanned" && (row.remainingToSchedule ?? 0) > 0))
         );
       }),
-    [query.data, search, filter],
+    [query.data, search, filter, language],
   );
   const scanning = query.data?.source === "partial";
   const summary = query.data?.summary.attended == null ? undefined : query.data.summary;

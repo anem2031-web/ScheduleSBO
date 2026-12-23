@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { monthlyClosures } from "@shared/early-closure";
 import { trpc } from "@/lib/trpc";
+import { reportLabels } from "@/lib/localized-data";
 import { useLanguage } from "@/lib/i18n";
 import { riyadhTime } from "@/lib/operational-date";
 import { isCalendarDate } from "@shared/weekly-schedule";
@@ -63,9 +64,10 @@ export default function TimeReport({
     ),
   };
   const keys = Object.keys(fields) as (keyof typeof fields)[];
-  const rows = (data?.rows ?? []).filter(
+  const labeledRows = (data?.rows ?? []).map(row => reportLabels(row, language));
+  const rows = labeledRows.filter(
     (row) =>
-      [row.name, row.employeeId, row.department]
+      [row.name, row.originalName, row.employeeId, row.department, row.originalDepartment]
         .join(" ")
         .toLowerCase()
         .includes(term.trim().toLowerCase()) &&
@@ -76,7 +78,7 @@ export default function TimeReport({
   );
   const pending = rows.filter((r) => r.pending).length;
   const visibleWorkers = new Set(rows.map(r=>r.workerId));
-  const settlement = period === "month" ? monthlyClosures(data?.rows??[])
+  const settlement = period === "month" ? monthlyClosures(labeledRows)
     .filter(r=>visibleWorkers.has(r.workerId) && r.closure>0) : [];
   const time = (m: number | null) => (
     <bdi dir="ltr" className="tabular-nums">
