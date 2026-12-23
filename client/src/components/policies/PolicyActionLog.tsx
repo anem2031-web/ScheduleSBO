@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { localizedWorkerName } from "@/lib/localized-data";
 import { useLanguage } from "@/lib/i18n";
 import { formatDateTime, normalizeDigits } from "@shared/display-format";
 import { Badge } from "@/components/ui/badge";
@@ -79,7 +80,7 @@ export function PolicyActionLog({
         (status === "all" || displayedActionStatus(row) === status) &&
         (action === "all" || row.action === action) &&
         (!needle ||
-          [row.name, row.employeeId, String(row.workerId), row.workDate].some(
+          [row.name, row.nameEn, row.nameUr, row.employeeId, String(row.workerId), row.workDate].some(
             (value) =>
               normalizeDigits(value ?? "")
                 .toLocaleLowerCase()
@@ -220,7 +221,7 @@ export function PolicyActionLog({
                       }
                     >
                       {normalizeDigits(
-                        row.name || text("العامل", "Worker", "کارکن"),
+                        localizedWorkerName(row, language) || text("العامل", "Worker", "کارکن"),
                       )}{" "}
                       ·{" "}
                       <bdi>

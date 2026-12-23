@@ -6,6 +6,7 @@ import { operationalDate } from "@shared/operational-day";
 import { addCalendarDays } from "@shared/weekly-schedule";
 import type { BreakRule } from "@shared/paid-breaks";
 import { trpc } from "@/lib/trpc";
+import { localizedWorkerName } from "@/lib/localized-data";
 import { useLanguage } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,7 +58,7 @@ export function BreakPolicySettings() {
     scope === "worker"
       ? config.data?.workers.map((w) => ({
           id: w.id,
-          name: w.employeeId + " · " + w.name,
+          name: w.employeeId + " · " + localizedWorkerName(w, language),
         }))
       : scope === "center"
         ? config.data?.centers

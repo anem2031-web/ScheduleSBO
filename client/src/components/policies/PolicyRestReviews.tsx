@@ -1,4 +1,5 @@
 import { RestEvidenceNotice } from "./RestEvidenceNotice";
+import { localizedWorkerName } from "@/lib/localized-data";
 import { requiresAttendanceReview } from "@shared/rest-attendance";
 import { useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
@@ -42,6 +43,8 @@ export function PolicyRestReviews({
     stage: "supervisor" | "administration";
     workerId: number;
     name: string;
+    nameEn?: string | null;
+    nameUr?: string | null;
     originalDate: string;
     replacementDate: string;
   } | null>(null);
@@ -116,8 +119,8 @@ export function PolicyRestReviews({
               row.evidence.state === "future" ||
               requiresAttendanceReview(row.evidence.state)))) &&
         (!value ||
-          [row.name, row.employeeId].some((field) =>
-            normalizeDigits(field).toLocaleLowerCase().includes(value),
+          [row.name, row.nameEn, row.nameUr, row.employeeId].some((field) =>
+            normalizeDigits(field ?? "").toLocaleLowerCase().includes(value),
           )),
     );
   }, [query.data?.items, search, status, validRange, today]);
@@ -294,7 +297,7 @@ export function PolicyRestReviews({
                           href={`/workers/${row.workerId}`}
                           className="font-semibold hover:underline"
                         >
-                          {normalizeDigits(row.name)}
+                          {normalizeDigits(localizedWorkerName(row, language))}
                         </a>
                         <p className="mt-1 text-sm text-muted-foreground">
                           {normalizeDigits(row.employeeId)}
@@ -390,6 +393,8 @@ export function PolicyRestReviews({
                               stage: row.stage!,
                               workerId: row.workerId,
                               name: row.name,
+                              nameEn: row.nameEn,
+                              nameUr: row.nameUr,
                               originalDate: row.originalDate,
                               replacementDate: row.replacementDate,
                               approved: false,
@@ -411,6 +416,8 @@ export function PolicyRestReviews({
                               stage: row.stage!,
                               workerId: row.workerId,
                               name: row.name,
+                              nameEn: row.nameEn,
+                              nameUr: row.nameUr,
                               originalDate: row.originalDate,
                               replacementDate: row.replacementDate,
                               approved: true,
@@ -499,7 +506,7 @@ export function PolicyRestReviews({
             <DialogDescription>
               {decision && (
                 <>
-                  {normalizeDigits(decision.name)} ·{" "}
+                  {normalizeDigits(localizedWorkerName(decision, language))} ·{" "}
                   <bdi>
                     {decision.originalDate} ← {decision.replacementDate}
                   </bdi>

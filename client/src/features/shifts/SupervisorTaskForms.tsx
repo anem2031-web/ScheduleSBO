@@ -1,4 +1,5 @@
 import { supervisorMessage } from "@/lib/supervisor-message";
+import { policyNote } from "@/lib/policy-note";
 import { useState } from "react";
 import {
   OvertimeDetails,
@@ -50,7 +51,7 @@ function ExplanationForm({
     (claim && answer !== "present" && answer !== "absent");
   return (
     <div className="space-y-3">
-      <p>{row.note}</p>
+      <p>{policyNote(row.note, language)}</p>
       {row.makeup && (
         <div className="rounded-xl bg-amber-50 p-3 text-sm">
           <p>

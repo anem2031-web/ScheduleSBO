@@ -1,4 +1,6 @@
 import { supervisorMessage } from "@/lib/supervisor-message";
+import { localizedWorkerName } from "@/lib/localized-data";
+import { policyNote } from "@/lib/policy-note";
 import { useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { useLanguage } from "@/lib/i18n";
@@ -40,8 +42,8 @@ export function PolicyDepartures({
         (authorization === "all" || row.authorization === authorization) &&
         (evidence === "all" || row.evidence === evidence) &&
         (!value ||
-          [row.name, row.employeeId].some((field) =>
-            normalizeDigits(field).toLocaleLowerCase().includes(value),
+          [row.name, row.nameEn, row.nameUr, row.employeeId].some((field) =>
+            normalizeDigits(field ?? "").toLocaleLowerCase().includes(value),
           )),
     );
   }, [query.data?.items, authorization, evidence, search, validRange]);
@@ -269,7 +271,7 @@ export function PolicyDepartures({
                           href={`/workers/${row.workerId}`}
                           className="font-semibold hover:underline"
                         >
-                          {normalizeDigits(row.name)}
+                          {normalizeDigits(localizedWorkerName(row, language))}
                         </a>
                         <p className="mt-1 text-sm text-muted-foreground">
                           {normalizeDigits(row.employeeId)} ·{" "}
@@ -332,7 +334,7 @@ export function PolicyDepartures({
                           )}
                     </p>
                     <p className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
-                      {normalizeDigits(row.reason)}
+                      {normalizeDigits(row.systemNote ? policyNote(row.reason, language) : row.reason)}
                     </p>
                   </CardContent>
                 </Card>

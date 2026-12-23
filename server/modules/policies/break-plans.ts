@@ -187,6 +187,8 @@ export async function breakConfiguration(actor: PolicyActor) {
       .select({
         id: workers.id,
         name: workers.nameAr,
+        nameEn: workers.nameEn,
+        nameUr: workers.nameUr,
         employeeId: workers.employeeId,
       })
       .from(workers)

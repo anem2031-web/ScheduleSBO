@@ -24,8 +24,10 @@ const { mocks } = vi.hoisted(() => {
   };
 });
 vi.mock("@/lib/trpc", () => ({ trpc: mocks }));
-vi.mock("@/lib/i18n", () => ({ useLanguage: () => ({ language: "ar" }) }));
+const locale = vi.hoisted(() => ({ language: "ar" }));
+vi.mock("@/lib/i18n", () => ({ useLanguage: () => locale }));
 afterEach(() => {
+  locale.language = "ar";
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -76,6 +78,29 @@ it("uses the existing late-makeup workflow instead of a free-form explanation", 
   expect(form).toContain("تثبيت التأخير");
   expect(form).toContain("طلب تصحيح الدوام");
   expect(form).not.toContain("إفادة المشرف");
+});
+
+it.each([
+  ["en", "The full delay was recorded", "Excluded from overtime"],
+  ["ur", "پوری تاخیر درج کی گئی", "اوور ٹائم سے خارج"],
+])("translates stored late arrival notes in the %s makeup form", (language, note, label) => {
+  locale.language = language;
+  const original = "تأخير عن البداية المجدولة؛ تجاوز مجموع اليوم السماح، فتسجل المدة كاملة.";
+  const html = render({
+    type: "explain",
+    row: {
+      kind: "late",
+      note: original,
+      makeup: {
+        id: 17, startTime: "13:30", endTime: "23:00", excludedMinutes: 2.72,
+        checkInUtc: "2026-12-22T10:56:00Z", checkOutUtc: "2026-12-22T20:02:00Z",
+      },
+    },
+  });
+  expect(html).toContain(note);
+  expect(html).toContain(label);
+  expect(html).toContain("2.72");
+  expect(html).not.toContain(original);
 });
 
 it("prevents approval of an expired rest transfer and delays biometric reads until approval is chosen", () => {

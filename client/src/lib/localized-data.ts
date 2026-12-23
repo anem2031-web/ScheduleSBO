@@ -7,6 +7,16 @@ export function localizedName(
   return selected?.trim() || item.nameAr?.trim() || item.nameEn?.trim() || item.nameUr?.trim() || "";
 }
 
+/** Review and report endpoints return the Arabic card name as 'name'. */
+export function localizedWorkerName(
+  worker: { name?: string | null; nameEn?: string | null; nameUr?: string | null } | undefined,
+  language: "ar" | "en" | "ur",
+) {
+  return worker ? localizedName({
+    nameAr: worker.name, nameEn: worker.nameEn, nameUr: worker.nameUr,
+  }, language) : "";
+}
+
 /** Project display names only. Keep the source name for search and the ID for grouping. */
 export function reportLabels<T extends {
   name: string | null;
@@ -20,7 +30,7 @@ export function reportLabels<T extends {
     ...row,
     originalName: row.name,
     originalDepartment: row.department,
-    name: localizedName({ nameAr: row.name, nameEn: row.nameEn, nameUr: row.nameUr }, language),
+    name: localizedWorkerName(row, language),
     department: localizedName({
       nameAr: row.department, nameEn: row.departmentEn, nameUr: row.departmentUr,
     }, language),

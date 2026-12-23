@@ -9,6 +9,8 @@ export type PolicyActionRow = {
   workerId: number;
   workDate: string;
   name?: string | null;
+  nameEn?: string | null;
+  nameUr?: string | null;
   employeeId?: string | null;
 };
 

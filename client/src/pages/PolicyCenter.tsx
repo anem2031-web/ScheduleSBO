@@ -24,7 +24,8 @@ import {
   ruleFields,
 } from "@/components/policies/policy-ui";
 import { useLanguage } from "@/lib/i18n";
-import { localizedName } from "@/lib/localized-data";
+import { policyNote } from "@/lib/policy-note";
+import { localizedName, localizedWorkerName } from "@/lib/localized-data";
 import { trpc } from "@/lib/trpc";
 import { permits } from "@shared/access-control";
 import { normalizeDigits, formatDateTime } from "@shared/display-format";
@@ -831,7 +832,7 @@ export default function PolicyCenter() {
                         </div>
                         {workerPreview.data && resultCurrent && (
                           <p className="rounded-lg bg-muted/50 p-3 text-sm">
-                            {workerPreview.data.worker.name} ·{" "}
+                            {localizedWorkerName(workerPreview.data.worker, language)} ·{" "}
                             {workerPreview.data.worker.employeeId} ·{" "}
                             <bdi>{workerPreview.data.input.workDate}</bdi>
                           </p>
@@ -1310,7 +1311,7 @@ export default function PolicyCenter() {
                                 {reviewKindLabel(issue.kind, language)}
                               </span>
                               <p className="mt-1 leading-6 text-muted-foreground">
-                                {normalizeDigits(issue.note)}
+                                {normalizeDigits(policyNote(issue.note, language))}
                               </p>
                             </li>
                           ))}

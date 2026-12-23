@@ -1,4 +1,6 @@
 import { supervisorMessage } from "@/lib/supervisor-message";
+import { localizedWorkerName } from "@/lib/localized-data";
+import { policyNote } from "@/lib/policy-note";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -173,7 +175,7 @@ export default function PolicyReviews() {
     return (validRange ? (query.data?.items ?? []) : []).filter(
       (row) =>
         !value ||
-        [row.name, row.employeeId, String(row.workerId)].some((field) =>
+        [row.name, row.nameEn, row.nameUr, row.employeeId, String(row.workerId)].some((field) =>
           normalizeDigits(field ?? "")
             .toLocaleLowerCase()
             .includes(value),
@@ -565,12 +567,12 @@ export default function PolicyReviews() {
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
                         {user?.role === "supervisor" ? (
-                          <strong>{normalizeDigits(row.name ?? "")}</strong>
+                          <strong>{normalizeDigits(localizedWorkerName(row, language))}</strong>
                         ) : <a
                           className="font-semibold hover:underline focus-visible:underline"
                           href={`/workers/${row.workerId}`}
                         >
-                          {normalizeDigits(row.name ?? "")}
+                          {normalizeDigits(localizedWorkerName(row, language))}
                         </a>}
                         <p className="mt-1 text-sm text-muted-foreground">
                           {text("الرقم الوظيفي", "Employee no.", "ملازم نمبر")}{" "}
@@ -602,7 +604,7 @@ export default function PolicyReviews() {
                     <p className="text-sm leading-6 text-muted-foreground">
                       {row.makeup
                         ? <>{text("مستبعد من الإضافي", "Excluded from overtime", "اوور ٹائم سے خارج")} · {Number(row.makeup.excludedMinutes.toFixed(2))} {text("دقيقة", "min", "منٹ")}</>
-                        : normalizeDigits(row.note ?? "")}
+                        : normalizeDigits(policyNote(row.note, language))}
                     </p>
                     {row.departureAuthorization === "early_closure" && (
                       <p>{departureLabel(row.departureAuthorization, language)}</p>
@@ -739,8 +741,10 @@ export default function PolicyReviews() {
                   :{" "}
                   <strong>
                     {normalizeDigits(
-                      query.data?.items.find((row) => row.workerId === workerId)
-                        ?.name ?? String(workerId),
+                      localizedWorkerName(
+                        query.data?.items.find((row) => row.workerId === workerId),
+                        language,
+                      ) || String(workerId),
                     )}
                   </strong>
                 </p>
@@ -892,7 +896,7 @@ export default function PolicyReviews() {
                   <DialogDescription>
                     {selected && (
                       <>
-                        {normalizeDigits(selected.name ?? "")} ·{" "}
+                        {normalizeDigits(localizedWorkerName(selected, language))} ·{" "}
                         {normalizeDigits(
                           selected.employeeId ?? String(selected.workerId),
                         )}{" "}
@@ -907,7 +911,7 @@ export default function PolicyReviews() {
                       {reviewStatusLabel(selected.status, language)}
                     </Badge>
                     <p className="text-sm leading-6">
-                      {normalizeDigits(selected.note ?? "")}
+                      {normalizeDigits(policyNote(selected.note, language))}
                     </p>
                     {selected.makeup && (
                       <div className="space-y-2 rounded-lg border bg-muted/40 p-3 text-sm">
@@ -1053,7 +1057,11 @@ export default function PolicyReviews() {
                                 )}
                               </p>
                               <p className="mt-1 whitespace-pre-wrap leading-6 text-muted-foreground">
-                                {normalizeDigits(event.reason ?? "")}
+                                {normalizeDigits(
+                                  event.action === "created" || event.action === "evidence_changed"
+                                    ? policyNote(event.reason, language)
+                                    : event.reason ?? "",
+                                )}
                               </p>
                               <PolicySnapshotChanges
                                 before={event.beforeSnapshot}

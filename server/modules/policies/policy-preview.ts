@@ -14,7 +14,7 @@ export async function previewWorkerPolicy(actor:PolicyActor,input:{workerId:numb
   await assertWorkerInScope(actor,input.workerId,input.workDate);
   if(!(await loadPolicyState(actor)).ready)throw new TRPCError({code:"PRECONDITION_FAILED",message:"أكمل تجهيز جداول مركز السياسات قبل قراءة بيانات عامل حقيقي"});
   const db=await requirePolicyDb();
-  const [worker]=await db.select({id:workers.id,name:workers.nameAr,employeeId:workers.employeeId}).from(workers).where(eq(workers.id,input.workerId));
+  const [worker]=await db.select({id:workers.id,name:workers.nameAr,nameEn:workers.nameEn,nameUr:workers.nameUr,employeeId:workers.employeeId}).from(workers).where(eq(workers.id,input.workerId));
   if(!worker)throw new TRPCError({code:"NOT_FOUND",message:"العامل غير موجود"});
   const evaluation=(await evaluateWorkersForRange([worker.id],input.workDate,input.workDate,Date.now(),input.rules??DEFAULT_POLICY_RULES)).get(worker.id)?.get(input.workDate);
   if(!evaluation)throw new TRPCError({code:"PRECONDITION_FAILED",message:"تعذرت قراءة بيانات اليوم للمعاينة"});
