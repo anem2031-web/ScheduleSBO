@@ -432,6 +432,20 @@ describe("server-paged destination-aware weekly roster", () => {
       annualLeaveStartDate: "2026-09-23",
     });
   });
+  it("removes pagination for a shifts download while retaining the same supervisor scope", async () => {
+    const actor = { id: 12, role: "supervisor", permissions: ["schedule:read", "schedule:export"] };
+    const ordinary = fixture();
+    await getOperationalShiftsPage(actor, week, { language: "en" });
+    const visible = ordinary.find(row => row.fields?.worker)!;
+    const exported = fixture();
+    await getOperationalShiftsPage(actor, week, { language: "en" }, true);
+    const all = exported.find(row => row.fields?.worker)!;
+    expect(visible.limit).toBe(15);
+    expect(all.limit).toBeUndefined();
+    expect(compile(all.condition!)).toEqual(compile(visible.condition!));
+    await expect(getOperationalShiftsPage({ ...actor, permissions: ["schedule:read"] }, week, {}, true))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
   it("exports all selected-center periods and true destinations without page truncation", async () => {
     const records = fixture();
     const board = await getWeeklyBoardExport({ id: 1, role: "admin" }, week, {

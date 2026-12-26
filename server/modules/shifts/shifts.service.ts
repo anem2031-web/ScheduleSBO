@@ -21,6 +21,8 @@ import { readShiftsOvertime } from "../overtime/overtime.read-model";
 import {
   hasPermission,
   ATTENDANCE_READ,
+  SCHEDULE_READ,
+  SCHEDULE_EXPORT,
   isCostCenterAllowed,
 } from "../../shared/rbac";
 import { matchShiftAttendance } from "./shift-attendance.rules";
@@ -93,14 +95,47 @@ export async function* progressiveShiftsBoard(
   yield await getShiftsBoard(actor, input, sameSnapshot);
 }
 
+/** A full week, in board order. Never send the attendance model to the renderer. */
+export async function getRosterExport(
+  actor: ShiftsActor,
+  input: Pick<ShiftsBoardInput, "weekStart" | "language">,
+  deps = dependencies,
+) {
+  if (!hasPermission(actor, SCHEDULE_READ) || !hasPermission(actor, SCHEDULE_EXPORT))
+    throw new ShiftsAccessError();
+  const { weekStart, language } = input;
+  const board = await getShiftsBoard(actor, { weekStart, language }, deps, "export");
+  if (board.workers.length !== board.totalWorkers)
+    throw new Error("Incomplete weekly roster");
+  return {
+    weekStart, weekEnd: board.weekEnd,
+    workers: board.workers.map(w => ({
+      id: w.id, employeeId: w.employeeId, name: w.name, nameEn: w.nameEn, nameUr: w.nameUr,
+      jobTitleName: w.jobTitleName, departmentName: w.departmentName,
+      rosterSupervisor: w.rosterSupervisor, targetMinutes: w.scheduleTargetMinutes,
+      days: w.days.map(d => ({
+        date: d.date, kind: d.kind, label: d.label, calendarCode: d.calendarCode,
+        annualLeaveDay: d.annualLeaveDay, inactive: d.inactive,
+        plannedDifferenceMinutes: d.plannedDifferenceMinutes,
+        periods: d.periods.map(p => ({
+          startTime: p.startTime, endTime: p.endTime,
+          backup: !!p.attendance.isTakeoverBackup, draft: p.status === "planned",
+        })),
+      })),
+    })),
+  };
+}
+
 /** Integrates existing authorized read models; it never writes attendance, leave or overtime. */
 export async function getShiftsBoard(
   actor: ShiftsActor,
   input: ShiftsBoardInput,
   deps = dependencies,
-  planOnly = false,
+  planOnly: boolean | "export" = false,
 ): Promise<ShiftsBoardView> {
-  const board = await deps.board(actor, input.weekStart, input);
+  const board = planOnly === "export"
+    ? await deps.board(actor, input.weekStart, input, true)
+    : await deps.board(actor, input.weekStart, input);
   const labels = rosterLabels(board.destinations, input.language, board.rosterAliases);
   const selectedCenter = input.center
     ? board.destinations.centers.find((center) =>
@@ -137,8 +172,11 @@ export async function getShiftsBoard(
     throw new ShiftsAccessError();
   const ids = board.workers.map((worker) => worker.id),
     now = deps.now();
-  const attendanceAllowed = !planOnly && hasPermission(actor, ATTENDANCE_READ),
-    overtimeAllowed = !planOnly && hasPermission(actor, "overtime:read");
+  const canReadAttendance = hasPermission(actor, ATTENDANCE_READ);
+  const canReadOvertime = hasPermission(actor, "overtime:read");
+  const attendanceAllowed = !planOnly && canReadAttendance,
+    overtimeAllowed = !planOnly && canReadOvertime;
+  const allowWeeklyTarget = planOnly !== true && canReadAttendance && canReadOvertime;
   const from = addCalendarDays(board.weekStart, -1);
   const to = addCalendarDays(board.weekEnd, 1);
   const [attendanceRowsForPage, biometricResult, overtimeRows] = await Promise.all([
@@ -210,8 +248,7 @@ export async function getShiftsBoard(
       const settings = board.evaluationInputs?.effective.get(worker.id);
       const policy = settings?.overtime?.get(board.weekStart);
       if (
-        !attendanceAllowed ||
-        !overtimeAllowed ||
+        !allowWeeklyTarget ||
         !policy ||
         !settings ||
         counts.get(worker.employeeId) !== 1 ||
@@ -229,7 +266,7 @@ export async function getShiftsBoard(
     }),
   );
   const reviews =
-    policyEvaluations && weeks.size
+    !planOnly && policyEvaluations && weeks.size
       ? await readSource(
           "weekly-break-credits",
           () =>
@@ -472,7 +509,7 @@ export async function getShiftsBoard(
       });
       const settings = weeks.get(worker.id);
       const weekly =
-        settings &&
+        !planOnly && settings &&
         shiftWeek({
           workerId: worker.id,
           ...settings,
@@ -513,6 +550,7 @@ export async function getShiftsBoard(
         departmentName: labels.departments.get(worker.departmentId ?? 0) ?? labels.fallback(worker.departmentName),
         jobTitleName: labels.fallback(worker.jobTitleName),
         requiredDailyMinutes: worker.requiredDailyMinutes,
+        ...(planOnly === "export" && settings && { scheduleTargetMinutes: settings.policy.weeklyMinutes }),
         plannedMinutes: periods.reduce(
           (sum, period) =>
             sum +

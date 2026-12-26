@@ -163,6 +163,8 @@ export interface ShiftsWorkerView {
   jobTitleName: string;
   requiredDailyMinutes: number | null;
   weekly?: ShiftWeekView;
+  /** Plan-only export uses the same authorization as the weekly balance. */
+  scheduleTargetMinutes?: number;
   plannedMinutes: number;
   actualMinutes: number | null;
   days: ShiftDayView[];

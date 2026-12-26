@@ -161,7 +161,7 @@ export function shiftAttendanceLabel(
   return shiftText(language, ...labels[status]);
 }
 
-export function shiftDayLabel(day: ShiftDayView, language: Language) {
+export function shiftDayLabel(day: Pick<ShiftDayView, "kind" | "calendarCode" | "label">, language: Language) {
   if (day.kind === "weekly_rest")
     return shiftText(
       language,

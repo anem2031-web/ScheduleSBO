@@ -34,6 +34,7 @@ export function shiftAccess(user?: Viewer | null) {
     attendance: can("attendance:read"),
     overtime: can("overtime:read"),
     exportReport: can("attendance:read") && can("schedule:export"),
+    exportRoster: can("schedule:export"),
     policyReviews: manager || supervisor || (read && role === "modifier"),
   };
 }

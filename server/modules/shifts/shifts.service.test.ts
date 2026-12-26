@@ -9,7 +9,7 @@ vi.mock("../attendance/attendance.read-model", () => ({
 vi.mock("../overtime/overtime.read-model", () => ({
   readShiftsOvertime: vi.fn(),
 }));
-import { getShiftsBoard, progressiveShiftsBoard } from "./shifts.service";
+import { getRosterExport, getShiftsBoard, progressiveShiftsBoard, ShiftsAccessError } from "./shifts.service";
 import { mergeShiftChanges } from "../../../shared/shifts";
 import { rosterNameKey } from "./roster-labels";
 const date = "2026-11-29";
@@ -108,6 +108,48 @@ function fixture() {
       getShiftsBoard(actor, { weekStart: date, ...extra }, deps as never),
   };
 }
+describe("supervisor weekly download", () => {
+  const actor = { id: 12, role: "supervisor" } as const;
+  const input = { weekStart: date, language: "en" } as const;
+
+  it("returns every worker, dated targets and planning fields without attendance reads", async () => {
+    const { board, deps } = fixture();
+    for (let id = 8; id <= 29; id++)
+      board.workers.push({ ...structuredClone(worker), id, employeeId: "E" + id });
+    board.totalWorkers = board.workers.length;
+    Object.assign(board, { evaluationInputs: { effective: new Map([[7, {
+      overtime: new Map([[date, { weeklyMinutes: 3420, mode: "weekly" }]]),
+      compensated: new Set(),
+    }]]) } });
+    const result = await getRosterExport(actor, input, deps as never);
+    expect(deps.board).toHaveBeenCalledWith(actor, date, input, true);
+    expect(result.workers).toHaveLength(23);
+    const row = result.workers[0];
+    expect(row.targetMinutes).toBe(3420);
+    expect(row.days).toHaveLength(7);
+    expect(row.days[0].periods).toEqual([{
+      startTime: "08:30", endTime: "18:00", draft: true, backup: false,
+    }]);
+    expect(row.days[1].calendarCode).toBe("SICK_LEAVE");
+    expect(row.days[5].kind).toBe("weekly_rest");
+    expect(row).not.toHaveProperty("weekly");
+    expect(row.days[0]).not.toHaveProperty("permissions");
+    expect(row.days[0]).not.toHaveProperty("movements");
+    for (const read of [deps.biometric, deps.attendance, deps.overtime])
+      expect(read).not.toHaveBeenCalled();
+  });
+
+  it("requires both permissions, and never returns a truncated export", async () => {
+    const { board, deps } = fixture();
+    for (const permissions of [["schedule:read"], ["schedule:export"]])
+      await expect(getRosterExport({ ...actor, permissions }, input, deps as never))
+        .rejects.toBeInstanceOf(ShiftsAccessError);
+    expect(deps.board).not.toHaveBeenCalled();
+    board.totalWorkers = 20;
+    await expect(getRosterExport(actor, input, deps as never)).rejects.toThrow("Incomplete weekly roster");
+  });
+});
+
 describe("integrated Shifts read model", () => {
   it("compares the shift to the dated card with the included break exactly once", async () => {
     const { board, read } = fixture();

@@ -1,0 +1,315 @@
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "../../../../server/routers";
+import type { Language } from "@/lib/i18n";
+import { plannedSpan } from "@shared/shifts";
+import { balanceTime } from "./roster-model";
+import {
+  plannedDifference,
+  shiftClockRange,
+  shiftDateLabel,
+  shiftDayLabel,
+  shiftText,
+  shiftTone,
+  shiftWorkerName,
+  shiftWorkerTitle,
+} from "./shifts-format";
+import { rosterPdf } from "./roster-pdf";
+
+export type RosterData = inferRouterOutputs<AppRouter>["shifts"]["rosterExport"];
+type Worker = RosterData["workers"][number];
+type Day = Worker["days"][number];
+const width = 1440,
+  sheet = 1018,
+  margin = 30,
+  workerWidth = 260;
+const column = (width - margin * 2 - workerWidth) / 7;
+const header = 138,
+  footer = 36;
+const colors = {
+  morning: ["#e0f4ea", "#115641"],
+  evening: ["#e6efff", "#1950a8"],
+  rest: ["#ffe6e9", "#b32b40"],
+  leave: ["#efd3e4", "#7f245c"],
+  empty: ["#f7f7f5", "#666b66"],
+} as const;
+const off = (d: Day) => d.kind !== "work" && d.kind !== "unplanned";
+
+export function rosterPages(workers: Worker[], pdf: boolean) {
+  // Stay within mobile canvas limits. Keep each worker on a single page.
+  const max = pdf ? sheet : 8200;
+  const page = () => ({
+    rows: [] as { worker: Worker; height: number }[],
+    height: header + footer,
+  });
+  let current = page();
+  const pages = [current];
+  for (const worker of workers) {
+    const slots = Math.max(1, ...worker.days.map((d) => d.periods.length + Number(off(d))));
+    const height = Math.max(84, slots * 46 + 12);
+    if (current.height + height > max && current.rows.length) {
+      current = page();
+      pages.push(current);
+    }
+    current.rows.push({ worker, height });
+    current.height += height;
+  }
+  return pages;
+}
+
+export function rosterTiles(day: Day, language: Language) {
+  const t = (ar: string, en: string, ur: string) => shiftText(language, ar, en, ur);
+  type Tile = { tone: keyof typeof colors; label: string; detail?: string; delta?: string };
+  const tiles: Tile[] = [];
+  if (day.inactive) {
+    tiles.push({ tone: "empty", label: "—" });
+    return tiles;
+  }
+  if (off(day))
+    tiles.push({
+      tone: day.kind === "weekly_rest" ? "rest" : "leave",
+      label: shiftDayLabel(day, language),
+      detail: day.annualLeaveDay == null ? undefined : "V" + day.annualLeaveDay,
+    });
+  const assigned = day.periods.filter((p) => !p.backup);
+  const total = assigned.reduce((sum, p) => sum + plannedSpan(p), 0);
+  for (const p of day.periods) {
+    const last = assigned.at(-1) === p;
+    tiles.push({
+      tone: shiftTone(p.startTime),
+      label: shiftClockRange(p.startTime, p.endTime),
+      detail: p.backup
+        ? t("احتياط", "Backup", "متبادل")
+        : last
+          ? t("المطلوب", "Planned", "مطلوب") + " " + balanceTime(total)
+          : undefined,
+      delta: last ? plannedDifference(day.plannedDifferenceMinutes, language)?.text : undefined,
+    });
+  }
+  if (!tiles.length)
+    tiles.push({
+      tone: "empty",
+      label: day.label || t("غير مجدول", "Unscheduled", "غیر مقرر"),
+    });
+  return tiles;
+}
+
+async function workerPhoto(jpeg?: string) {
+  if (!jpeg) return;
+  const img = new Image();
+  img.src = "data:image/jpeg;base64," + jpeg;
+  try {
+    await img.decode();
+    return img;
+  } catch {
+    return;
+  }
+}
+
+export async function renderRoster(
+  data: RosterData,
+  language: Language,
+  photos: Map<number, string>,
+  format: "png" | "pdf",
+  signal: AbortSignal,
+) {
+  const t = (ar: string, en: string, ur: string) => shiftText(language, ar, en, ur);
+  const rtl = language !== "en";
+  const pdf = format === "pdf";
+  const pages = rosterPages(data.workers, pdf);
+  const draft = data.workers.some((w) => w.days.some((d) => d.periods.some((p) => p.draft)));
+  const days = data.workers[0].days.map((d) =>
+    shiftDateLabel(d.date, language, { weekday: "long", month: undefined }),
+  );
+  const date = (day: string) => shiftDateLabel(day, language, { year: "numeric" });
+  const range = date(data.weekStart) + " – " + date(data.weekEnd);
+  const family = rtl ? "Cairo, Arial, sans-serif" : "Inter, Cairo, Arial, sans-serif";
+  await Promise.all(
+    [500, 700].map((weight) => document.fonts.load(weight + " 16px " + family, "SAM وردية شیڈول")),
+  );
+  const images: Blob[] = [];
+  const sheets: Parameters<typeof rosterPdf>[0] = [];
+  for (const [index, page] of pages.entries()) {
+    signal.throwIfAborted();
+    const height = pdf ? sheet : page.height;
+    const scale = pdf ? 2 : Math.min(2, Math.sqrt(14_000_000 / (width * height)));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(width * scale);
+    canvas.height = Math.floor(height * scale);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas unavailable");
+    const ctx = context;
+    ctx.scale(canvas.width / width, canvas.height / height);
+    ctx.textBaseline = "middle";
+    const ink = "#262927",
+      dim = "#59625f";
+    const left = (x: number, w: number) => (rtl ? width - x - w : x);
+    function box(x: number, y: number, w: number, h: number, color: string, r = 10) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.roundRect(left(x, w), y, w, h, r);
+      ctx.fill();
+    }
+    function line(
+      value: string,
+      x: number,
+      y: number,
+      w: number,
+      size: number,
+      color = ink,
+      bold = false,
+      start = false,
+      numeric = false,
+    ) {
+      ctx.font = (bold ? "700 " : "500 ") + size + "px " + family;
+      ctx.direction = numeric || !rtl ? "ltr" : "rtl";
+      ctx.textAlign = start ? (rtl ? "right" : "left") : "center";
+      ctx.fillStyle = color;
+      ctx.fillText(value, left(x, w) + (start ? (rtl ? w : 0) : w / 2), y, w);
+    }
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, width, height);
+    box(margin, 21, 92, 43, "#292a28", 13);
+    line(t("وَرْدِيَة", "SAM", "وردية"), margin, 42, 92, 21, "#fade73", true);
+    line(
+      t("جدول الشفتات الأسبوعي", "Weekly shifts", "ہفتہ وار شفٹیں"),
+      margin + 110,
+      42,
+      295,
+      24,
+      ink,
+      true,
+      true,
+    );
+    if (draft) {
+      box(margin + 410, 24, 105, 36, "#fff2bd", 18);
+      line(t("مسودة", "Draft", "مسودہ"), margin + 415, 42, 95, 15, "#715312", true);
+    }
+    line(range, width - margin - 360, 42, 360, 20, ink, true);
+    box(margin, 80, width - 2 * margin, 51, "#f5f5f2");
+    line(t("العامل", "Worker", "کارکن"), margin + 12, 106, workerWidth - 24, 17, ink, true, true);
+    days.forEach((day, i) =>
+      line(day, margin + workerWidth + column * i + 6, 106, column - 12, 16, ink, true),
+    );
+    let y = header;
+    for (const { worker, height: h } of page.rows) {
+      signal.throwIfAborted();
+      const cy = y + h / 2;
+      const name = shiftWorkerName(worker, language);
+      const image = await workerPhoto(photos.get(worker.id));
+      if (image) {
+        const side = Math.min(image.width, image.height);
+        const x = left(margin + 6, 44);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x + 22, cy, 22, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(
+          image,
+          (image.width - side) / 2,
+          (image.height - side) / 2,
+          side,
+          side,
+          x,
+          cy - 22,
+          44,
+          44,
+        );
+        ctx.restore();
+      } else {
+        box(margin + 6, cy - 22, 44, 44, "#fff2bd", 22);
+        line(
+          name
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((s) => s[0])
+            .join(" "),
+          margin + 10,
+          cy,
+          36,
+          15,
+          ink,
+          true,
+        );
+      }
+      const x = margin + 60,
+        w = workerWidth - 70;
+      line(name, x, cy - 21, w, 16, ink, true, true);
+      line(
+        worker.employeeId + " · " + shiftWorkerTitle(worker, language),
+        x,
+        cy,
+        w,
+        13,
+        dim,
+        false,
+        true,
+      );
+      if (worker.targetMinutes != null)
+        line(
+          t("هدف الأسبوع", "Weekly target", "ہفتہ وار ہدف") +
+            "  " +
+            balanceTime(worker.targetMinutes),
+          x,
+          cy + 21,
+          w,
+          13,
+          dim,
+          false,
+          true,
+        );
+      box(margin, y + h - 1, workerWidth - 6, 1, "#ecece7", 0);
+      worker.days.forEach((d, i) => {
+        const tiles = rosterTiles(d, language);
+        const slot = (h - 4) / tiles.length;
+        const cx = margin + workerWidth + column * i;
+        tiles.forEach(({ tone, label, detail, delta }, j) => {
+          const [fill, color] = colors[tone];
+          const top = y + 2 + j * slot,
+            middle = top + slot / 2;
+          box(cx + 3, top + 2, column - 6, slot - 4, fill);
+          const time = tone === "morning" || tone === "evening";
+          const baseline = middle - (detail ? 10 : 0);
+          const badge = delta ? 39 : 0;
+          line(label, cx + 9, baseline, column - 18 - badge, 15, color, true, false, time);
+          if (delta) {
+            const positive = delta.startsWith("+");
+            box(cx + column - 49, baseline - 9, 40, 18, positive ? "#d4f5e1" : "#ffe2e5", 7);
+            line(
+              delta,
+              cx + column - 47,
+              baseline,
+              36,
+              12,
+              positive ? "#11623d" : "#b32b40",
+              true,
+              false,
+              true,
+            );
+          }
+          if (detail) line(detail, cx + 8, middle + 11, column - 16, 13, color);
+        });
+      });
+      y += h;
+    }
+    line(
+      `${index + 1} / ${pages.length}`,
+      width / 2 - 50,
+      height - 17,
+      100,
+      13,
+      dim,
+      false,
+      false,
+      true,
+    );
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, pdf ? "image/jpeg" : "image/png", 0.96),
+    );
+    if (!blob) throw new Error("Image encoding failed");
+    if (pdf) sheets.push({ jpeg: blob, width: canvas.width, height: canvas.height });
+    else images.push(blob);
+    canvas.width = canvas.height = 0;
+  }
+  return pdf ? [rosterPdf(sheets)] : images;
+}

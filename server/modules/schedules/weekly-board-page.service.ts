@@ -359,12 +359,15 @@ export async function getOperationalShiftsPage(
   actor: Actor,
   weekStart: string,
   input: WeeklyBoardPageInput & { language?: RosterLanguage } = {},
+  exportAll = false,
 ) {
+  if (exportAll && !rbac.hasPermission(actor, rbac.SCHEDULE_EXPORT))
+    throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تصدير الجداول" });
   return loadWeeklyBoard(
     actor,
     weekStart,
     { ...input, limit: input.limit ?? SHIFTS_PAGE_SIZE },
-    false,
+    exportAll,
     input.language ?? "ar",
   );
 }

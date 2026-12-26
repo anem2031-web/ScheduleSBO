@@ -43,6 +43,7 @@ import {
 import { ShiftRoster, copyFor, type RosterActions } from "./ShiftRoster";
 import { useClosures } from "./EarlyClosure";
 import { ShiftReport, WorkerSummary } from "./ShiftSummary";
+import { RosterDownload } from "./RosterDownload";
 import {
   useSupervisorTasks,
   SupervisorTaskActions,
@@ -570,6 +571,9 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
                 <CalendarDays size={16} />
                 {t("جدول هذا الأسبوع", "This week's schedule", "اس ہفتے کا شیڈول")}
               </button>
+            )}
+            {supervisor && !reports && access.exportRoster && (
+              <RosterDownload weekStart={weekStart} />
             )}
             {supervisor && !reports && edit && (
               <button className="sv-btn sv-next" onClick={planNext}>

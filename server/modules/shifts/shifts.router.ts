@@ -3,9 +3,10 @@ import { closureWeek, previewClosure, saveClosure } from "./early-closure";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure, router } from "../../_core/trpc";
 import { isCalendarDate, sundayOf } from "../../../shared/weekly-schedule";
-import { hasPermission, SCHEDULE_READ } from "../../shared/rbac";
+import { hasPermission, SCHEDULE_EXPORT, SCHEDULE_READ } from "../../shared/rbac";
 import {
   getShiftsBoard,
+  getRosterExport,
   progressiveShiftsBoard,
   ShiftsAccessError,
 } from "./shifts.service";
@@ -34,6 +35,13 @@ const closureInput = z.object({
   revision: z.number().int().nonnegative(),
 }).strict();
 export const shiftsRouter = router({
+  rosterExport: protectedProcedure
+    .input(shiftsBoardInput.pick({ weekStart: true, language: true }))
+    .query(({ ctx, input }) => {
+      if (!hasPermission(ctx.user, SCHEDULE_READ) || !hasPermission(ctx.user, SCHEDULE_EXPORT))
+        throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية تصدير الجداول" });
+      return getRosterExport(ctx.user, input);
+    }),
   closureWeek: protectedProcedure.input(shiftsBoardInput.pick({ weekStart: true }))
     .query(({ctx,input}) => closureWeek(ctx.user,input.weekStart)),
   previewClosure: protectedProcedure.input(closureInput)
