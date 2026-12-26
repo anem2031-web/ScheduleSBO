@@ -477,6 +477,7 @@ async function loadWeeklyBoard(
       settings: workerScheduleSettings,
       departmentName: departments.nameAr,
       ...(roster && { leadsTeam: roster.leadsTeam }),
+      ...(operational && exporting && roster && { rosterGroup: roster.exportGroup }),
     })
     .from(workers)
     .leftJoin(
@@ -844,7 +845,7 @@ async function loadWeeklyBoard(
       jobs: Object.fromEntries(labels.jobs),
     }}),
     supervisors,
-    workers: selectedWorkers.map(({ worker, settings, departmentName, leadsTeam }) => {
+    workers: selectedWorkers.map(({ worker, settings, departmentName, leadsTeam, rosterGroup }) => {
       const job = orgJobTitles.find((item) => item.id === worker.jobTitleId);
       const translatedTitle =
         labelLanguage === "en" ? job?.titleEn : labelLanguage === "ur" ? job?.titleUr : null;
@@ -870,6 +871,7 @@ async function loadWeeklyBoard(
       return {
         id: worker.id,
         employeeId: worker.employeeId,
+        ...(rosterGroup && { rosterGroup }),
         status: worker.status,
         ...(stops.has(worker.id) && {inactiveDates:policyDates.filter(day=>isStopped(stops.get(worker.id),day))}),
         name: (displayLanguage === "en" ? worker.nameEn?.trim() : displayLanguage === "ur" ? worker.nameUr?.trim() : null) || worker.nameAr,

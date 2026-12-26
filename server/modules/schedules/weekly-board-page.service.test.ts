@@ -440,6 +440,10 @@ describe("server-paged destination-aware weekly roster", () => {
     const exported = fixture();
     await getOperationalShiftsPage(actor, week, { language: "en" }, true);
     const all = exported.find(row => row.fields?.worker)!;
+    expect(visible.fields?.rosterGroup).toBeUndefined();
+    const groupSql = compile(all.fields?.rosterGroup.sql).sql;
+    expect(groupSql).toContain("إدارة المطاعم");
+    expect(groupSql).toContain("عامل مطعم");
     expect(visible.limit).toBe(15);
     expect(all.limit).toBeUndefined();
     expect(compile(all.condition!)).toEqual(compile(visible.condition!));

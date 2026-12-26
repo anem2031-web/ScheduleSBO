@@ -114,6 +114,7 @@ describe("supervisor weekly download", () => {
 
   it("returns every worker, dated targets and planning fields without attendance reads", async () => {
     const { board, deps } = fixture();
+    Object.assign(board.workers[0], { rosterGroup: "management" });
     for (let id = 8; id <= 29; id++)
       board.workers.push({ ...structuredClone(worker), id, employeeId: "E" + id });
     board.totalWorkers = board.workers.length;
@@ -125,6 +126,7 @@ describe("supervisor weekly download", () => {
     expect(deps.board).toHaveBeenCalledWith(actor, date, input, true);
     expect(result.workers).toHaveLength(23);
     const row = result.workers[0];
+    expect(row.rosterGroup).toBe("management");
     expect(row.targetMinutes).toBe(3420);
     expect(row.days).toHaveLength(7);
     expect(row.days[0].periods).toEqual([{

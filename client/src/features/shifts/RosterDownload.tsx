@@ -14,6 +14,17 @@ import { useLanguage } from "@/lib/i18n";
 import { trpc } from "@/lib/trpc";
 import { shiftText } from "./shifts-format";
 
+function saveFile({ blob, name }: { blob: Blob; name: string }) {
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(blob);
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 export function RosterDownload({ weekStart }: { weekStart: string }) {
   const { user } = useAuth();
   const { language } = useLanguage();
@@ -21,10 +32,14 @@ export function RosterDownload({ weekStart }: { weekStart: string }) {
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const t = (ar: string, en: string, ur: string) => shiftText(language, ar, en, ur);
-  useEffect(() => () => pending.current?.abort(), [user?.id, weekStart, language]);
+  useEffect(() => () => {
+    pending.current?.abort();
+    toast.dismiss("roster-images");
+  }, [user?.id, weekStart, language]);
 
   async function download(format: "png" | "pdf") {
     if (!user || pending.current) return;
+    toast.dismiss("roster-images");
     const controller = new AbortController();
     const { signal } = controller;
     pending.current = controller;
@@ -49,24 +64,30 @@ export function RosterDownload({ weekStart }: { weekStart: string }) {
       }
       const files = await renderer.renderRoster(data, language, photos, format, signal);
       if (signal.aborted) return;
-      files.forEach((blob, index) => {
-        const link = document.createElement("a");
-        const url = URL.createObjectURL(blob);
-        link.href = url;
-        const part = files.length > 1 ? "-" + (index + 1) : "";
-        link.download = `Wardia-${weekStart}-${data.weekEnd}${part}.${format}`;
-        document.body.append(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
-      });
+      files.forEach(saveFile);
+      // Some browsers prompt for or block a second automatic download.
       if (files.length > 1)
         toast.info(
           t(
-            `قُسّم الجدول إلى ${files.length} صور. يمكنك تنزيله كملف PDF واحد.`,
-            `Split into ${files.length} images. Choose PDF for a single file.`,
-            `شیڈول کی ${files.length} تصاویر ہیں۔ ایک فائل کے لیے PDF منتخب کریں۔`,
+            "إذا لم تُنزّل إحدى الصور، اضغط على اسمها",
+            "If an image did not download, select it below",
+            "اگر کوئی تصویر ڈاؤن لوڈ نہیں ہوئی تو اس کا نام دبائیں",
           ),
+          {
+            id: "roster-images",
+            duration: 30000,
+            closeButton: true,
+            description: (
+              <div className="mt-2 flex flex-wrap gap-3">
+                {files.map(file => (
+                  <button key={file.name} type="button" className="font-semibold underline"
+                    onClick={() => saveFile(file)}>
+                    {file.label}
+                  </button>
+                ))}
+              </div>
+            ),
+          },
         );
     } catch {
       if (!signal.aborted)
@@ -106,7 +127,7 @@ export function RosterDownload({ weekStart }: { weekStart: string }) {
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void download("png")}>
           <Image />
-          {t("صورة", "Image", "تصویر")} PNG
+          {t("صور حسب الفئة", "Images by group", "زمرے کے لحاظ سے تصاویر")} PNG
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

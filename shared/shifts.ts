@@ -159,6 +159,8 @@ export interface ShiftsWorkerView {
   nameUr?: string | null;
   /** For display only. Edit access still comes from the signed-in account. */
   rosterSupervisor?: boolean;
+  /** Home department and job on the card, independent of the displayed language. */
+  rosterGroup?: "management" | "restaurant" | "other";
   departmentName: string;
   jobTitleName: string;
   requiredDailyMinutes: number | null;

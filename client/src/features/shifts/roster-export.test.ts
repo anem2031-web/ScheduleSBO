@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { rosterPages, rosterTiles, type RosterData } from "./roster-export";
+import { describe, expect, it, vi } from "vitest";
+import { renderRoster, rosterPages, rosterSections, rosterTiles, type RosterData } from "./roster-export";
 import { rosterPdf } from "./roster-pdf";
 import { shiftAccess } from "./shift-access";
 
@@ -18,6 +18,57 @@ const split = {
 } as Day;
 
 describe("supervisor roster download", () => {
+  const team = Array.from({ length: 42 }, (_, id) => ({
+    id, employeeId: String(1000 + id), name: "Worker " + id,
+    rosterGroup: id < 5 ? "management" : "restaurant",
+    jobTitleName: id === 4 ? "Executive Chef" : "Staff",
+    days: Array.from({ length: 7 }, (_, i) => ({ ...split, date: "2026-12-" + (20 + i) })),
+  } as Worker));
+
+  it.each(["ar","en","ur"] as const)("keeps the five managers and 37 workers separate in %s", language => {
+    const groups = rosterSections(team, language, "png");
+    expect(groups.map(group => group.workers.length)).toEqual([5,37]);
+    expect(groups.flatMap(group => group.workers.map(w => w.id))).toEqual(team.map(w => w.id));
+    expect(groups[0].label).not.toBe(groups[1].label);
+    expect(rosterSections(team, language, "pdf")).toEqual([{ workers: team, label: "" }]);
+    expect(rosterSections(team.slice(5), language, "png")).toHaveLength(1);
+    expect(rosterSections(team.slice(0,5), language, "png")).toHaveLength(1);
+  });
+
+  it("renders two individually named files with separate headings and rows", async () => {
+    const canvases: string[][] = [];
+    vi.stubGlobal("document", {
+      fonts: { load: async () => [] },
+      createElement() {
+        const lines: string[] = [];
+        canvases.push(lines);
+        return {
+          getContext: () => ({
+            scale() {}, beginPath() {}, roundRect() {}, fill() {}, fillRect() {},
+            fillText(value: string) { lines.push(value); },
+          }),
+          toBlob: (done: (blob: Blob) => void, type: string) => done(new Blob([], { type })),
+        };
+      },
+    });
+    try {
+      const data = { weekStart: "2026-12-20", weekEnd: "2026-12-26", workers: team };
+      const files = await renderRoster(data, "ar", new Map(), "png", new AbortController().signal);
+      expect(files.map(f => f.name)).toEqual([
+        "Wardia-2026-12-20-2026-12-26-إدارة المطاعم.png",
+        "Wardia-2026-12-20-2026-12-26-عمال المطاعم.png",
+      ]);
+      expect(canvases).toHaveLength(2);
+      for (const [index, file] of files.entries()) {
+        expect(file.blob.type).toBe("image/png");
+        expect(canvases[index]).toContain(file.label);
+        const expected = index === 0 ? team.slice(0,5) : team.slice(5);
+        expect(canvases[index].filter(text => text.startsWith("Worker "))).toEqual(expected.map(w => w.name));
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("shows a download only with schedule read and export permissions", () => {
     const access = (...permissions: string[]) =>
       shiftAccess({ id: 12, role: "supervisor", permissions });

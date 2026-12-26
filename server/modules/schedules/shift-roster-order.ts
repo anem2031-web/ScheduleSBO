@@ -6,7 +6,7 @@ import {
   users,
   workers,
 } from "../../../drizzle/schema";
-import type { ShiftsBoardInput } from "../../../shared/shifts";
+import type { ShiftsBoardInput, ShiftsWorkerView } from "../../../shared/shifts";
 
 export type RosterLanguage = NonNullable<ShiftsBoardInput["language"]>;
 
@@ -60,6 +60,11 @@ export function shiftRosterOrder(
     else 2 end`;
   return {
     leadsTeam,
+    exportGroup: sql<NonNullable<ShiftsWorkerView["rosterGroup"]>>`case
+      when ${management} then 'management'
+      when trim(${jobTitles.titleAr}) = 'عامل مطعم'
+        or lower(trim(${jobTitles.titleEn})) = 'restaurant worker' then 'restaurant'
+      else 'other' end`.as("roster_group"),
     order: [priority, sql`${sortName} collate utf8mb4_unicode_ci`, workers.id],
   };
 }

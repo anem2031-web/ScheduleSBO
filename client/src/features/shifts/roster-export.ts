@@ -105,6 +105,23 @@ async function workerPhoto(jpeg?: string) {
   }
 }
 
+export function rosterSections(workers: Worker[], language: Language, format: "png" | "pdf") {
+  const full = [{ workers, label: "" }];
+  if (format === "pdf") return full;
+  const management: Worker[] = [], team: Worker[] = [];
+  for (const worker of workers) {
+    (worker.rosterGroup === "management" ? management : team).push(worker);
+  }
+  if (!management.length || !team.length) return full;
+  const restaurant = team.every(w => w.rosterGroup === "restaurant");
+  return [
+    { workers: management, label: shiftText(language, "إدارة المطاعم", "Restaurant management", "ریستوران انتظامیہ") },
+    { workers: team, label: restaurant
+      ? shiftText(language, "عمال المطاعم", "Restaurant workers", "ریستوران کے کارکن")
+      : shiftText(language, "بقية الفريق", "Other team members", "باقی ٹیم") },
+  ];
+}
+
 export async function renderRoster(
   data: RosterData,
   language: Language,
@@ -112,11 +129,37 @@ export async function renderRoster(
   format: "png" | "pdf",
   signal: AbortSignal,
 ) {
+  const files: { blob: Blob; name: string; label: string }[] = [];
+  const draft = data.workers.some((w) => w.days.some((d) => d.periods.some((p) => p.draft)));
+  for (const { workers, label } of rosterSections(data.workers, language, format)) {
+    signal.throwIfAborted();
+    const blobs = await renderSection({ ...data, workers }, language, photos, format, signal, label, draft);
+    blobs.forEach((blob, index) => {
+      const part = blobs.length > 1 ? "-" + (index + 1) : "";
+      const group = label ? "-" + label : "";
+      files.push({
+        blob,
+        name: `Wardia-${data.weekStart}-${data.weekEnd}${group}${part}.${format}`,
+        label: label + part || format.toUpperCase(),
+      });
+    });
+  }
+  return files;
+}
+
+async function renderSection(
+  data: RosterData,
+  language: Language,
+  photos: Map<number, string>,
+  format: "png" | "pdf",
+  signal: AbortSignal,
+  label: string,
+  draft: boolean,
+) {
   const t = (ar: string, en: string, ur: string) => shiftText(language, ar, en, ur);
   const rtl = language !== "en";
   const pdf = format === "pdf";
   const pages = rosterPages(data.workers, pdf);
-  const draft = data.workers.some((w) => w.days.some((d) => d.periods.some((p) => p.draft)));
   const days = data.workers[0].days.map((d) =>
     shiftDateLabel(d.date, language, { weekday: "long", month: undefined }),
   );
@@ -183,6 +226,10 @@ export async function renderRoster(
     if (draft) {
       box(margin + 410, 24, 105, 36, "#fff2bd", 18);
       line(t("مسودة", "Draft", "مسودہ"), margin + 415, 42, 95, 15, "#715312", true);
+    }
+    if (label) {
+      box(margin + 540, 23, 340, 38, "#fff2bd", 19);
+      line(label, margin + 552, 42, 316, 19, ink, true);
     }
     line(range, width - margin - 360, 42, 360, 20, ink, true);
     box(margin, 80, width - 2 * margin, 51, "#f5f5f2");

@@ -112,7 +112,7 @@ export async function getRosterExport(
     workers: board.workers.map(w => ({
       id: w.id, employeeId: w.employeeId, name: w.name, nameEn: w.nameEn, nameUr: w.nameUr,
       jobTitleName: w.jobTitleName, departmentName: w.departmentName,
-      rosterSupervisor: w.rosterSupervisor, targetMinutes: w.scheduleTargetMinutes,
+      rosterSupervisor: w.rosterSupervisor, rosterGroup: w.rosterGroup, targetMinutes: w.scheduleTargetMinutes,
       days: w.days.map(d => ({
         date: d.date, kind: d.kind, label: d.label, calendarCode: d.calendarCode,
         annualLeaveDay: d.annualLeaveDay, inactive: d.inactive,
@@ -547,6 +547,7 @@ export async function getShiftsBoard(
         nameEn: worker.nameEn,
         nameUr: worker.nameUr,
         rosterSupervisor: worker.rosterSupervisor,
+        ...(planOnly === "export" && { rosterGroup: worker.rosterGroup }),
         departmentName: labels.departments.get(worker.departmentId ?? 0) ?? labels.fallback(worker.departmentName),
         jobTitleName: labels.fallback(worker.jobTitleName),
         requiredDailyMinutes: worker.requiredDailyMinutes,
