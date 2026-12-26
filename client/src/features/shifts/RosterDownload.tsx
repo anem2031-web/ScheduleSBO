@@ -57,7 +57,8 @@ export function RosterDownload({ weekStart }: { weekStart: string }) {
         return;
       }
       const photos = new Map<number, string>();
-      for (const workerIds of photoBatches(user, data.workers)) {
+      const batches = format === "pdf" ? photoBatches(user, data.workers) : [];
+      for (const workerIds of batches) {
         const { items } = await client.workers.photos.list.query({ workerIds }, { signal });
         for (const item of items)
           if (workerIds.includes(item.workerId)) photos.set(item.workerId, item.jpeg);

@@ -18,13 +18,9 @@ import { rosterPdf } from "./roster-pdf";
 export type RosterData = inferRouterOutputs<AppRouter>["shifts"]["rosterExport"];
 type Worker = RosterData["workers"][number];
 type Day = Worker["days"][number];
-const width = 1440,
-  sheet = 1018,
-  margin = 30,
-  workerWidth = 260;
-const column = (width - margin * 2 - workerWidth) / 7;
-const header = 138,
-  footer = 36;
+const sheet = 1018;
+const printLayout = { width: 1440, margin: 30, workerWidth: 260, header: 138, footer: 36 };
+const compactLayout = { width: 1512, margin: 22, workerWidth: 348, header: 116, footer: 20 };
 const colors = {
   morning: ["#e0f4ea", "#115641"],
   evening: ["#e6efff", "#1950a8"],
@@ -35,6 +31,7 @@ const colors = {
 const off = (d: Day) => d.kind !== "work" && d.kind !== "unplanned";
 
 export function rosterPages(workers: Worker[], pdf: boolean) {
+  const { header, footer } = pdf ? printLayout : compactLayout;
   // Stay within mobile canvas limits. Keep each worker on a single page.
   const max = pdf ? sheet : 8200;
   const page = () => ({
@@ -45,7 +42,7 @@ export function rosterPages(workers: Worker[], pdf: boolean) {
   const pages = [current];
   for (const worker of workers) {
     const slots = Math.max(1, ...worker.days.map((d) => d.periods.length + Number(off(d))));
-    const height = Math.max(84, slots * 46 + 12);
+    const height = pdf ? Math.max(84, slots * 46 + 12) : Math.max(47, slots * 31 + 4);
     if (current.height + height > max && current.rows.length) {
       current = page();
       pages.push(current);
@@ -56,7 +53,7 @@ export function rosterPages(workers: Worker[], pdf: boolean) {
   return pages;
 }
 
-export function rosterTiles(day: Day, language: Language) {
+export function rosterTiles(day: Day, language: Language, compact = false) {
   const t = (ar: string, en: string, ur: string) => shiftText(language, ar, en, ur);
   type Tile = { tone: keyof typeof colors; label: string; detail?: string; delta?: string };
   const tiles: Tile[] = [];
@@ -64,26 +61,32 @@ export function rosterTiles(day: Day, language: Language) {
     tiles.push({ tone: "empty", label: "—" });
     return tiles;
   }
-  if (off(day))
-    tiles.push({
-      tone: day.kind === "weekly_rest" ? "rest" : "leave",
-      label: shiftDayLabel(day, language),
-      detail: day.annualLeaveDay == null ? undefined : "V" + day.annualLeaveDay,
-    });
-  const assigned = day.periods.filter((p) => !p.backup);
+  // Show the morning first in PNG without changing the original PDF order.
+  const periods = compact
+    ? [...day.periods].sort((a, b) => a.startTime.localeCompare(b.startTime))
+    : day.periods;
+  const assigned = compact ? [] : periods.filter((p) => !p.backup);
   const total = assigned.reduce((sum, p) => sum + plannedSpan(p), 0);
-  for (const p of day.periods) {
-    const last = assigned.at(-1) === p;
-    tiles.push({
+  for (const p of periods) {
+    const tile: Tile = {
       tone: shiftTone(p.startTime),
       label: shiftClockRange(p.startTime, p.endTime),
-      detail: p.backup
-        ? t("احتياط", "Backup", "متبادل")
-        : last
-          ? t("المطلوب", "Planned", "مطلوب") + " " + balanceTime(total)
-          : undefined,
-      delta: last ? plannedDifference(day.plannedDifferenceMinutes, language)?.text : undefined,
-    });
+    };
+    if (!compact && p.backup) tile.detail = t("احتياط", "Backup", "متبادل");
+    if (assigned.at(-1) === p) {
+      tile.detail = t("المطلوب", "Planned", "مطلوب") + " " + balanceTime(total);
+      tile.delta = plannedDifference(day.plannedDifferenceMinutes, language)?.text;
+    }
+    tiles.push(tile);
+  }
+  if (off(day)) {
+    const status: Tile = {
+      tone: day.kind === "weekly_rest" ? "rest" : "leave",
+      label: shiftDayLabel(day, language),
+    };
+    if (!compact && day.annualLeaveDay != null) status.detail = "V" + day.annualLeaveDay;
+    if (compact) tiles.push(status);
+    else tiles.unshift(status);
   }
   if (!tiles.length)
     tiles.push({
@@ -159,13 +162,15 @@ async function renderSection(
   const t = (ar: string, en: string, ur: string) => shiftText(language, ar, en, ur);
   const rtl = language !== "en";
   const pdf = format === "pdf";
+  const { width, margin, workerWidth, header } = pdf ? printLayout : compactLayout;
+  const column = (width - margin * 2 - workerWidth) / 7;
   const pages = rosterPages(data.workers, pdf);
   const days = data.workers[0].days.map((d) =>
     shiftDateLabel(d.date, language, { weekday: "long", month: undefined }),
   );
   const date = (day: string) => shiftDateLabel(day, language, { year: "numeric" });
   const range = date(data.weekStart) + " – " + date(data.weekEnd);
-  const family = rtl ? "Cairo, Arial, sans-serif" : "Inter, Cairo, Arial, sans-serif";
+  const family = rtl ? "Cairo, Arial, sans-serif" : pdf ? "Inter, Cairo, Arial, sans-serif" : '"Segoe UI", Inter, Arial, sans-serif';
   await Promise.all(
     [500, 700].map((weight) => document.fonts.load(weight + " 16px " + family, "SAM وردية شیڈول")),
   );
@@ -211,114 +216,123 @@ async function renderSection(
     }
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, width, height);
-    box(margin, 21, 92, 43, "#292a28", 13);
-    line(t("وَرْدِيَة", "SAM", "وردية"), margin, 42, 92, 21, "#fade73", true);
+    const titleY = pdf ? 42 : 36;
+    box(margin, titleY - 21, 92, 43, "#292a28", 13);
+    line(t("وَرْدِيَة", "SAM", "وردية"), margin, titleY, 92, 21, "#fade73", true);
+    const titleWidth = pdf || rtl ? 295 : 180;
     line(
       t("جدول الشفتات الأسبوعي", "Weekly shifts", "ہفتہ وار شفٹیں"),
       margin + 110,
-      42,
-      295,
+      titleY,
+      titleWidth,
       24,
       ink,
       true,
       true,
     );
+    const draftX = margin + 115 + titleWidth;
     if (draft) {
-      box(margin + 410, 24, 105, 36, "#fff2bd", 18);
-      line(t("مسودة", "Draft", "مسودہ"), margin + 415, 42, 95, 15, "#715312", true);
+      box(draftX, titleY - 18, 105, 36, "#fff2bd", 18);
+      line(t("مسودة", "Draft", "مسودہ"), draftX + 5, titleY, 95, 15, "#715312", true);
     }
-    if (label) {
-      box(margin + 540, 23, 340, 38, "#fff2bd", 19);
-      line(label, margin + 552, 42, 316, 19, ink, true);
-    }
-    line(range, width - margin - 360, 42, 360, 20, ink, true);
-    box(margin, 80, width - 2 * margin, 51, "#f5f5f2");
-    line(t("العامل", "Worker", "کارکن"), margin + 12, 106, workerWidth - 24, 17, ink, true, true);
+    if (label) line(label, draftX + (draft ? 130 : 0), titleY, 340, 19, dim, true, true);
+    line(range, width - margin - 360, titleY, 360, 20, ink, true);
+    const dayY = pdf ? 106 : 92;
+    box(margin, pdf ? 80 : 71, width - 2 * margin, pdf ? 51 : 41, "#f5f5f2");
+    line(t("العامل", "Worker", "کارکن"), margin + 12, dayY, workerWidth - 24, 17, ink, true, true);
     days.forEach((day, i) =>
-      line(day, margin + workerWidth + column * i + 6, 106, column - 12, 16, ink, true),
+      line(day, margin + workerWidth + column * i + 6, dayY, column - 12, 16, ink, true),
     );
     let y = header;
     for (const { worker, height: h } of page.rows) {
       signal.throwIfAborted();
       const cy = y + h / 2;
       const name = shiftWorkerName(worker, language);
-      const image = await workerPhoto(photos.get(worker.id));
-      if (image) {
-        const side = Math.min(image.width, image.height);
-        const x = left(margin + 6, 44);
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(x + 22, cy, 22, 0, Math.PI * 2);
-        ctx.clip();
-        ctx.drawImage(
-          image,
-          (image.width - side) / 2,
-          (image.height - side) / 2,
-          side,
-          side,
-          x,
-          cy - 22,
-          44,
-          44,
-        );
-        ctx.restore();
+      if (!pdf) {
+        const idWidth = Math.min(110, Math.max(46, worker.employeeId.length * 10 + 6));
+        line(worker.employeeId, margin + 12, cy, idWidth, 16, dim, false, true, true);
+        box(margin + 12 + idWidth, cy - 8, 1, 16, "#cad1cc", 0);
+        line(name, margin + 26 + idWidth, cy, workerWidth - 36 - idWidth, 16, ink, true, true);
       } else {
-        box(margin + 6, cy - 22, 44, 44, "#fff2bd", 22);
+        const image = await workerPhoto(photos.get(worker.id));
+        if (image) {
+          const side = Math.min(image.width, image.height);
+          const x = left(margin + 6, 44);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(x + 22, cy, 22, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.drawImage(
+            image,
+            (image.width - side) / 2,
+            (image.height - side) / 2,
+            side,
+            side,
+            x,
+            cy - 22,
+            44,
+            44,
+          );
+          ctx.restore();
+        } else {
+          box(margin + 6, cy - 22, 44, 44, "#fff2bd", 22);
+          line(
+            name
+              .trim()
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((s) => s[0])
+              .join(" "),
+            margin + 10,
+            cy,
+            36,
+            15,
+            ink,
+            true,
+          );
+        }
+        const x = margin + 60,
+          w = workerWidth - 70;
+        line(name, x, cy - 21, w, 16, ink, true, true);
         line(
-          name
-            .trim()
-            .split(/\s+/)
-            .slice(0, 2)
-            .map((s) => s[0])
-            .join(" "),
-          margin + 10,
-          cy,
-          36,
-          15,
-          ink,
-          true,
-        );
-      }
-      const x = margin + 60,
-        w = workerWidth - 70;
-      line(name, x, cy - 21, w, 16, ink, true, true);
-      line(
-        worker.employeeId + " · " + shiftWorkerTitle(worker, language),
-        x,
-        cy,
-        w,
-        13,
-        dim,
-        false,
-        true,
-      );
-      if (worker.targetMinutes != null)
-        line(
-          t("هدف الأسبوع", "Weekly target", "ہفتہ وار ہدف") +
-            "  " +
-            balanceTime(worker.targetMinutes),
+          worker.employeeId + " · " + shiftWorkerTitle(worker, language),
           x,
-          cy + 21,
+          cy,
           w,
           13,
           dim,
           false,
           true,
         );
+        if (worker.targetMinutes != null)
+          line(
+            t("هدف الأسبوع", "Weekly target", "ہفتہ وار ہدف") +
+              "  " +
+              balanceTime(worker.targetMinutes),
+            x,
+            cy + 21,
+            w,
+            13,
+            dim,
+            false,
+            true,
+          );
+      }
       box(margin, y + h - 1, workerWidth - 6, 1, "#ecece7", 0);
       worker.days.forEach((d, i) => {
-        const tiles = rosterTiles(d, language);
-        const slot = (h - 4) / tiles.length;
+        const tiles = rosterTiles(d, language, !pdf);
+        const gap = pdf ? 4 : 3;
+        const slot = (h - (pdf ? 4 : 3)) / tiles.length;
         const cx = margin + workerWidth + column * i;
         tiles.forEach(({ tone, label, detail, delta }, j) => {
           const [fill, color] = colors[tone];
-          const top = y + 2 + j * slot,
-            middle = top + slot / 2;
-          box(cx + 3, top + 2, column - 6, slot - 4, fill);
+          const top = y + gap + j * slot,
+            middle = top + (slot - gap) / 2;
+          box(cx + 3, top, column - 6, slot - gap, fill, pdf ? 10 : 8);
           const time = tone === "morning" || tone === "evening";
           const baseline = middle - (detail ? 10 : 0);
           const badge = delta ? 39 : 0;
-          line(label, cx + 9, baseline, column - 18 - badge, 15, color, true, false, time);
+          line(label, cx + 9, baseline, column - 18 - badge, pdf ? 15 : 16, color, true, false, time);
           if (delta) {
             const positive = delta.startsWith("+");
             box(cx + column - 49, baseline - 9, 40, 18, positive ? "#d4f5e1" : "#ffe2e5", 7);
@@ -339,17 +353,10 @@ async function renderSection(
       });
       y += h;
     }
-    line(
-      `${index + 1} / ${pages.length}`,
-      width / 2 - 50,
-      height - 17,
-      100,
-      13,
-      dim,
-      false,
-      false,
-      true,
-    );
+    if (pdf || pages.length > 1) {
+      line(`${index + 1} / ${pages.length}`, width / 2 - 50, height - (pdf ? 17 : 10),
+        100, 13, dim, false, false, true);
+    }
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, pdf ? "image/jpeg" : "image/png", 0.96),
     );

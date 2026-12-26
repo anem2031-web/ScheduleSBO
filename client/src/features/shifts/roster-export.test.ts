@@ -20,6 +20,7 @@ const split = {
 describe("supervisor roster download", () => {
   const team = Array.from({ length: 42 }, (_, id) => ({
     id, employeeId: String(1000 + id), name: "Worker " + id,
+    targetMinutes: 3420,
     rosterGroup: id < 5 ? "management" : "restaurant",
     jobTitleName: id === 4 ? "Executive Chef" : "Staff",
     days: Array.from({ length: 7 }, (_, i) => ({ ...split, date: "2026-12-" + (20 + i) })),
@@ -37,6 +38,7 @@ describe("supervisor roster download", () => {
 
   it("renders two individually named files with separate headings and rows", async () => {
     const canvases: string[][] = [];
+    const positions = new Map<string, number>();
     vi.stubGlobal("document", {
       fonts: { load: async () => [] },
       createElement() {
@@ -45,7 +47,10 @@ describe("supervisor roster download", () => {
         return {
           getContext: () => ({
             scale() {}, beginPath() {}, roundRect() {}, fill() {}, fillRect() {},
-            fillText(value: string) { lines.push(value); },
+            fillText(value: string, _x: number, y: number) {
+              lines.push(value);
+              positions.set(value, y);
+            },
           }),
           toBlob: (done: (blob: Blob) => void, type: string) => done(new Blob([], { type })),
         };
@@ -53,7 +58,10 @@ describe("supervisor roster download", () => {
     });
     try {
       const data = { weekStart: "2026-12-20", weekEnd: "2026-12-26", workers: team };
-      const files = await renderRoster(data, "ar", new Map(), "png", new AbortController().signal);
+      const photos = new Map<number, string>();
+      const lookup = vi.spyOn(photos, "get");
+      const files = await renderRoster(data, "ar", photos, "png", new AbortController().signal);
+      expect(lookup).not.toHaveBeenCalled();
       expect(files.map(f => f.name)).toEqual([
         "Wardia-2026-12-20-2026-12-26-إدارة المطاعم.png",
         "Wardia-2026-12-20-2026-12-26-عمال المطاعم.png",
@@ -64,10 +72,36 @@ describe("supervisor roster download", () => {
         expect(canvases[index]).toContain(file.label);
         const expected = index === 0 ? team.slice(0,5) : team.slice(5);
         expect(canvases[index].filter(text => text.startsWith("Worker "))).toEqual(expected.map(w => w.name));
+        for (const w of expected) {
+          expect(canvases[index]).toContain(w.employeeId);
+          expect(positions.get(w.employeeId)).toBe(positions.get(w.name));
+        }
+        expect(canvases[index].join(" ")).not.toMatch(/هدف الأسبوع|المطلوب|Staff|Executive Chef|[+-]4/);
       }
+      const pdf = await renderRoster({ ...data, workers: team.slice(0,1) }, "en", photos, "pdf",
+        new AbortController().signal);
+      expect(pdf[0].blob.type).toBe("application/pdf");
+      expect(lookup).toHaveBeenCalledWith(0);
+      expect(canvases[2]).toEqual(expect.arrayContaining(["1000 · Staff", "Weekly target  57:00", "Planned 13:30", "+4"]));
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+  it("keeps both shifts and work on a day off inside one compact row", () => {
+    const reversed = { ...split, periods: [...split.periods].reverse() };
+    expect(rosterTiles(reversed, "en", true)).toEqual([
+      { tone: "morning", label: "07:00–14:00" },
+      { tone: "evening", label: "17:30–00:00" },
+    ]);
+    expect(reversed.periods[0].startTime).toBe("17:30");
+    const rest = { ...split, kind: "weekly_rest" as const, periods: [split.periods[0]] };
+    expect(rosterTiles(rest, "en", true)).toEqual([
+      { tone: "morning", label: "07:00–14:00" },
+      { tone: "rest", label: "Weekly day off" },
+    ]);
+    const single = { ...team[0], days: [{ ...split, periods: [shift("13:30", "23:30")], plannedDifferenceMinutes: -30 }] };
+    expect(rosterTiles(single.days[0], "en", true)).toEqual([{ tone: "evening", label: "13:30–23:30" }]);
+    expect(rosterPages([single, team[1]], false)[0].rows.map(r => r.height)).toEqual([47, 66]);
   });
   it("shows a download only with schedule read and export permissions", () => {
     const access = (...permissions: string[]) =>
