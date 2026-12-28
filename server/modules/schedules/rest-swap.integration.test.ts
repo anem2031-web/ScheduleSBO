@@ -18,7 +18,7 @@ const reason = "أخذ العامل راحته الأحد وعمل الاثني�
 vi.mock("../attendance/attendance.read-model", async importOriginal => ({
   ...await importOriginal<typeof import("../attendance/attendance.read-model")>(),
   readShiftsBiometricEvidence: async ([id]: number[], date: string, end = date) => ({
-    state: id === 8971 ? "partial" : "ready", linkedEmployeeIds: ["QA" + id],
+    state: id === 8971 || id === 8972 ? "partial" : "ready", linkedEmployeeIds: ["QA" + id],
     items: [workDate, restDate].filter(d => d >= date && d <= end && (d === restDate || id === 8968 || id === 8970)).map(d => ({
       id: d + id, employeeId: "QA" + id, eventType: "check_in", eventTimeUtc: d + "T04:00:00Z",
     })),
@@ -35,7 +35,7 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")("retroactive weekly rest in
     vi.useFakeTimers({ toFake: ["Date"] }).setSystemTime(new Date(restDate + "T10:00:00Z"));
     fx = await fixtureDb();
     const { db } = fx;
-    const slot = await seed(db, 8967, 5, workDate);
+    const slot = await seed(db, 8967, 6, workDate);
     await db.insert(s.users).values({ ...admin, openId: "qa8969" });
     await db.insert(s.workPolicyVersions).values({
       name: "QA swap", effectiveFrom: workDate, rules: {...DEFAULT_POLICY_RULES}, createdBy: 8967, reason,
@@ -45,7 +45,7 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")("retroactive weekly rest in
     await db.insert(s.branchLocations).values({ branchId: 8967, locationId: 8967 });
     await db.insert(s.locationDepartments).values({ locationId: 8967, departmentId: 8967 });
     await db.update(s.schedulePeriods).set({status:"published"}).where(eq(s.schedulePeriods.id,8967));
-    for (const workerId of [8967, 8968, 8969, 8970, 8971]) {
+    for (const workerId of [8967, 8968, 8969, 8970, 8971, 8972]) {
       await db.insert(s.supervisorAssignments).values({ workerId, supervisorId: 8967, effectiveFrom: new Date(workDate) });
       await db.insert(s.workerScheduleSettings).values({
         workerId, branch: "8967", weeklyRestDay: 1, requiredHoursPerDay: "9.00",
@@ -96,6 +96,22 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")("retroactive weekly rest in
       await expect(submit(8971)).resolves.toMatchObject({savedCells:2,pendingReview:false});
       expect(await notices()).toHaveLength(0);
     } finally { vi.setSystemTime(new Date(restDate + "T10:00:00Z")); }
+  });
+  it("lets the owning supervisor finish an admin's identical swap with partial evidence and no punch", async () => {
+    const workerId = 8972;
+    const input = {workerId,workDate,restDate,reason,periods:shiftDaySnapshot(await rows(workerId))};
+    const moves = () => fx.db.select().from(s.workPolicyRestMoves).where(eq(s.workPolicyRestMoves.workerId,workerId));
+    vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE","false");
+    try {
+      await expect(swapWeeklyRest(admin,input)).resolves.toMatchObject({pendingReview:true,savedCells:0});
+    } finally { vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE","true"); }
+    const [pending] = await moves();
+    expect(() => swapWeeklyRest({...supervisor,id:8980},input)).toThrow(expect.objectContaining({code:"FORBIDDEN"}));
+    expect(await moves()).toMatchObject([{id:pending.id,status:"pending"}]);
+    await expect(submit(workerId)).resolves.toMatchObject({savedCells:2,pendingReview:false});
+    expect(await moves()).toMatchObject([{id:pending.id,requestedBy:admin.id,decidedBy:supervisor.id,status:"approved"}]);
+    expect((await rows(workerId)).filter(a=>a.status==="confirmed")).toMatchObject([{workDate:new Date(restDate)}]);
+    expect(await notices()).toHaveLength(0);
   });
   it("completes an identical pending swap once, even with a punch, and sends only an informational notice", async () => {
     const moves = () => fx.db.select().from(s.workPolicyRestMoves).where(eq(s.workPolicyRestMoves.workerId,8970));

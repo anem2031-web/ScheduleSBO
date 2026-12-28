@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { auditLogs, users } from "../../../drizzle/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import { fixtureDb } from "../../shared/isolated-qa";
@@ -69,7 +69,9 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")("Local accounts on isolated
     expect(await authenticateRequest(req(previous.sessionToken))).toBeNull();
     await expect(loginUser("00999", password)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect((await loginUser("00999", next)).user.email).toBeNull();
-    const logs = await fx.db.select().from(auditLogs).where(eq(auditLogs.entityId, user.id));
+    const logs = await fx.db.select().from(auditLogs).where(and(
+      eq(auditLogs.entityType, "users"), eq(auditLogs.entityId, user.id),
+    ));
     expect(logs).toHaveLength(2);
     for (const sensitive of [password, next, "passwordHash", "$2b$"]) {
       expect(JSON.stringify(logs)).not.toContain(sensitive);

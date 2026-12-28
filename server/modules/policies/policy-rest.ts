@@ -285,12 +285,14 @@ async function recordRestMove(tx: PolicyClient, actor: PolicyActor, input: RestM
       throw new TRPCError({ code: "CONFLICT", message: "سبق اعتماد بديل ليوم الراحة الأصلي" });
     const overlaps = existing.filter((move) => move.status === "pending" && [move.originalDate, move.replacementDate].some((date) => [input.originalDate, input.replacementDate].includes(date)));
     const [pending] = overlaps;
-    // An identical, still-current swap can be retried after direct editing is enabled.
-    // Never consume a separate rest transfer, a changed shift or another supervisor's request.
+    // The weekly editor has revalidated the worker link, scope and locked assignments.
+    // An administrator may have filed the same swap for the owner of these shifts.
+    const ownsWorkDay = actor.role === "supervisor" && check && check.periods.length > 0 &&
+      check.periods.every(period => period.supervisorId === actor.id);
     const retry = pending && overlaps.length === 1 && check && pending.originalSnapshot?.restCorrection === true &&
       pending.originalDate === input.originalDate && pending.replacementDate === input.replacementDate &&
       pending.originalSnapshot.periodId === check.periodId &&
-      (pending.requestedBy === actor.id || canDecideRest(actor)) &&
+      (ownsWorkDay || pending.requestedBy === actor.id || canDecideRest(actor)) &&
       Array.isArray(pending.originalSnapshot.periods) &&
       sameShiftDay(pending.originalSnapshot.periods, check.periods) &&
       directRestSwap(sundayOf(input.originalDate));

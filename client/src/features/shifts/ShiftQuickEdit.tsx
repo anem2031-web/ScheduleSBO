@@ -315,13 +315,13 @@ export function ShiftQuickEdit({
         </span>
         {retro && (
           <label>
-            {t("سبب التبديل بأثر رجعي", "Reason for correcting the schedule", "تبدیلی کی وجہ")}
+            {t("سبب التبديل (3 أحرف على الأقل)", "Reason for swap (at least 3 characters)", "تبدیلی کی وجہ (کم از کم 3 حروف)")}
             <textarea required minLength={3} maxLength={2000} rows={2} disabled={busy}
               value={reason} onChange={e => setReason(e.target.value)} />
             <small>{data?.directRestSwap ? t(
-              "يُحفظ التبديل مباشرة. عند وجود بصمات في يوم الراحة الجديد تُشعر الشؤون الإدارية للاطلاع فقط.",
-              "The swap applies immediately. Punches on the new rest day trigger a notice to administration only.",
-              "تبدیلی فوراً نافذ ہوگی۔ نئے آرام کے دن پنچ ہوں تو انتظامیہ کو صرف اطلاع ملے گی۔")
+              "اضغط «نعم» لحفظ التبديل مباشرة دون انتظار موافقة.",
+              "Select Yes to save the swap immediately. No approval is required.",
+              "تبدیلی فوراً محفوظ کرنے کے لیے ہاں دبائیں۔ منظوری کی ضرورت نہیں۔")
               : t("تُحال التعارضات والأسابيع السابقة أو المقفلة للشؤون الإدارية.",
               "Conflicts, past weeks and locked schedules require administrative review.",
               "تضادات، پچھلے ہفتوں اور بند شیڈول کے لیے انتظامی منظوری درکار ہے۔")}</small>
