@@ -516,6 +516,7 @@ describe("scoped direct weekly scheduling", () => {
 
 describe("effective policy enforcement in actual weekly saves", () => {
   beforeEach(() => {
+    vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE","false");
     vi.resetAllMocks();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-03T12:00:00Z"));
@@ -534,7 +535,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
         new Map(dates.map((day) => [day, fallback])),
     );
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
   const cell = (workDate = "2026-12-03") => ({
     workerId: 7,
     workDate,
@@ -548,6 +549,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
     setting = settings,
     templateOverride?: Record<string, unknown>,
     retroStatus?: "draft" | "published" | "locked",
+    ordinaryStatus: "draft" | "published" | "locked" = "draft",
   ) =>
     transactionFixture([
       [worker],
@@ -572,7 +574,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
           id: 30,
           startDate: periodStart,
           endDate: addCalendarDays(periodStart, 6),
-          status: retroStatus ?? "draft",
+          status: retroStatus ?? ordinaryStatus,
         },
       ],
       calendar,
@@ -669,7 +671,20 @@ describe("effective policy enforcement in actual weekly saves", () => {
         expect(saved.some(w=>w.values.status==="planned")).toBe(!cancel);
         expect(mocks.evidence).not.toHaveBeenCalled();
       });
-      it("protects other owners, completed periods and pending requests", async () => {
+      it("edits a completed period in an earlier published week but respects locks", async () => {
+        vi.setSystemTime(new Date("2026-12-29T10:00:00Z"));
+        const shift = {...previous(sunday),status:"completed"};
+        const change = target(shift);
+        const input = {weekStart:sunday, quickEdit:true, changes:[change],reason:"تصحيح الفترة السابقة"};
+        const saved = writes(prepare([change],[shift],[],sunday,settings,undefined,undefined,"published").tx);
+        await expect(saveWeeklyCells(owner,input)).resolves.toMatchObject({savedCells:1,directEdit:true});
+        expect(saved.some(w=>w.values.status==="confirmed")).toBe(true);
+        expect(saved.some(w=>w.values.status==="draft" || w.table==="attendance")).toBe(false);
+        const locked = writes(prepare([change],[shift],[],sunday,settings,undefined,undefined,"locked").tx);
+        await expect(saveWeeklyCells(owner,input)).rejects.toMatchObject({code:"PRECONDITION_FAILED"});
+        expect(locked).toHaveLength(0);
+      });
+      it("protects other owners and pending requests", async () => {
         for(const shift of [previous(sunday,99),{...previous(sunday),status:"completed"},previous(sunday)]){
           const change={...target(shift),intervals:[]};
           mocks.corrections.mockReturnValue([{correctionId:19}]);
@@ -679,9 +694,9 @@ describe("effective policy enforcement in actual weekly saves", () => {
           expect(f.tx.update).not.toHaveBeenCalled();
         }
       });
-      it("expires at 04:30 in Riyadh even when enabled, and supports an earlier shutdown", async () => {
+      it("covers previous weeks, switches current week at 04:30 Riyadh and can be disabled", async () => {
         expect(temporaryPunchEdit("admin",sunday)).toBe(false);
-        expect(temporaryPunchEdit("supervisor","2026-12-13")).toBe(false);
+        expect(temporaryPunchEdit("supervisor","2026-12-13")).toBe(true);
         vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE","false");
         const shift=previous(sunday), change=target(shift);
         prepare([change],[shift],[],sunday);
@@ -690,9 +705,10 @@ describe("effective policy enforcement in actual weekly saves", () => {
         vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE","true");
         vi.setSystemTime(new Date("2026-12-27T01:29:59Z"));
         expect(temporaryPunchEdit("supervisor",sunday)).toBe(true);
-        vi.setSystemTime(new Date("2026-12-27T01:30:00Z"));
-        expect(temporaryPunchEdit("supervisor",sunday)).toBe(false);
         expect(temporaryPunchEdit("supervisor","2026-12-27")).toBe(false);
+        vi.setSystemTime(new Date("2026-12-27T01:30:00Z"));
+        expect(temporaryPunchEdit("supervisor",sunday)).toBe(true);
+        expect(temporaryPunchEdit("supervisor","2026-12-27")).toBe(true);
       });
     });
 

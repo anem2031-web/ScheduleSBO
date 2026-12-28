@@ -59,7 +59,7 @@ import {
   getPolicyForDate,
 } from "../policies/policy-storage";
 import { operationalDate } from "../../../shared/operational-day";
-import { temporaryPunchEdit } from "./punch-edit-window";
+import { directRestSwap, temporaryPunchEdit } from "./punch-edit-window";
 import { deriveMorningTakeover } from "../../../shared/work-policy";
 import { policyCalendarRest } from "../../../shared/policy-scheduling";
 import { SHIFTS_PAGE_SIZE } from "../../../shared/shifts";
@@ -810,7 +810,10 @@ async function loadWeeklyBoard(
       },
     } : {}),
     policyControlsActive,
-    temporaryPunchEdit: temporaryPunchEdit(actor.role, weekStart, today),
+    temporaryPunchEdit: temporaryPunchEdit(actor.role, weekStart, today) &&
+      !periods.some(p => p.status === "locked" || p.status === "archived"),
+    directRestSwap: directRestSwap(weekStart, today) &&
+      !periods.some(p => p.status === "locked" || p.status === "archived"),
     weekStart,
     weekEnd,
     periods,

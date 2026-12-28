@@ -16,7 +16,6 @@ import type { AuthorizedUser } from "../../shared/rbac";
 
 import { operationalDate } from "../../../shared/operational-day";
 import { randomUUID } from "node:crypto";
-import { temporaryPunchEdit } from "./punch-edit-window";
 import {
   getWorkerSettingsByDate,
   getPolicyForDate,
@@ -311,8 +310,7 @@ export async function publishPeriod(input: {
             assignment.supervisorId === input.actor!.id &&
             (dateKey(assignment.workDate) >= today ||
               (dateKey(assignment.workDate) >= week && assignment.status === "planned" &&
-               (assignment.createdBy === input.actor!.id || assignment.updatedBy === input.actor!.id ||
-                temporaryPunchEdit(input.actor!.role, week, today)))),
+               (assignment.createdBy === input.actor!.id || assignment.updatedBy === input.actor!.id))),
         )
       : allAssignments;
     if (!assignments.length)

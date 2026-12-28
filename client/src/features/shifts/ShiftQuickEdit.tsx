@@ -209,6 +209,7 @@ export function ShiftQuickEdit({
     sending.current = true;
     setError("");
     try {
+      let directEdit = false;
       if (plan?.swap) {
         const result = await swapRest.mutateAsync({ ...plan.swap, reason: retro ? changeReason : undefined });
         void utils.policies.invalidate();
@@ -225,7 +226,7 @@ export function ShiftQuickEdit({
             "Rest day and shifts swapped. Updating balances.",
             "آرام کا دن اور شفٹیں تبدیل ہو گئیں۔ بیلنس اپ ڈیٹ ہو رہا ہے۔"));
         }
-      } else await save.mutateAsync({
+      } else directEdit = !!(await save.mutateAsync({
         quickEdit: true,
         weekStart,
         supervisorId: period.supervisorId,
@@ -238,7 +239,11 @@ export function ShiftQuickEdit({
         changes: batch,
         confirmedRestDates: restDates,
         reason: needsReason || dropping ? changeReason : undefined,
-      });
+      })).directEdit;
+      if (directEdit) {
+        void utils.policies.invalidate();
+        void utils.operations.invalidate();
+      }
       const done = [...saved, ...batch.map((c) => c.workDate)];
       setSaved(done);
       setRestConfirmed(false);
@@ -257,8 +262,9 @@ export function ShiftQuickEdit({
       void utils.shifts.board.invalidate();
       if (pending.length === batch.length) {
         if (!dropping)
-          toast.success(
-            t(
+          toast.success(directEdit
+            ? t("حُفظ التصحيح وبقي الجدول منشورًا", "Correction saved. Schedule remains published.", "تصحیح محفوظ ہو گئی۔ شیڈول شائع رہے گا۔")
+            : t(
               "حُفظت التعديلات كمسودة بانتظار الاعتماد",
               "Saved as a draft for approval",
               "منظوری کے لیے مسودہ محفوظ ہو گیا",
@@ -312,7 +318,11 @@ export function ShiftQuickEdit({
             {t("سبب التبديل بأثر رجعي", "Reason for correcting the schedule", "تبدیلی کی وجہ")}
             <textarea required minLength={3} maxLength={2000} rows={2} disabled={busy}
               value={reason} onChange={e => setReason(e.target.value)} />
-            <small>{t("تُحال التعارضات والأسابيع السابقة أو المقفلة للشؤون الإدارية.",
+            <small>{data?.directRestSwap ? t(
+              "يُحفظ التبديل مباشرة. عند وجود بصمات في يوم الراحة الجديد تُشعر الشؤون الإدارية للاطلاع فقط.",
+              "The swap applies immediately. Punches on the new rest day trigger a notice to administration only.",
+              "تبدیلی فوراً نافذ ہوگی۔ نئے آرام کے دن پنچ ہوں تو انتظامیہ کو صرف اطلاع ملے گی۔")
+              : t("تُحال التعارضات والأسابيع السابقة أو المقفلة للشؤون الإدارية.",
               "Conflicts, past weeks and locked schedules require administrative review.",
               "تضادات، پچھلے ہفتوں اور بند شیڈول کے لیے انتظامی منظوری درکار ہے۔")}</small>
           </label>
@@ -599,7 +609,11 @@ export function ShiftQuickEdit({
               )}
               {pending.length > 0 && (
                 <small>
-                  {t(
+                  {data?.temporaryPunchEdit && data.periods.some(p=>p.status==="published") && batch.every(c=>c.workDate<=today)
+                    ? t("يُحفظ التعديل مباشرة ويبقى الجدول منشورًا.",
+                        "Changes apply immediately. The schedule stays published.",
+                        "تبدیلی فوراً نافذ ہوگی۔ شیڈول شائع رہے گا۔")
+                    : t(
                     "الحفظ كمسودة، ويحتاج الجدول إلى اعتماد.",
                     "Saves as a draft. Approval is required.",
                     "مسودے کو منظوری کی ضرورت ہے۔",

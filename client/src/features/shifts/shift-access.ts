@@ -65,8 +65,7 @@ export function shiftEditTarget(
   if (
     !period ||
     !access.update ||
-    (period.attendance.checkInUtc && !access.temporaryPunchEdit) ||
-    period.status === "completed"
+    (!access.temporaryPunchEdit && (period.attendance.checkInUtc || period.status === "completed"))
   )
     return;
   if (!access.manager && period.supervisorId !== access.supervisorId) return;

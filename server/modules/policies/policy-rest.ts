@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
-import { overtimes, auditLogs, branches, dayTypes, schedulePeriods, shiftAssignments, supervisorAssignments, userAccessScopes, users, workers, workerCalendar, workerScheduleSettings, workPolicyRestMoves } from "../../../drizzle/schema";
+import { overtimes, auditLogs, branches, dayTypes, schedulePeriods, shiftAssignments, supervisorAssignments, userAccessScopes, users, workers, workerCalendar, workerScheduleSettings, workPolicyOutbox, workPolicyRestMoves } from "../../../drizzle/schema";
 import { addCalendarDays, isCalendarDate, sundayOf } from "../../../shared/weekly-schedule";
 import { operationalDate } from "../../../shared/operational-day";
 import { policyCalendarRest } from "../../../shared/policy-scheduling";
@@ -16,7 +16,9 @@ import { getDb } from "../../shared/db";
 import { restEvidenceStates, requiresAttendanceReview, type RestEvidence, type RestEvidenceState } from "../../../shared/rest-attendance";
 import { readRestPunches, replacementHasAttendance, restAttendance } from "./rest-attendance";
 import { restImportWindow, isRestImportMove } from "./rest-import-window";
-import type { ShiftDaySnapshot } from "../../../shared/shift-day-snapshot";
+import { sameShiftDay, type ShiftDaySnapshot } from "../../../shared/shift-day-snapshot";
+import { directRestSwap } from "../schedules/punch-edit-window";
+import { createTransactionalNotification } from "../notifications/notifications.repository";
 
 type PunchSource = Awaited<ReturnType<typeof readRestPunches>>;
 type RestSwapCheck = {
@@ -191,7 +193,7 @@ async function notifyRestMove(tx: PolicyClient, move: RestMove, context: RestCon
 }
 
 async function applyRestMove(tx: PolicyClient, move: typeof workPolicyRestMoves.$inferSelect, context: RestContext, actor: PolicyActor,
-  targetPunches: Awaited<ReturnType<typeof readRestPunches>>, compensation: boolean, importing = false, relocating = false) {
+  targetPunches: Awaited<ReturnType<typeof readRestPunches>>, compensation: boolean, importing = false, relocating = false, direct = false) {
   if (importing && !isRestImportMove(restImportWindow(actor.role), move.originalDate, move.replacementDate))
     throw new TRPCError({ code: "CONFLICT", message: "انتهى استثناء الإدخال. حدّث الصفحة قبل الحفظ" });
   const retro = relocating && !!move.originalSnapshot.restCorrection;
@@ -208,7 +210,7 @@ async function applyRestMove(tx: PolicyClient, move: typeof workPolicyRestMoves.
   if (!retro && assignments.some((row) => row.status === "completed" || (move.replacementDate === operationalDate() && shiftBounds(move.replacementDate, row).start <= Date.now()))) throw new TRPCError({ code: "CONFLICT", message: "بدأ دوام اليوم البديل أو اكتمل؛ اختر يومًا لم يبدأ دوامه" });
   if (importing && assignments.length)
     throw new TRPCError({ code: "CONFLICT", message: "توجد فترة عمل مسجلة في اليوم البديل. راجعها قبل إدخال الراحة بأثر رجعي" });
-  if (!(retro && canDecideRest(actor) && move.decidedBy !== move.requestedBy) &&
+  if (!direct && !(retro && canDecideRest(actor) && move.decidedBy !== move.requestedBy) &&
       await replacementHasAttendance(tx, context.person, move.replacementDate, targetPunches))
     throw new TRPCError({ code: "CONFLICT", message: "سُجلت حركة حضور في اليوم البديل. اختر يومًا آخر" });
   const periodIds = Array.from(new Set(assignments.map((assignment) => assignment.periodId)));
@@ -281,12 +283,22 @@ async function recordRestMove(tx: PolicyClient, actor: PolicyActor, input: RestM
       throw new TRPCError({code: "CONFLICT", message: "راجع الراحة التعويضية أو المنقولة من أسبوع آخر قبل التبديل"});
     if (!relocating && existing.some(move => move.status === "approved" && move.originalDate === input.originalDate))
       throw new TRPCError({ code: "CONFLICT", message: "سبق اعتماد بديل ليوم الراحة الأصلي" });
-    const pending = existing.find((move) => move.status === "pending" && [move.originalDate, move.replacementDate].some((date) => [input.originalDate, input.replacementDate].includes(date)));
-    if (pending) {
+    const overlaps = existing.filter((move) => move.status === "pending" && [move.originalDate, move.replacementDate].some((date) => [input.originalDate, input.replacementDate].includes(date)));
+    const [pending] = overlaps;
+    // An identical, still-current swap can be retried after direct editing is enabled.
+    // Never consume a separate rest transfer, a changed shift or another supervisor's request.
+    const retry = pending && overlaps.length === 1 && check && pending.originalSnapshot?.restCorrection === true &&
+      pending.originalDate === input.originalDate && pending.replacementDate === input.replacementDate &&
+      pending.originalSnapshot.periodId === check.periodId &&
+      (pending.requestedBy === actor.id || canDecideRest(actor)) &&
+      Array.isArray(pending.originalSnapshot.periods) &&
+      sameShiftDay(pending.originalSnapshot.periods, check.periods) &&
+      directRestSwap(sundayOf(input.originalDate));
+    if (pending && !retry) {
       if (!relocating && pending.originalDate === input.originalDate && pending.replacementDate === input.replacementDate) return { id: pending.id, status: pending.status, stage: reviewStage(pending), duplicate: true };
       throw new TRPCError({ code: "CONFLICT", message: "يوجد طلب نقل راحة معلق يتداخل مع أحد اليومين" });
     }
-    const id = randomUUID(), now = new Date();
+    const id = pending?.id ?? randomUUID(), now = new Date();
     if (relocating && !check && (input.originalDate <= operationalDate(now) || input.replacementDate <= operationalDate(now)))
       throw new TRPCError({code: "CONFLICT", message: "بدأ أحد اليومين. راجع طلب نقل الراحة."});
     if (!relocating && !importMove && restMoveTiming(input.originalDate, input.replacementDate, operationalDate(now)) !== status)
@@ -295,11 +307,17 @@ async function recordRestMove(tx: PolicyClient, actor: PolicyActor, input: RestM
     // Review the day becoming rest, including incomplete or unavailable evidence.
     const originalEvidence = importMove ? null : await restAttendance(tx, context.person, input.originalDate, source);
     const evidence = check ? await restAttendance(tx, context.person, input.replacementDate, target) : originalEvidence;
+    let direct = false, hasPunches = false;
     if (check) {
       const [period] = await tx.select().from(schedulePeriods).where(eq(schedulePeriods.id, check.periodId)).for("update");
       if (!period || !["draft","published","locked"].includes(period.status))
         throw new TRPCError({ code: "CONFLICT", message: "الجدول مؤرشف أو ملغى أو لم يعد متاحًا" });
-      if (period.status === "locked" || sundayOf(input.originalDate) < sundayOf(operationalDate(now)) ||
+      direct = period.status !== "locked" && directRestSwap(sundayOf(input.originalDate), operationalDate(now));
+      if (pending && !direct)
+        throw new TRPCError({ code:"CONFLICT", message:"الطلب بانتظار المراجعة. لا يمكن التبديل مباشرة في هذا الأسبوع." });
+      if (direct) {
+        hasPunches = await replacementHasAttendance(tx, context.person, input.replacementDate, target);
+      } else if (period.status === "locked" || sundayOf(input.originalDate) < sundayOf(operationalDate(now)) ||
           check.periods.some(p => p.status === "completed") ||
           !evidence || !["no_punches", "future"].includes(evidence.state))
         status = "pending";
@@ -307,13 +325,15 @@ async function recordRestMove(tx: PolicyClient, actor: PolicyActor, input: RestM
     const event = { actorId: actor.id, at: now.toISOString(), reason: input.reason.trim(), evidence };
     const values: RestMove = {
       id, workerId: input.workerId, originalDate: input.originalDate, replacementDate: input.replacementDate,
-      status, reason: event.reason, requestedBy: actor.id, requestedAt: now,
+      status, reason: event.reason, requestedBy: pending?.requestedBy ?? actor.id, requestedAt: pending?.requestedAt ?? now,
       decidedBy: status === "approved" ? actor.id : null,
       decidedAt: status === "approved" ? now : null,
-      decisionNote: status === "pending" ? null : relocating ? "تبديل الراحة والدوام داخل الأسبوع نفسه من شفتات"
+      decisionNote: status === "pending" ? null : direct && hasPunches
+        ? "تم التبديل مع وجود حركات حضور في يوم الراحة الجديد. للاطلاع فقط."
+        : relocating ? "تبديل الراحة والدوام داخل الأسبوع نفسه من شفتات"
         : importMove && window ? `استثناء إدخال مؤقت للأدمن من ${window.from} إلى ${window.to}`
         : status === "approved" ? "نقل الراحة داخل الأسبوع الحالي من صلاحية المشرف" : null,
-      originalSnapshot: {
+      originalSnapshot: pending?.originalSnapshot ?? {
         evidence,
         ...(check && { restCorrection: true, periods: check.periods, originalEvidence, periodId: check.periodId }),
         original: context.original ?? null, replacement: context.replacement ?? null,
@@ -321,13 +341,40 @@ async function recordRestMove(tx: PolicyClient, actor: PolicyActor, input: RestM
         replacementRestDay: context.restDays.get(input.replacementDate) ?? null,
       },
       history: [
-        { ...event, action: "requested", status },
+        ...(pending?.history ?? [{ ...event, action: "requested", status }]),
+        ...(direct ? [{ ...event, action: "direct_swap", status, originalEvidence, hasPunches, retried: !!pending }] : []),
         ...(input.approveAsSupervisor ? [{ ...event, action: "supervisor_approved" }] : []),
       ],
     };
-    await tx.insert(workPolicyRestMoves).values(values);
-    const supervisors = status === "approved" ? await applyRestMove(tx, values, context, actor, target, false, importMove, relocating) : [];
-    await tx.insert(auditLogs).values({ entityType: "policy_rest_move", entityId: input.workerId, action: "create", performedBy: actor.id, newValues: JSON.stringify(values), reason: input.reason.trim() });
+    if (pending) {
+      await tx.update(workPolicyRestMoves).set({
+        status, reason: values.reason, decidedAt: now, decidedBy: actor.id,
+        decisionNote: values.decisionNote, history: values.history,
+      }).where(eq(workPolicyRestMoves.id, pending.id));
+      // A queued request for approval would be misleading after the retry.
+      await tx.update(workPolicyOutbox).set({
+        status: "completed", completedAt: now, claimedAt: null,
+        lastError: "STALE: تم تبديل الراحة مباشرة ولم يعد طلب الاعتماد قائمًا",
+      }).where(and(
+        eq(workPolicyOutbox.workerId, input.workerId),
+        eq(workPolicyOutbox.action, "notify_supervisor"),
+        inArray(workPolicyOutbox.status, ["pending","needs_review"]),
+        sql`JSON_UNQUOTE(JSON_EXTRACT(${workPolicyOutbox.payload}, '$.restMoveId')) = ${pending.id}`,
+      ));
+    } else await tx.insert(workPolicyRestMoves).values(values);
+    const supervisors = status === "approved" ? await applyRestMove(tx, values, context, actor, target, false, importMove, relocating, direct) : [];
+    await tx.insert(auditLogs).values({ entityType: "policy_rest_move", entityId: input.workerId, action: pending ? "update" : "create", performedBy: actor.id,
+      ...(pending && { oldValues: JSON.stringify(pending) }), newValues: JSON.stringify(values), reason: input.reason.trim() });
+    // Informational only. No decision, pending task or WhatsApp delivery.
+    if (hasPunches) {
+      for (const userId of await administrativeRecipients(tx, context)) {
+        await createTransactionalNotification(tx, {
+          userId, type: "info", title: "تبديل راحة مع وجود بصمات · للاطلاع",
+          message: `نُقلت راحة ${context.person.nameAr} (${context.person.employeeId}) من ${input.originalDate} إلى ${input.replacementDate}. توجد حركات حضور في يوم الراحة الجديد. لا يلزم اعتماد.`,
+          actionUrl: `/policy-reviews?tab=rest&workerId=${input.workerId}&fromDate=${input.replacementDate}&toDate=${input.replacementDate}`,
+        });
+      }
+    }
     // Weekly editing already notifies linked supervisors. The rest workflow's
     // separate notification queue would also send WhatsApp during planning.
     if (!relocating || status === "pending") await notifyRestMove(tx, values, context, supervisors);

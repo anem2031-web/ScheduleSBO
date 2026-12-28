@@ -631,7 +631,7 @@ export function ShiftDetails({
               access.attendance &&
               access.correctionSupervisorId != null &&
               access.correctionSupervisorId === period.supervisorId &&
-              (!access.temporaryPunchEdit || period.status === "completed") &&
+              !access.temporaryPunchEdit &&
               (selectedPeriodId == null || selectedPeriodId === period.id) &&
               period.attendance.checkInUtc && (
                 <ShiftReviewAction

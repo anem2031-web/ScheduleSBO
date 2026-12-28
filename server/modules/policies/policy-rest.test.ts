@@ -95,7 +95,7 @@ describe("Rest-transfer execution and retained evidence", () => {
   };
   it("accepts a Monday punch, stores a dated swap, queues both days and preserves original records", async () => {
     const tx = fakeDb([[person], [{...settings,weeklyRestDay:1}], [], [], [], [], [], [], [{id:3,status:"published"}],
-      [],[{id:11,periodId:3,supervisorId:5,status:"confirmed"}],[],[{id:3,status:"published"}],[{id:1}],[{id:2}]]);
+      [],[],[{id:11,periodId:3,supervisorId:5,status:"confirmed"}],[{id:3,status:"published"}],[{id:1}],[{id:2}]]);
     await expect(swapPlannedRest(tx,supervisor,swap,check)).resolves.toMatchObject({status:"approved"});
     const move = tx.writes.find((w:any)=>w.table==="work_policy_rest_moves").values;
     expect(move.originalSnapshot).toMatchObject({restCorrection:true,originalEvidence:{entries:1},evidence:{state:"no_punches"}});
@@ -104,7 +104,8 @@ describe("Rest-transfer execution and retained evidence", () => {
       .toEqual([swap.originalDate,swap.replacementDate]);
     expect(tx.writes.some((w:any)=>["worker_schedule_settings","attendance","shift_assignments"].includes(w.table))).toBe(false);
   });
-  it.each(["punch","locked","previous","outage"])("sends %s cases to administration without changing either day", async scenario => {
+  it.each(["punch","locked","previous","outage"])("retains administrative review for %s under normal controls", async scenario => {
+    if (scenario !== "locked") vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE","false");
     if(scenario==="previous") vi.setSystemTime(new Date("2026-12-07T10:00:00Z"));
     const target = scenario==="outage" ? null : scenario==="punch" ? {...check.target,items:[
       {...check.source.items[0],id:"sunday",eventTimeUtc:"2026-11-29T03:00:00Z"}]} : check.target;

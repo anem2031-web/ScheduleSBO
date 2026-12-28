@@ -377,7 +377,9 @@ async function persistWeeklyCells(
         (c.expectedPeriods.length && (!c.copiedWeek || c.targetPeriodId !== undefined ||
           c.expectedPeriods.some(p => p.supervisorId === ownerId || p.status !== "planned"))))))
     fail("الإعداد الأول متاح للأيام الخالية فقط.", "FORBIDDEN");
-  const override = !swap && !correction && temporaryPunchEdit(actor.role, input.weekStart) &&
+  const editDate = operationalDate();
+  const override = !swap && !correction && temporaryPunchEdit(actor.role, input.weekStart, editDate) &&
+    input.changes.every(c => c.workDate <= editDate && c.expectedPeriods !== undefined) &&
     rbac.hasPermission(actor,rbac.SCHEDULE_UPDATE);
   const retro = swap?.retro;
   const punches = swap && retro && !swap.approve ? await Promise.all([
@@ -566,7 +568,7 @@ async function persistWeeklyCells(
         const index = mine.findIndex(p => p.id === targetPeriodId);
         const removeSelected = override && !input.quickEdit && cell.intervals.length === 0;
         if (index < 0 || (!input.quickEdit && !removeSelected && mine.length !== cell.intervals.length) ||
-            mine[index].status === "completed")
+            (!override && mine[index].status === "completed"))
           fail("الفترة المحددة لا تتبع المشرف أو لم تعد قابلة للتعديل.", "CONFLICT");
         if (!input.quickEdit && !removeSelected) cell.intervals = [cell.intervals[index]];
       }
@@ -618,7 +620,7 @@ async function persistWeeklyCells(
       allowedIntervalBreak(await slotsAt(workerId,workDate), requested);
     const today = operationalDate();
     const sharedDays = new Set(sharedCopies.map(c => `${c.workerId}:${c.workDate}`));
-    if (override && !temporaryPunchEdit(actor.role, input.weekStart, today))
+    if (override && (today !== editDate || !temporaryPunchEdit(actor.role, input.weekStart, today)))
       fail("انتهى السماح المؤقت. حدّث الجدول.", "FORBIDDEN");
     if (firstPlan && (input.weekStart !== sundayOf(today) ||
         all.some(a => seen.has(`${a.workerId}:${ds(a.workDate)}`) &&
@@ -796,7 +798,7 @@ async function persistWeeklyCells(
       calendar = await readCalendar();
     }
     if (
-      !swap?.approve && old.some(
+      !retro && !override && old.some(
         (a) =>
           a.status === "completed" &&
           !(
@@ -1039,7 +1041,8 @@ async function persistWeeklyCells(
       fail("لم يعد الأسبوع مسودة قابلة للتعديل. حدّث شفتات.", "CONFLICT");
     if (firstPlan && period && period.status !== "draft")
       fail("سبق اعتماد الأسبوع. استخدم مسار تعديل الجدول المعتمد.", "CONFLICT");
-    if (!correction && !retro && period?.status === "published") {
+    const directEdit = !!override && period?.status === "published";
+    if (!correction && !retro && !directEdit && period?.status === "published") {
       await tx
         .update(schedulePeriods)
         .set({ status: "draft", publishedBy: null, publishedAt: null })
@@ -1148,14 +1151,14 @@ async function persistWeeklyCells(
               )
             : intervalWorkMinutes(interval),
           breakMinutes: interval.breakMinutes ?? 0,
-          status: correction ? old[0].status : retro && period.status !== "draft" ? "confirmed" as const : "planned" as const,
+          status: correction ? old[0].status : directEdit || (retro && period.status !== "draft") ? "confirmed" as const : "planned" as const,
           cancelReason: null,
           updatedBy: actor.id,
         };
         if (slot) {
           if (
             slot.supervisorId !== ownerId ||
-            (slot.status === "completed" &&
+            (slot.status === "completed" && !(override && oldIds.has(slot.id)) &&
               !(
                 (correction || policyByDate.get(cell.workDate) || controlPolicy) &&
                 ["admin", "hr_admin"].includes(actor.role) &&
@@ -1513,6 +1516,7 @@ async function persistWeeklyCells(
     return {
       savedCells: input.changes.length,
       pendingReview: false,
+      directEdit,
       periodId: period.id,
       notifiedSupervisors: recipients.length,
     };

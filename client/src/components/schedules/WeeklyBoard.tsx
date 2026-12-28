@@ -1562,9 +1562,9 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                         "Saving a start change after check-in records your administrative approval and reason.",
                         "حاضری کے بعد آغاز کی تبدیلی محفوظ کرنے سے آپ کی انتظامی منظوری اور وجہ درج ہو گی۔")
                     : data?.temporaryPunchEdit
-                    ? text("يمكنك مؤقتًا تعديل فتراتك بعد البصمة. اكتب السبب ثم احفظ وأعد الاعتماد.",
-                        "You can temporarily edit your shifts after check-in. Enter the reason, save and approve again.",
-                        "حاضری کے بعد عارضی طور پر اپنی شفٹ تبدیل کر سکتے ہیں۔ وجہ درج کریں، محفوظ کریں اور دوبارہ منظوری دیں۔")
+                    ? text("يمكنك مؤقتًا تصحيح فتراتك السابقة بعد البصمة. اكتب السبب واحفظ. يبقى الجدول المنشور معتمدًا عند تصحيح يوم سابق.",
+                        "You can temporarily correct past shifts after check-in. Enter a reason and save. Past corrections keep published schedules approved.",
+                        "پچھلی شفٹ میں حاضری کے بعد تبدیلی کے لیے وجہ لکھ کر محفوظ کریں۔ شائع شدہ شیڈول منظور رہے گا۔")
                     : text("عدّل الجدول واعتمده قبل إبلاغ العامل. بعد بصمة الدخول تصحح الشؤون الإدارية وقت البداية.",
                         "Approve the schedule before notifying the worker. After check-in, HR must correct the start.",
                         "کارکن کو اطلاع دینے سے پہلے شیڈول منظور کریں۔ حاضری کے بعد آغاز کی تبدیلی انتظامیہ کرے گی۔")}
@@ -2116,7 +2116,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
                     />
                   </div>
                 )}
-                {period?.status === "published" && (
+                {period?.status === "published" && !(data?.temporaryPunchEdit && lockedDay.date <= today) && (
                   <p className="text-sm text-amber-900">
                     {text("سيعود جدول الأسبوع إلى مسودة عند الحفظ ويحتاج إلى إعادة الاعتماد.",
                       "Saving returns the published week to draft for reapproval.",

@@ -18,8 +18,8 @@ const reason = "أخذ العامل راحته الأحد وعمل الاثني�
 vi.mock("../attendance/attendance.read-model", async importOriginal => ({
   ...await importOriginal<typeof import("../attendance/attendance.read-model")>(),
   readShiftsBiometricEvidence: async ([id]: number[], date: string, end = date) => ({
-    state: "ready", linkedEmployeeIds: ["QA" + id],
-    items: [workDate, restDate].filter(d => d >= date && d <= end && (d === restDate || id === 8968)).map(d => ({
+    state: id === 8971 ? "partial" : "ready", linkedEmployeeIds: ["QA" + id],
+    items: [workDate, restDate].filter(d => d >= date && d <= end && (d === restDate || id === 8968 || id === 8970)).map(d => ({
       id: d + id, employeeId: "QA" + id, eventType: "check_in", eventTimeUtc: d + "T04:00:00Z",
     })),
   }),
@@ -31,10 +31,11 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")("retroactive weekly rest in
     workerId, workDate, restDate, reason, periods: shiftDaySnapshot(await rows(workerId)),
   });
   beforeAll(async () => {
+    vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE","true");
     vi.useFakeTimers({ toFake: ["Date"] }).setSystemTime(new Date(restDate + "T10:00:00Z"));
     fx = await fixtureDb();
     const { db } = fx;
-    const slot = await seed(db, 8967, 2, workDate);
+    const slot = await seed(db, 8967, 5, workDate);
     await db.insert(s.users).values({ ...admin, openId: "qa8969" });
     await db.insert(s.workPolicyVersions).values({
       name: "QA swap", effectiveFrom: workDate, rules: {...DEFAULT_POLICY_RULES}, createdBy: 8967, reason,
@@ -44,7 +45,7 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")("retroactive weekly rest in
     await db.insert(s.branchLocations).values({ branchId: 8967, locationId: 8967 });
     await db.insert(s.locationDepartments).values({ locationId: 8967, departmentId: 8967 });
     await db.update(s.schedulePeriods).set({status:"published"}).where(eq(s.schedulePeriods.id,8967));
-    for (const workerId of [8967, 8968]) {
+    for (const workerId of [8967, 8968, 8969, 8970, 8971]) {
       await db.insert(s.supervisorAssignments).values({ workerId, supervisorId: 8967, effectiveFrom: new Date(workDate) });
       await db.insert(s.workerScheduleSettings).values({
         workerId, branch: "8967", weeklyRestDay: 1, requiredHoursPerDay: "9.00",
@@ -56,7 +57,9 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")("retroactive weekly rest in
       });
     }
   });
-  afterAll(async () => { vi.useRealTimers(); await fx?.pool.end(); });
+  afterAll(async () => { vi.useRealTimers(); vi.unstubAllEnvs(); await fx?.pool.end(); });
+  const notices = async () => (await fx.db.select().from(s.notifications).where(eq(s.notifications.userId,admin.id)))
+    .filter(n=>n.title.includes("للاطلاع"));
 
   it("moves the confirmed shift and queues both dates without changing the weekly card", async () => {
     const {db} = fx;
@@ -85,15 +88,50 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")("retroactive weekly rest in
     expect(monday.input.restDay).toBe(false);
     expect(monday.result.periods[0].checkInUtc).toContain("04:00:00");
     expect(await punches()).toEqual(before);
+    expect(await notices()).toHaveLength(0);
+  });
+  it("swaps an earlier open week with partial evidence without an unsubstantiated notice", async () => {
+    vi.setSystemTime(new Date("2032-02-10T10:00:00Z"));
+    try {
+      await expect(submit(8971)).resolves.toMatchObject({savedCells:2,pendingReview:false});
+      expect(await notices()).toHaveLength(0);
+    } finally { vi.setSystemTime(new Date(restDate + "T10:00:00Z")); }
+  });
+  it("completes an identical pending swap once, even with a punch, and sends only an informational notice", async () => {
+    const moves = () => fx.db.select().from(s.workPolicyRestMoves).where(eq(s.workPolicyRestMoves.workerId,8970));
+    vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE","false");
+    try {
+      await expect(submit(8970)).resolves.toMatchObject({savedCells:0,pendingReview:true});
+    } finally { vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE","true"); }
+    const [pending] = await moves();
+    await expect(submit(8970)).resolves.toMatchObject({savedCells:2,pendingReview:false});
+    expect(await moves()).toMatchObject([{id:pending.id,status:"approved"}]);
+    const queued = await fx.db.select().from(s.workPolicyOutbox).where(eq(s.workPolicyOutbox.workerId,8970));
+    expect(queued.filter(a=>a.action==="notify_supervisor" && a.payload.recipientId===admin.id))
+      .toMatchObject([{status:"completed",lastError:expect.stringContaining("STALE:")}]);
+    expect((await rows(8970)).filter(a=>a.status==="confirmed")).toMatchObject([{workDate:new Date(restDate)}]);
+    expect(await notices()).toMatchObject([{type:"info",message:expect.stringContaining("QA8970")}]);
+  });
+  it("swaps a completed shift immediately and preserves the stored check-in on the new rest day", async () => {
+    const {db} = fx;
+    await db.update(s.shiftAssignments).set({status:"completed"}).where(eq(s.shiftAssignments.workerId,8969));
+    await db.insert(s.attendance).values({workerId:8969, attendanceDate:new Date(workDate),
+      checkInTime:new Date(workDate + "T04:00:00Z"), status:"present"});
+    const punches = () => db.select().from(s.attendance).where(eq(s.attendance.workerId,8969));
+    const before = await punches();
+    await expect(submit(8969)).resolves.toMatchObject({savedCells:2,pendingReview:false});
+    expect(await punches()).toEqual(before);
+    expect((await notices()).filter(n=>n.message.includes("QA8969"))).toHaveLength(1);
+    expect((await rows(8969)).filter(a=>a.status==="confirmed")).toMatchObject([{workDate:new Date(restDate)}]);
   });
   it("keeps a punch conflict pending, then applies the reviewed move atomically to a locked week", async () => {
     const {db} = fx;
     const before = await rows(8968);
+    await db.update(s.schedulePeriods).set({status:"locked"}).where(eq(s.schedulePeriods.id,8967));
     await expect(submit(8968)).resolves.toMatchObject({savedCells:0,pendingReview:true});
     expect(await rows(8968)).toEqual(before);
     const [move] = await db.select().from(s.workPolicyRestMoves).where(eq(s.workPolicyRestMoves.workerId,8968));
     const decision = {id:move.id,approved:true,reason:"راجعت البصمة واعتمدت التصحيح"};
-    await db.update(s.schedulePeriods).set({status:"locked"}).where(eq(s.schedulePeriods.id,8967));
     await expect(decideRestMove(admin,{...decision,reviewedEvidence:"no_punches"})).rejects.toMatchObject({code:"CONFLICT"});
     expect(await rows(8968)).toEqual(before);
     await expect(decideRestMove(admin,{...decision,reviewedEvidence:"incomplete"})).resolves.toMatchObject({status:"approved"});

@@ -231,7 +231,7 @@ describe("drag and quick-edit scope", () => {
     const enabled = {...supervisor,temporaryPunchEdit:true};
     expect(quickTimeAllowed(enabled, day, p, dates[2])).toBe(true);
     expect(quickTimeAllowed(enabled, day, {...p,supervisorId:99}, dates[2])).toBe(false);
-    expect(quickTimeAllowed(enabled, day, {...p,status:"completed"}, dates[2])).toBe(false);
+    expect(quickTimeAllowed(enabled, day, {...p,status:"completed"}, dates[2])).toBe(true);
   });
 
   it("respects different permissions for adding, replacing and other owners' periods", () => {

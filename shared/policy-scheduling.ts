@@ -18,7 +18,7 @@ export function scheduleEditProblem(input: {
   if (!isCalendarDate(input.workDate) || !isCalendarDate(input.today)) return "تاريخ الدوام غير صحيح";
   if (input.workDate < input.today) {
     if (input.role === "supervisor" && input.temporaryPunchEdit &&
-        sundayOf(input.workDate) === sundayOf(input.today)) return null;
+        sundayOf(input.workDate) <= sundayOf(input.today)) return null;
     if (input.role === "supervisor" && input.initialWeek && !input.existing &&
         sundayOf(input.workDate) === sundayOf(input.today)) return null;
     if (!administrativeRole(input.role)) return "تصحيح جدول يوم انتهى متاح للشؤون الإدارية فقط";

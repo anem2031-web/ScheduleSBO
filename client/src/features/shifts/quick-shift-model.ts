@@ -79,7 +79,7 @@ function hasAttendance(p: ShiftPeriodView) {
 }
 function guardedPeriod(p: ShiftPeriodView, allowPunchEdit = false) {
   return (
-    p.status === "completed" || (!allowPunchEdit && hasAttendance(p)) ||
+    (!allowPunchEdit && hasAttendance(p)) ||
     p.attendance.isTakeoverBackup || p.attendance.excluded
   );
 }

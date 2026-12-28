@@ -222,7 +222,7 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
   );
   const data = term === search.trim() ? response : undefined;
   const access: ShiftAccess = {
-    ...baseAccess, temporaryPunchEdit: supervisor && weekStart === sundayOf(today) &&
+    ...baseAccess, temporaryPunchEdit: supervisor && weekStart <= sundayOf(today) &&
       data?.weekStart === weekStart && !!data.temporaryPunchEdit,
   };
   const photos = useWorkerPhotos(user, data?.workers);
