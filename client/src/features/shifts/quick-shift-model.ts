@@ -199,9 +199,10 @@ export function quickPlan(input: QuickPlanInput) {
         target.periods.length || all.some(a => a.workDate === target.date) ||
         !sameShiftDay(shiftDaySnapshot(work.periods), shiftDaySnapshot(workPeriods)))
       throw new Error(stale);
-    if (work.date <= today || target.date <= today || work.movementCount || target.movementCount ||
-        work.periods.some(p => guardedPeriod(p)) || workPeriods.some(p => p.takeoverBackup))
-      throw new Error(t("التبديل متاح ليومين لم يبدآ بعد ودون بصمات", "Choose two future days without punches", "دو آنے والے دن منتخب کریں"));
+    const retro = work.date <= today || target.date <= today;
+    if ((!retro && (work.movementCount || target.movementCount || work.periods.some(p => guardedPeriod(p)))) ||
+        work.periods.some(p => !canCopyFrom(access, p)) || workPeriods.some(p => p.takeoverBackup))
+      throw new Error(unavailable);
     if (!access.update || !access.copyCreate || workPeriods.some(p => p.supervisorId !== ownerId) ||
         (dates[0] > sundayOf(today) && (!input.draftWeek ||
           (access.supervisor && workPeriods.some(p => p.status !== "planned")))))

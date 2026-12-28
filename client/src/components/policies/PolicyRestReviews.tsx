@@ -47,16 +47,16 @@ export function PolicyRestReviews({
     nameUr?: string | null;
     originalDate: string;
     replacementDate: string;
+    restCorrection?: boolean;
   } | null>(null);
   const [reason, setReason] = useState("");
   const today = operationalDate();
-  const verifyAttendance = Boolean(
-    decision?.approved && decision.originalDate <= today,
-  );
+  const evidenceDate = decision?.restCorrection ? decision.replacementDate : decision?.originalDate;
+  const verifyAttendance = Boolean(decision?.approved && evidenceDate && evidenceDate <= today);
   const evidence = trpc.policies.rest.evidence.useQuery(
     {
       workerId: decision?.workerId ?? 0,
-      originalDate: decision?.originalDate ?? today,
+      originalDate: evidenceDate ?? today,
     },
     {
       enabled: verifyAttendance,
@@ -71,7 +71,8 @@ export function PolicyRestReviews({
       evidence.isError ||
       !evidence.data ||
       (decision?.stage === "administration" &&
-        requiresAttendanceReview(evidence.data.state)));
+        (decision.restCorrection ? ["partial", "unavailable", "unlinked"].includes(evidence.data.state)
+          : requiresAttendanceReview(evidence.data.state))));
   const validRange = Boolean(fromDate && toDate && fromDate <= toDate);
   const query = trpc.policies.rest.list.useQuery(
     { fromDate, toDate, workerId },
@@ -86,6 +87,7 @@ export function PolicyRestReviews({
         utils.schedules.invalidate(),
         utils.shifts.invalidate(),
         utils.operations.invalidate(),
+        utils.overtime.invalidate(),
       ]);
       toast.success(
         result.stage === "administration"
@@ -114,10 +116,10 @@ export function PolicyRestReviews({
           (row.stage ?? row.status) === status ||
           (status === "attendance" &&
             row.stage &&
-            row.originalDate <= today &&
+            (row.restCorrection ? row.replacementDate : row.originalDate) <= today &&
             (!row.evidence ||
               row.evidence.state === "future" ||
-              requiresAttendanceReview(row.evidence.state)))) &&
+              (row.restCorrection ? row.evidence.state !== "no_punches" : requiresAttendanceReview(row.evidence.state))))) &&
         (!value ||
           [row.name, row.nameEn, row.nameUr, row.employeeId].some((field) =>
             normalizeDigits(field ?? "").toLocaleLowerCase().includes(value),
@@ -362,8 +364,12 @@ export function PolicyRestReviews({
                         {normalizeDigits(row.decisionNote)}
                       </p>
                     )}
-                    <RestEvidenceNotice evidence={row.evidence} />
-                    {row.stage && row.replacementDate < today ? (
+                    {row.restCorrection && <strong className="text-sm">
+                      {text("تبديل بأثر رجعي · بصمات يوم الراحة البديل", "Retroactive swap · punches on proposed rest day", "گزشتہ تبدیلی · مجوزہ آرام کے دن کی حاضری")}
+                      {" "}<bdi>{row.replacementDate}</bdi>
+                    </strong>}
+                    <RestEvidenceNotice evidence={row.evidence} restCorrection={row.restCorrection} />
+                    {row.restCorrection ? null : row.stage && row.replacementDate < today ? (
                       <p className="text-sm text-amber-700">
                         {text(
                           "مضى اليوم البديل. اختر تاريخًا جديدًا.",
@@ -408,7 +414,7 @@ export function PolicyRestReviews({
                           )}
                         </Button>
                         <Button
-                          disabled={row.replacementDate < today}
+                          disabled={!row.restCorrection && row.replacementDate < today}
                           onClick={() => {
                             setReason("");
                             setDecision({
@@ -420,6 +426,7 @@ export function PolicyRestReviews({
                               nameUr: row.nameUr,
                               originalDate: row.originalDate,
                               replacementDate: row.replacementDate,
+                              restCorrection: row.restCorrection,
                               approved: true,
                             });
                           }}
@@ -510,6 +517,14 @@ export function PolicyRestReviews({
                   <bdi>
                     {decision.originalDate} ← {decision.replacementDate}
                   </bdi>
+                  {decision.approved && decision.restCorrection && (
+                    <span className="mt-2 block">
+                      {text("ستنقل جميع الفترات إلى", "Move all shifts to", "تمام شفٹیں منتقل کریں")} <bdi>{decision.originalDate}</bdi>.
+                      {" "}{text("راجع بصمات يوم الراحة المقترح قبل الاعتماد. ستبقى البصمات محفوظة.",
+                        "Check punches on the proposed rest day before approval. Original punches will be retained.",
+                        "منظوری سے پہلے مجوزہ آرام کی حاضری چیک کریں۔ اصل پنچ محفوظ رہیں گے۔")} <bdi>{decision.replacementDate}</bdi>
+                    </span>
+                  )}
                   {decision.approved &&
                     decision.stage === "supervisor" &&
                     !verifyAttendance && (
@@ -527,6 +542,7 @@ export function PolicyRestReviews({
           </DialogHeader>
           {verifyAttendance && (
             <RestEvidenceNotice
+              restCorrection={decision?.restCorrection}
               evidence={evidence.isError ? null : evidence.data}
               busy={evidence.isFetching}
               onRefresh={() => void evidence.refetch()}

@@ -56,10 +56,12 @@ const labels: Record<RestEvidenceState, [string, string, string]> = {
 };
 
 export function RestEvidenceNotice({
+  restCorrection,
   evidence,
   busy,
   onRefresh,
 }: {
+  restCorrection?: boolean;
   evidence?: RestEvidence | null;
   busy?: boolean;
   onRefresh?: () => void;
@@ -68,7 +70,7 @@ export function RestEvidenceNotice({
   const text = (ar: string, en: string, ur: string) =>
     pickCopy(language, [ar, en, ur]);
   if (!onRefresh && (!evidence || evidence.state === "future")) return null;
-  const review = !evidence || requiresAttendanceReview(evidence.state);
+  const review = !evidence || (restCorrection ? evidence.state !== "no_punches" : requiresAttendanceReview(evidence.state));
   return (
     <div
       role="status"
@@ -118,7 +120,7 @@ export function RestEvidenceNotice({
           </bdi>
         </p>
       )}
-      {!busy && review && onRefresh && (
+      {!busy && review && onRefresh && !restCorrection && (
         <p>
           {text(
             "نقص البصمات لا يعني أن العامل أخذ راحته. يبقى الطلب للمراجعة حتى تكتمل البصمات أو يُعتمد تصحيح الحضور.",

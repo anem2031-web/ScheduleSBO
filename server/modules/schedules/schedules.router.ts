@@ -269,6 +269,7 @@ export const schedulesRouter = router({
     .input(z.object({
       workerId: z.number().int().positive(),
       restDate: dateStr, workDate: dateStr,
+      reason: z.string().trim().min(3).max(2000).optional(),
       periods: z.array(snapshotPeriod).min(1).max(6),
     }))
     .mutation(({ ctx, input }) => weeklyBoardService.swapWeeklyRest(ctx.user, input)),

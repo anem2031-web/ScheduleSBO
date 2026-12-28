@@ -84,6 +84,40 @@ describe("Rest-transfer timing and authority", () => {
 });
 
 describe("Rest-transfer execution and retained evidence", () => {
+  const swap = {...request, originalDate:"2026-11-30", replacementDate:"2026-11-29"};
+  const check = {
+    periods:[{id:11,supervisorId:5,startTime:"06:00",endTime:"15:30",status:"confirmed",breakMinutes:30,
+      costCenterId:1, locationId:2,departmentId:3,jobTitleId:4}],
+    periodId:3,
+    source:{state:"ready" as const, linkedEmployeeIds:[person.employeeId],
+      items:[{id:"monday",employeeId:person.employeeId,eventType:"check_in" as const,eventTimeUtc:"2026-11-30T03:00:00Z"}]},
+    target:{state:"ready" as const, linkedEmployeeIds:[person.employeeId],items:[]},
+  };
+  it("accepts a Monday punch, stores a dated swap, queues both days and preserves original records", async () => {
+    const tx = fakeDb([[person], [{...settings,weeklyRestDay:1}], [], [], [], [], [], [], [{id:3,status:"published"}],
+      [],[{id:11,periodId:3,supervisorId:5,status:"confirmed"}],[],[{id:3,status:"published"}],[{id:1}],[{id:2}]]);
+    await expect(swapPlannedRest(tx,supervisor,swap,check)).resolves.toMatchObject({status:"approved"});
+    const move = tx.writes.find((w:any)=>w.table==="work_policy_rest_moves").values;
+    expect(move.originalSnapshot).toMatchObject({restCorrection:true,originalEvidence:{entries:1},evidence:{state:"no_punches"}});
+    expect(tx.writes.filter((w:any)=>w.table==="worker_calendar")).toHaveLength(2);
+    expect(tx.writes.find((w:any)=>w.values.action==="refresh_worker_balances").values.payload.dates)
+      .toEqual([swap.originalDate,swap.replacementDate]);
+    expect(tx.writes.some((w:any)=>["worker_schedule_settings","attendance","shift_assignments"].includes(w.table))).toBe(false);
+  });
+  it.each(["punch","locked","previous","outage"])("sends %s cases to administration without changing either day", async scenario => {
+    if(scenario==="previous") vi.setSystemTime(new Date("2026-12-07T10:00:00Z"));
+    const target = scenario==="outage" ? null : scenario==="punch" ? {...check.target,items:[
+      {...check.source.items[0],id:"sunday",eventTimeUtc:"2026-11-29T03:00:00Z"}]} : check.target;
+    const tx = fakeDb([[person], [{...settings,weeklyRestDay:1}], [], [], [], [], [], [],
+      ...(scenario==="punch"?[[]]:[]), [{id:3,status:scenario==="locked"?"locked":"published"}], [{id:2, role:"admin"}], []]);
+    await expect(swapPlannedRest(tx,supervisor,swap,{...check,target})).resolves.toMatchObject({status:"pending",stage:"administration"});
+    expect(tx.writes.some((w:any)=>w.table==="worker_calendar" || w.values.action==="refresh_worker_balances")).toBe(false);
+    expect(tx.writes.find((w:any)=>w.values.action==="notify_supervisor").values.payload.recipientId).toBe(2);
+    const move = tx.writes.find((w:any)=>w.table==="work_policy_rest_moves").values;
+    mocks.db=fakeDb([[move],[person],[{...settings,weeklyRestDay:1}],[],[],[move]]);
+    await expect(decideRestMove(hr,{id:move.id,approved:false,reason:"رفض التبديل"})).resolves.toMatchObject({status:"rejected"});
+    expect(mocks.db.writes.some((w:any)=>w.table==="worker_calendar")).toBe(false);
+  });
   it("records the December 13 exception only on empty replacement days", async () => {
     vi.setSystemTime(new Date("2026-12-15T10:00:00Z"));
     vi.stubEnv("REST_IMPORT_20261213_ENABLED", "true");

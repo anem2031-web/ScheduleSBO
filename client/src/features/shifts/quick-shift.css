@@ -116,6 +116,26 @@
   line-height: 1.6;
   font-weight: 650;
 }
+.sv-drop-confirm.sv-rest-correction {
+  width: min(430px, calc(100vw - 24px));
+  flex-wrap: wrap;
+  padding: 16px;
+  max-height: 70dvh;
+  overflow-y: auto;
+}
+.sv-rest-correction label {
+  width: 100%;
+}
+.sv-rest-correction textarea {
+  display: block;
+  margin: 5px 0;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: white;
+  color: #282923;
+  font-size: 16px;
+}
 .sv-drop-confirm span {
   max-width: 34em;
   margin-inline-end: 6px;

@@ -1,4 +1,5 @@
 import { readStops, isStopped } from "../workers/inactivity";
+import { readRestPunches } from "../policies/rest-attendance";
 import { weeklyPlan } from "../../../shared/weekly-planning";
 import { readBreakBook } from "../policies/break-plans";
 import { guardStartChanges, readStartEvidence } from "./start-change";
@@ -260,21 +261,27 @@ export function saveWeeklyCells(actor:Actor,input:Parameters<typeof persistWeekl
   return persistWeeklyCells(actor,input);
 }
 
-type RestSwap = { workerId: number; restDate: string; workDate: string; periods: ShiftDaySnapshot };
+type RestSwap = { workerId: number; restDate: string; workDate: string; periods: ShiftDaySnapshot; reason?: string };
+type RestApproval = (tx: PolicyClient) => Promise<void>;
 
-export function swapWeeklyRest(actor: Actor, swap: RestSwap) {
+export function swapWeeklyRest(actor: Actor, swap: RestSwap, approve?: RestApproval) {
   const { workerId, restDate, workDate, periods } = swap;
   const supervisorId = periods[0]?.supervisorId;
   const today = operationalDate();
   if (!isCalendarDate(restDate) || !isCalendarDate(workDate) || restDate === workDate ||
-      restDate <= today || workDate <= today || sundayOf(restDate) !== sundayOf(workDate))
-    fail("اختر يوم راحة ويوم عمل لم يبدآ بعد في الأسبوع نفسه.");
-  if (!supervisorId || periods.some(p => p.supervisorId !== supervisorId || p.status === "completed") ||
+      sundayOf(restDate) !== sundayOf(workDate))
+    fail("اختر يوم راحة ويوم عمل مختلفين في الأسبوع نفسه.");
+  const retro = restDate <= today || workDate <= today;
+  if (approve && (!retro || !administrativeRole(actor.role) || !rbac.hasPermission(actor, "schedule:approve")))
+    fail("اعتماد التصحيح للشؤون الإدارية فقط.", "FORBIDDEN");
+  if (!supervisorId || periods.some(p => p.supervisorId !== supervisorId || (!retro && p.status === "completed")) ||
       (actor.role === "supervisor" && actor.id !== supervisorId) ||
       !rbac.hasPermission(actor, rbac.SCHEDULE_CREATE) || !rbac.hasPermission(actor, rbac.SCHEDULE_UPDATE))
     fail("يلزم أن تكون جميع فترات اليوم تحت إشراف واحد وضمن صلاحياتك.", "FORBIDDEN");
+  if (retro && (swap.reason?.trim().length ?? 0) < 3)
+    fail("اكتب سبب تبديل الراحة بأثر رجعي.");
   return persistWeeklyCells(actor, {
-    weekStart: sundayOf(restDate), supervisorId, reason: "تبديل يوم الراحة بفترات يوم العمل من شفتات",
+    weekStart: sundayOf(restDate), supervisorId, reason: retro ? swap.reason!.trim() : "تبديل يوم الراحة بفترات يوم العمل من شفتات",
     changes: [
       { workerId, workDate, expectedPeriods: periods, intervals: [] },
       { workerId, workDate: restDate, expectedPeriods: [], intervals: periods.map(p => ({
@@ -284,7 +291,7 @@ export function swapWeeklyRest(actor: Actor, swap: RestSwap) {
         departmentId: p.departmentId ?? undefined, jobTitleId: p.jobTitleId,
       })) },
     ],
-  }, undefined, swap);
+  }, undefined, { ...swap, retro, approve });
 }
 
 async function persistWeeklyCells(
@@ -300,7 +307,7 @@ async function persistWeeklyCells(
     reason?: string;
   },
   correction?:CorrectionApproval,
-  swap?: RestSwap,
+  swap?: RestSwap & { retro: boolean; approve?: RestApproval },
 ) {
   assertActor(actor, true);
   assertWeek(input.weekStart);
@@ -372,7 +379,12 @@ async function persistWeeklyCells(
     fail("الإعداد الأول متاح للأيام الخالية فقط.", "FORBIDDEN");
   const override = !swap && !correction && temporaryPunchEdit(actor.role, input.weekStart) &&
     rbac.hasPermission(actor,rbac.SCHEDULE_UPDATE);
-  const evidence = override ? null : firstPlan
+  const retro = swap?.retro;
+  const punches = swap && retro && !swap.approve ? await Promise.all([
+    readRestPunches(swap.workerId, swap.restDate, true),
+    readRestPunches(swap.workerId, swap.workDate, true),
+  ]) : null;
+  const evidence = override || retro ? null : firstPlan
     ? (sharedCopies.length ? await readStartEvidence(sharedCopies) : null) : input.quickEdit
     ? await readQuickEvidence(input.changes)
     : await readStartEvidence(input.changes);
@@ -467,14 +479,14 @@ async function persistWeeklyCells(
         ),
       ]),
     );
-    if (swap) {
+    if (swap && !retro) {
       const { swapPlannedRest } = await import("../policies/policy-rest");
       await swapPlannedRest(tx, actor, {
         workerId: swap.workerId, originalDate: swap.restDate,
         replacementDate: swap.workDate, reason: input.reason!,
       });
     }
-    const calendar = latestCalendar(
+    const readCalendar = async () => latestCalendar(
       await tx
         .select({
           entry: workerCalendar,
@@ -491,6 +503,7 @@ async function persistWeeklyCells(
           ),
         ),
     );
+    let calendar = retro ? [] : await readCalendar();
     const all = await tx
       .select()
       .from(shiftAssignments)
@@ -639,7 +652,7 @@ async function persistWeeklyCells(
           existing, draft, initialWeek: firstPlan, temporaryPunchEdit: override,
           reason: input.reason,
         });
-        if (problem) fail(problem, "FORBIDDEN");
+        if (problem && !retro) fail(problem, "FORBIDDEN");
         if (prior.length === cell.intervals.length)
           cell.intervals = cell.intervals.map((interval) => {
             if (interval.preserveEndTime) return interval;
@@ -763,11 +776,27 @@ async function persistWeeklyCells(
       before: old.filter(a => a.workerId === cell.workerId && ds(a.workDate) === cell.workDate),
     }));
     const guarded = firstPlan ? changedPeriods.filter(c => sharedDays.has(`${c.workerId}:${c.workDate}`)) : changedPeriods;
-    const startApprovals = input.quickEdit || override || !guarded.length ? [] : await guardStartChanges(
+    const startApprovals = input.quickEdit || override || retro || !guarded.length ? [] : await guardStartChanges(
       tx, actor.role, input.reason, guarded, lockedWorkers, evidence,
     );
+    if (swap && retro) {
+      // The only editable data is the date of the complete, locked day above.
+      // Even a pending request must match both snapshots and the caller's scope.
+      await guardQuickEdits(tx, changedPeriods, lockedWorkers[0].employeeId, null, true);
+      if (swap.approve) await swap.approve(tx);
+      else {
+        const { swapPlannedRest } = await import("../policies/policy-rest");
+        const move = await swapPlannedRest(tx, actor, {
+          workerId: swap.workerId, originalDate: swap.restDate,
+          replacementDate: swap.workDate, reason: input.reason!,
+        }, { periods: swap.periods, source: punches![0], target: punches![1], periodId: old[0].periodId });
+        if (move.status === "pending")
+          return { savedCells: 0, periodId: old[0].periodId, notifiedSupervisors: 0, pendingReview: true };
+      }
+      calendar = await readCalendar();
+    }
     if (
-      old.some(
+      !swap?.approve && old.some(
         (a) =>
           a.status === "completed" &&
           !(
@@ -981,7 +1010,7 @@ async function persistWeeklyCells(
           "CONFLICT",
         );
     }
-    if (input.quickEdit || swap || override)
+    if (input.quickEdit || (swap && !retro) || override)
       await guardQuickEdits(tx, changedPeriods, lockedWorkers[0].employeeId, evidence, override);
     // Period management is hidden from the day-to-day editor.
     const overlaps = await tx
@@ -1003,14 +1032,14 @@ async function persistWeeklyCells(
         "توجد فترات متداخلة أو تغطي جزءًا من الأسبوع؛ راجع الإدارة قبل الحفظ",
         "CONFLICT",
       );
-    if (period && !["draft", "published"].includes(period.status))
+    if (period && !["draft", "published"].includes(period.status) && !(swap?.approve && period.status === "locked"))
       fail("هذا الأسبوع مقفل أو مؤرشف ولا يقبل التعديل", "PRECONDITION_FAILED");
     if (correction && !period) fail("لم يعد الجدول متاحًا لاعتماد الطلب","CONFLICT");
     if (requiresDraft && period?.status !== "draft")
       fail("لم يعد الأسبوع مسودة قابلة للتعديل. حدّث شفتات.", "CONFLICT");
     if (firstPlan && period && period.status !== "draft")
       fail("سبق اعتماد الأسبوع. استخدم مسار تعديل الجدول المعتمد.", "CONFLICT");
-    if (!correction && period?.status === "published") {
+    if (!correction && !retro && period?.status === "published") {
       await tx
         .update(schedulePeriods)
         .set({ status: "draft", publishedBy: null, publishedAt: null })
@@ -1039,7 +1068,7 @@ async function persistWeeklyCells(
         .update(shiftAssignments)
         .set({
           status: "cancelled",
-          cancelReason: correction || override ? input.reason ?? "تعديل الجدول الأسبوعي" : "تعديل الجدول الأسبوعي",
+          cancelReason: correction || override || retro ? input.reason ?? "تعديل الجدول الأسبوعي" : "تعديل الجدول الأسبوعي",
           updatedBy: actor.id,
         })
         .where(
@@ -1119,7 +1148,7 @@ async function persistWeeklyCells(
               )
             : intervalWorkMinutes(interval),
           breakMinutes: interval.breakMinutes ?? 0,
-          status: correction ? old[0].status : "planned" as const,
+          status: correction ? old[0].status : retro && period.status !== "draft" ? "confirmed" as const : "planned" as const,
           cancelReason: null,
           updatedBy: actor.id,
         };
@@ -1441,6 +1470,7 @@ async function persistWeeklyCells(
         ...(input.quickEdit && { quickEdit: true, confirmedRestDates }),
         ...(firstPlan && { initialWeek: true, preparedOn: today }),
         ...(override && { temporaryPunchEdit: true, editedOn: today }),
+        ...(retro && { restCorrection: true, reviewed: !!swap?.approve }),
         startApprovals,
         correctionRequestId:correction?.requestId,
         revision: savedRevision,
@@ -1448,7 +1478,8 @@ async function persistWeeklyCells(
       },
       reason: input.reason?.trim() || "إعداد الجدول الأسبوعي المباشر",
     });
-    for (const workerId of ids) {
+    // A rest move already queued both dates in the same transaction.
+    for (const workerId of retro ? [] : ids) {
       const changes = input.changes.filter(
         (cell) =>
           cell.workerId === workerId &&
@@ -1481,6 +1512,7 @@ async function persistWeeklyCells(
     }
     return {
       savedCells: input.changes.length,
+      pendingReview: false,
       periodId: period.id,
       notifiedSupervisors: recipients.length,
     };

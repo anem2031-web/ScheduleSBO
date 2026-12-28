@@ -416,6 +416,20 @@ describe("targeted quick shift preview", () => {
     input.session.worker.days[1].periods.pop();
     expect(() => quickPlan(input)).toThrow(/Schedule changed/);
   });
+  it("permits a retroactive Sunday swap even after Monday check-in, without permitting ordinary past edits", () => {
+    const input = fixture();
+    input.today = dates[1];
+    input.person.weeklyRestDay = 1;
+    const [sun, mon] = input.session.worker.days;
+    mon.kind = "weekly_rest";
+    mon.movementCount = 1;
+    expect(quickPlan(input).swap).toMatchObject({ workDate: sun.date, restDate: mon.date });
+    sun.movementCount = 1;
+    expect(quickPlan(input).swap).toBeDefined(); // server checks for review
+    expect(quickTimeAllowed(supervisor, sun, sun.periods[0], input.today)).toBe(false);
+    mon.periods.push(sun.periods[0]);
+    expect(() => quickPlan(input)).toThrow(/Schedule changed/);
+  });
   it("skips rest and leave during fill even though manual rest work is allowed", () => {
     const input = fixture();
     input.session.request.mode = "fill";

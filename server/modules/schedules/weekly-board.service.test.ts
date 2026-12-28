@@ -547,14 +547,14 @@ describe("effective policy enforcement in actual weekly saves", () => {
     periodStart = "2026-11-29",
     setting = settings,
     templateOverride?: Record<string, unknown>,
+    retroStatus?: "draft" | "published" | "locked",
   ) =>
     transactionFixture([
       [worker],
       [owner],
       [link],
       [setting],
-      calendar,
-      old,
+      ...(retroStatus ? [old, calendar] : [calendar, old]),
       [
         {
           id: 4,
@@ -572,7 +572,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
           id: 30,
           startDate: periodStart,
           endDate: addCalendarDays(periodStart, 6),
-          status: "draft",
+          status: retroStatus ?? "draft",
         },
       ],
       calendar,
@@ -1289,6 +1289,44 @@ describe("effective policy enforcement in actual weekly saves", () => {
     expect(mocks.swapCalendar).toHaveBeenCalledWith(fixture.tx,owner,expect.objectContaining({
       originalDate:restDate, replacementDate:workDate,
     }));
+  });
+  it.each(["published", "draft", "locked"] as const)("corrects Sunday to Monday in a %s schedule and protects completed weeks", async status => {
+    const workDate = "2026-11-29", restDate = "2026-11-30";
+    vi.setSystemTime(new Date(restDate + "T09:00:00Z"));
+    const prior = { id: 91, periodId: 30, workerId: 7, workDate, status: status === "draft" ? "planned" : "confirmed",
+      supervisorId: 12, ...cell().intervals[0], breakMinutes: 0, costCenterId: 1,
+      locationId: 11, departmentId: 1, jobTitleId: 21 };
+    const swap = {workerId:7, workDate, restDate, periods:shiftDaySnapshot([prior])};
+    expect(() => swapWeeklyRest(owner,swap)).toThrow(/سبب/);
+    const calendar = [
+      {entry:{id:12,workerId:7,date:restDate},code:"WORKDAY_OVERRIDE"},
+      {entry:{id:13,workerId:7,date:workDate},code:"REST"},
+    ];
+    const fixture = () => prepare([cell(restDate)], [prior], calendar, workDate, {...settings, weeklyRestDay:1}, undefined, status);
+    const first = fixture();
+    const saved = writes(first.tx);
+    const reason = "تبديل الراحة مع الأحد";
+    mocks.swapCalendar.mockResolvedValue({status: status === "locked" ? "pending" : "approved"});
+    const result = await swapWeeklyRest(owner,{...swap,reason});
+    expect(mocks.evidence).toHaveBeenCalledTimes(2);
+    expect(mocks.swapCalendar).toHaveBeenCalledWith(first.tx, owner, expect.objectContaining({reason}), expect.objectContaining({periodId:30}));
+    if (status === "locked") {
+      expect(result).toMatchObject({pendingReview:true,savedCells:0});
+      expect(saved).toHaveLength(0);
+      const review = fixture();
+      const approved = writes(review.tx);
+      const approve = vi.fn(async () => {});
+      await expect(swapWeeklyRest({id:1,role:"admin"},{...swap,reason},approve)).resolves.toMatchObject({savedCells:2});
+      expect(approve).toHaveBeenCalledWith(review.tx);
+      expect(approved.find(w => w.values.workDate)?.values).toMatchObject({workDate:new Date(restDate),status:"confirmed"});
+      return;
+    }
+    expect(result.savedCells).toBe(2);
+    expect(saved.filter(w => w.table === "shift_assignments").map(w=>w.values)).toMatchObject([
+      {status:"cancelled"}, {status:prior.status,workDate:new Date(restDate),supervisorId:12,startTime:"06:00",endTime:"10:00"},
+    ]);
+    expect(saved.some(w => ["attendance","schedule_periods","worker_schedule_settings"].includes(w.table))).toBe(false);
+    expect(syncScheduleExcess).toHaveBeenCalledTimes(2);
   });
   it("permits multiple-day initial future-week preparation without administrative approval", async () => {
     const targets = [cell("2026-12-06"), cell("2026-12-07")],

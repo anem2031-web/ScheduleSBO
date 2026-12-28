@@ -109,8 +109,9 @@ export function ShiftQuickEdit({
     }
   }, [data, person, session, dates, selected, times, today, access, language]);
   const plan = result?.plan;
+  const retro = !!plan?.swap && (plan.swap.workDate <= today || plan.swap.restDate <= today);
   const locked = data?.periods.some(
-    (p) => p.status === "locked" || p.status === "archived",
+    (p) => (p.status === "locked" && !retro) || p.status === "archived",
   );
   const problem =
     !active || (data && !person)
@@ -135,8 +136,8 @@ export function ShiftQuickEdit({
   const restDates = batch
     .filter((c) => plan?.rows.some((r) => r.date === c.workDate && r.rest))
     .map((c) => c.workDate);
-  const needsReason = batch.some((c) => c.targetPeriodId !== null);
-  const changeReason = dropping
+  const needsReason = retro || batch.some((c) => c.targetPeriodId !== null);
+  const changeReason = dropping && !retro
     ? `نسخ فترة ${request.sourceDate} بالسحب والإفلات`
     : reason.trim();
   const allowed =
@@ -209,8 +210,21 @@ export function ShiftQuickEdit({
     setError("");
     try {
       if (plan?.swap) {
-        await swapRest.mutateAsync(plan.swap);
+        const result = await swapRest.mutateAsync({ ...plan.swap, reason: retro ? changeReason : undefined });
         void utils.policies.invalidate();
+        if (result.pendingReview) {
+          toast.info(t("أُرسل التبديل للشؤون الإدارية للمراجعة. لم يتغير الجدول بعد.",
+            "Sent to administration for review. The schedule is unchanged.",
+            "انتظامیہ کو جائزے کے لیے بھیج دیا گیا۔ شیڈول ابھی تبدیل نہیں ہوا۔"));
+          onClose();
+          return;
+        }
+        if (retro) {
+          void utils.operations.invalidate();
+          toast.success(t("تم تبديل الراحة والدوام. جارٍ تحديث الرصيد.",
+            "Rest day and shifts swapped. Updating balances.",
+            "آرام کا دن اور شفٹیں تبدیل ہو گئیں۔ بیلنس اپ ڈیٹ ہو رہا ہے۔"));
+        }
       } else await save.mutateAsync({
         quickEdit: true,
         weekStart,
@@ -283,7 +297,7 @@ export function ShiftQuickEdit({
         );
     return createPortal(
       <div
-        className="sv-drop-confirm"
+        className={retro ? "sv-drop-confirm sv-rest-correction" : "sv-drop-confirm"}
         role="alertdialog"
         aria-labelledby="sv-drop-question"
         dir={language === "en" ? "ltr" : "rtl"}
@@ -293,6 +307,16 @@ export function ShiftQuickEdit({
             ? t("جارٍ التحقق…", "Checking…", "جانچ جاری ہے…")
             : [datesText, warning, question].filter(Boolean).join(" · ")}
         </span>
+        {retro && (
+          <label>
+            {t("سبب التبديل بأثر رجعي", "Reason for correcting the schedule", "تبدیلی کی وجہ")}
+            <textarea required minLength={3} maxLength={2000} rows={2} disabled={busy}
+              value={reason} onChange={e => setReason(e.target.value)} />
+            <small>{t("تُحال التعارضات والأسابيع السابقة أو المقفلة للشؤون الإدارية.",
+              "Conflicts, past weeks and locked schedules require administrative review.",
+              "تضادات، پچھلے ہفتوں اور بند شیڈول کے لیے انتظامی منظوری درکار ہے۔")}</small>
+          </label>
+        )}
         <button type="button" disabled={!allowed} onClick={() => void submit()}>
           {t("نعم", "Yes", "ہاں")}
         </button>

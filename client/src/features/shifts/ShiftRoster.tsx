@@ -328,8 +328,8 @@ export function ShiftCell({
   const open = (id?: number) => actions.select(worker, day, id);
   const quick = worker.id === actions.editWorkerId ? actions.quick : undefined;
   const drag = quick?.drag;
-  const dragRest = quick && quick.access.update && quick.access.copyCreate && day.date > today &&
-    day.kind === "weekly_rest" && !day.periods.length && !day.movementCount;
+  const dragRest = quick && quick.access.update && quick.access.copyCreate &&
+    day.kind === "weekly_rest" && !day.periods.length && (day.date <= today || !day.movementCount);
   const swapping = drag?.mode === "copy" && inDropRange(drag, day.date) &&
     (drag.periodId === 0 || day.kind === "weekly_rest");
   const preview =
@@ -341,11 +341,10 @@ export function ShiftCell({
   if(day.inactive)return <div className="sv-cell text-muted-foreground">{language==="ar"?"غير نشط":language==="en"?"Inactive":"غیر فعال"}</div>;
   const protectedDay =
     (drag?.mode === "fill" && day.kind === "weekly_rest") ||
-    (swapping && (day.date <= today || drag.sourceDate <= today ||
-      (drag.periodId === 0 ? day.kind !== "work" || !day.periods.length : !!day.periods.length))) ||
+    (swapping && (drag.periodId === 0 ? day.kind !== "work" || !day.periods.length : !!day.periods.length)) ||
     day.kind === "leave" ||
     day.kind === "holiday" ||
-    (day.date < today && !quick?.access.temporaryPunchEdit) ||
+    (!swapping && day.date < today && !quick?.access.temporaryPunchEdit) ||
     (!!preview &&
       !!quick &&
       day.periods.some(
