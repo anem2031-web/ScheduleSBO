@@ -350,9 +350,20 @@ export async function recordEvaluation(input: EvaluationRecordInput, client?: Po
   return db.transaction(save);
 }
 
-export async function queuePolicyAction(input: { workerId: number; workDate: string; action: string; eventKey: string; payload: Record<string, unknown> }, client?: PolicyClient) {
+export type PolicyActionInput = { workerId: number; workDate: string; action: string; eventKey: string; payload: Record<string, unknown> };
+const actionKey = (key: string) => /^[a-f0-9]{64}$/.test(key) ? key : policyContentHash(key);
+
+/** For callers that don't need individual IDs, let the unique key deduplicate in one write. */
+export async function queuePolicyActions(inputs: PolicyActionInput[], db: PolicyClient) {
+  if (!inputs.length) return;
+  await db.insert(workPolicyOutbox)
+    .values(inputs.map(input => ({ ...input, id: randomUUID(), eventKey: actionKey(input.eventKey) })))
+    .onDuplicateKeyUpdate({ set: { eventKey: sql`${workPolicyOutbox.eventKey}` } });
+}
+
+export async function queuePolicyAction(input: PolicyActionInput, client?: PolicyClient) {
   const db = client ?? await requirePolicyDb();
-  const key = /^[a-f0-9]{64}$/.test(input.eventKey) ? input.eventKey : policyContentHash(input.eventKey);
+  const key = actionKey(input.eventKey);
   const [existing] = await db.select({ id: workPolicyOutbox.id }).from(workPolicyOutbox).where(eq(workPolicyOutbox.eventKey, key)).limit(1);
   if (existing) return existing.id;
   const id = randomUUID();

@@ -36,6 +36,9 @@ export async function approvedAbsencesForWorkers(workerIds: number[], fromDate: 
 }
 export async function validateApprovedPermissionOverlap(workerId: number, workDate: string, intervals: { startTime: string; endTime: string }[], client?: QueryClient) {
   const { permissions } = await approvedAbsenceForRange(workerId, workDate, workDate, client);
+  assertNoPermissionOverlap(permissions, intervals);
+}
+export function assertNoPermissionOverlap(permissions: ApprovedAbsence["permissions"], intervals: { startTime: string; endTime: string }[]) {
   for (const interval of intervals) {
     const start = operationalMinute(interval.startTime), end = operationalEndMinute(interval.endTime);
     if (permissions.some((p) => p.mode !== "departure" && start < operationalEndMinute(p.endTime) && operationalMinute(p.startTime) < end))

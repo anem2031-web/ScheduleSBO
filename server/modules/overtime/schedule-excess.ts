@@ -7,7 +7,7 @@ import {
   dayTypes,
   workerOvertimePolicies,
 } from "../../../drizzle/schema";
-import { and, asc, desc, gt, gte, lt, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, gt, gte, lt, eq, inArray, or } from "drizzle-orm";
 import {
   auditLogs,
   branches,
@@ -32,6 +32,50 @@ import {
 } from "./schedule-excess.rules";
 import { deriveMorningTakeover } from "../../../shared/work-policy";
 
+type ExistingExcess = typeof overtimes.$inferSelect;
+type ExcessDay = {
+  assignments: (typeof shiftAssignments.$inferSelect)[];
+  existing: ExistingExcess[];
+  events: (typeof auditLogs.$inferSelect)[];
+};
+
+/** The roster writer holds the worker locks. Lock only overtime for the edited pairs. */
+export async function readScheduleExcessBatch(
+  tx: PolicyClient,
+  changes: {workerId: number; workDate: string}[],
+  assignments: ExcessDay["assignments"],
+) {
+  const days = new Map<string, ExcessDay>();
+  const byDate = new Map<string, number[]>();
+  const key = (workerId: number, day: Date) => workerId + ":" + day.toISOString().slice(0,10);
+  for (const {workerId, workDate} of changes) {
+    days.set(workerId + ":" + workDate, {assignments: [],existing: [],events: []});
+    const ids = byDate.get(workDate) ?? [];
+    ids.push(workerId);
+    byDate.set(workDate, ids);
+  }
+  if (!days.size) return days;
+  for (const p of assignments) days.get(key(p.workerId,p.workDate))?.assignments.push(p);
+  const rows = await tx.select().from(overtimes).where(or(
+    ...Array.from(byDate, ([day, ids]) => and(
+      eq(overtimes.overtimeDate, new Date(day)), inArray(overtimes.workerId, ids),
+    )),
+  )).for("update");
+  const owners = new Map<number,ExcessDay>();
+  for (const row of rows) {
+    const group = days.get(key(row.workerId,row.overtimeDate))!;
+    group.existing.push(row);
+    owners.set(row.id,group);
+  }
+  if (rows.length) {
+    const events = await tx.select().from(auditLogs).where(and(
+      eq(auditLogs.entityType, "overtime"), inArray(auditLogs.entityId, [...owners.keys()]),
+    ));
+    for (const event of events) owners.get(event.entityId!)?.events.push(event);
+  }
+  return days;
+}
+
 /** Called within the schedule transaction, after locking the worker. Never approves money. */
 export async function syncScheduleExcess(
   tx: PolicyClient,
@@ -45,9 +89,10 @@ export async function syncScheduleExcess(
     takeoverEnabled?: boolean;
     breakMinutes?: number;
   },
+  batchDay?: ExcessDay,
 ) {
   const date = new Date(`${input.workDate}T00:00:00Z`);
-  const all = await tx
+  const all = batchDay?.assignments ?? await tx
     .select()
     .from(shiftAssignments)
     .where(
@@ -86,7 +131,7 @@ export async function syncScheduleExcess(
       p.costCenterId,
     ]),
   });
-  const existing = await tx
+  const existing = batchDay?.existing ?? await tx
     .select()
     .from(overtimes)
     .where(
@@ -96,7 +141,7 @@ export async function syncScheduleExcess(
       ),
     )
     .for("update");
-  const events = existing.length
+  const events = batchDay?.events ?? (existing.length
     ? await tx
         .select()
         .from(auditLogs)
@@ -109,7 +154,7 @@ export async function syncScheduleExcess(
             ),
           ),
         )
-    : [];
+    : []);
   const generated = existing.flatMap((row) => {
     const event = events.find(
       (e) =>

@@ -1,0 +1,266 @@
+import { eq, inArray } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/mysql2";
+import { it, expect, vi } from "vitest";
+import * as s from "../../../drizzle/schema";
+import { DEFAULT_POLICY_RULES } from "../../../shared/work-policy";
+import { fixtureDb, seed } from "../../shared/isolated-qa";
+import { getWeeklyBoardPage } from "./weekly-board-page.service";
+import { planBulk } from "../../../client/src/features/shifts/bulk-shift-model";
+import { saveWeeklyCells } from "./weekly-board.service";
+
+let db: Awaited<ReturnType<typeof fixtureDb>>["db"];
+vi.mock("../../shared/db", () => ({ getDb: async () => db }));
+it.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
+  "saves up to eight workers in a bounded number of SQL statements",
+  async () => {
+    const { pool } = await fixtureDb();
+    const logs: string[] = [];
+    db = drizzle({
+      client: pool,
+      logger: {
+        logQuery(q: string) {
+          logs.push(q);
+        },
+      },
+    });
+    try {
+      const week = "2032-04-04",
+        id = 9700,
+        actor = { id, role: "supervisor" as const };
+      vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE", "true");
+      vi.useFakeTimers({ toFake: ["Date"] }).setSystemTime(
+        new Date(week + "T10:00:00Z"),
+      );
+      const dates = [4, 5, 6, 7].map((i) => "2032-04-0" + i);
+      const people = Array.from({ length: 8 }, (_, i) => id + i);
+      const slot = await seed(db, id, 8, week);
+      await db.insert(s.workPolicyVersions).values({
+        name: "QA",
+        effectiveFrom: week,
+        rules: { ...DEFAULT_POLICY_RULES },
+        createdBy: id,
+        reason: "benchmark",
+      });
+      await db
+        .insert(s.departments)
+        .values({ id, code: "D9700", nameAr: "قسم" });
+      await db
+        .insert(s.locations)
+        .values({ id, code: "L9700", nameAr: "موقع" });
+      await db
+        .insert(s.branchLocations)
+        .values({ branchId: id, locationId: id });
+      await db
+        .insert(s.locationDepartments)
+        .values({ locationId: id, departmentId: id });
+      await db.insert(s.supervisorAssignments).values(
+        people.map((workerId) => ({
+          workerId,
+          supervisorId: id,
+          effectiveFrom: new Date(week),
+        })),
+      );
+      await db.insert(s.workerScheduleSettings).values(
+        people.map((workerId) => ({
+          workerId,
+          branch: String(id),
+          weeklyRestDay: 6,
+          requiredHoursPerDay: "9.00",
+          standardMonthlyHours: "240",
+          maxDailyHours: "12",
+          breakMinutes: 30,
+        })),
+      );
+      await db.insert(s.workerOvertimePolicies).values(
+        people.map((workerId) => ({
+          workerId,
+          effectiveFrom: week,
+          mode: "weekly" as const,
+          weeklyMinutes: 3420,
+          reason: "benchmark",
+          createdBy: id,
+        })),
+      );
+      await db.insert(s.shiftAssignments).values(
+        people.flatMap((workerId) =>
+          dates.map((date) => ({
+            ...slot,
+            workerId,
+            workDate: new Date(date),
+            startTime: "07:00",
+            endTime: "16:30",
+            breakMinutes: 30,
+            plannedMinutes: 540,
+            locationId: id,
+            departmentId: id,
+          })),
+        ),
+      );
+      async function run(
+        n: number,
+        nd: number,
+        time: { startTime?: string; endTime?: string },
+        weekly = true,
+      ) {
+        await db
+          .update(s.schedulePeriods)
+          .set({ status: "published" })
+          .where(eq(s.schedulePeriods.id, id));
+        const board = await getWeeklyBoardPage(actor, week, {
+          bulkPreview: true,
+          workerIds: people.slice(0, n),
+        });
+        const bulkEdit = { ...time, expectedPublished: true };
+        const preview = planBulk(
+          { ...board, published: true, override: board.temporaryPunchEdit },
+          dates.slice(0, nd),
+          bulkEdit,
+          { center: "", locationId: "", departmentId: "", period: "" },
+          week,
+          id,
+        );
+        const changes = preview
+          .filter((r) => r.skip === null)
+          .map((r) => r.change);
+        expect(changes.length).toBe(nd * n);
+        logs.length = 0;
+        const t = performance.now();
+        const r = await saveWeeklyCells(actor, {
+          weekStart: week,
+          reason: "تعديل جماعي",
+          bulkEdit,
+          changes,
+        });
+        const ms = Math.round(performance.now() - t);
+        expect(r.savedCells).toBe(nd * n);
+        if (weekly) expect(logs.length).toBeLessThanOrEqual(50);
+        console.log("Bulk save", {
+          workers: n,
+          days: nd,
+          sql: logs.length,
+          ms,
+        });
+      }
+      let k = 0;
+      for (const nd of [1, 4])
+        for (const n of [1, 5, 8])
+          await run(n, nd, { startTime: 10 + k++ + ":00" });
+      const balances = () =>
+        db
+          .select()
+          .from(s.timeBalances)
+          .where(inArray(s.timeBalances.workerId, people));
+      expect(await balances()).toHaveLength(8);
+      await db
+        .update(s.timeBalances)
+        .set({ executedMinutes: 135 })
+        .where(eq(s.timeBalances.workerId, id));
+      const active = async () =>
+        (
+          await db
+            .select()
+            .from(s.shiftAssignments)
+            .where(inArray(s.shiftAssignments.workerId, people))
+            .orderBy(s.shiftAssignments.id)
+        ).filter((r) => r.status !== "cancelled");
+      const previous = await active();
+      await run(8, 4, { endTime: "00:00" });
+      const updated = await active();
+      expect(updated.map((r) => r.id)).toEqual(previous.map((r) => r.id));
+      expect(
+        updated.every(
+          (r) =>
+            r.endTime === "00:00:00" &&
+            r.plannedMinutes === 510 &&
+            r.crossesMidnight,
+        ),
+      ).toBe(true);
+      expect((await balances()).find((r) => r.workerId === id)).toMatchObject({
+        scheduledMinutes: 2160,
+        executedMinutes: 135,
+        remainingMinutes: 1260,
+      });
+      await run(8, 4, { startTime: "07:00" });
+      const restored = await active();
+      expect(restored).toHaveLength(32);
+      expect(
+        restored.every(
+          (r) =>
+            r.startTime === "07:00:00" &&
+            r.endTime === "16:30:00" &&
+            r.plannedMinutes === 540 &&
+            r.supervisorId === id,
+        ),
+      ).toBe(true);
+      expect(
+        (await balances()).every(
+          (r) => r.scheduledMinutes === 2280 && r.remainingMinutes === 1140,
+        ),
+      ).toBe(true);
+      const actions = () =>
+        db
+          .select()
+          .from(s.workPolicyOutbox)
+          .where(inArray(s.workPolicyOutbox.workerId, people));
+      expect(
+        (await actions()).filter((r) => r.action === "refresh_worker_balances"),
+      ).toHaveLength(44);
+      // Different cards must not require one template write per worker or reuse another worker's hours.
+      for (let i = 0; i < 7; i++)
+        await db
+          .update(s.workerScheduleSettings)
+          .set({ requiredHoursPerDay: (8 + i / 4).toFixed(2) })
+          .where(eq(s.workerScheduleSettings.workerId, people[i]));
+      await run(8, 4, { startTime: "12:15" });
+      const varied = await active();
+      expect(varied).toHaveLength(32);
+      for (const r of varied) {
+        const net =
+          r.workerId === people[7] ? 540 : 480 + 15 * (r.workerId - id);
+        expect(r).toMatchObject({
+          startTime: "12:15:00",
+          plannedMinutes: net,
+          breakMinutes: 30,
+        });
+        expect(r.endTime).toBe(
+          new Date((12 * 60 + 15 + net + 30) * 60000)
+            .toISOString()
+            .slice(11, 19),
+        );
+      }
+      await run(8, 4, { startTime: "07:00" });
+      // The same change affects only the worker on daily overtime, even when
+      // several workers have identical hours. A prior approval blocks the full batch.
+      await db
+        .update(s.workerOvertimePolicies)
+        .set({ mode: "daily" })
+        .where(eq(s.workerOvertimePolicies.workerId, people[7]));
+      await run(8, 1, { endTime: "17:30" }, false);
+      const extra = await db
+        .select()
+        .from(s.overtimes)
+        .where(inArray(s.overtimes.workerId, people));
+      expect(extra).toMatchObject([
+        { workerId: people[7], hours: "1.00", status: "pending" },
+      ]);
+      await db
+        .update(s.overtimes)
+        .set({ status: "approved" })
+        .where(eq(s.overtimes.id, extra[0].id));
+      const before = await active(),
+        queue = await actions(),
+        totals = await balances();
+      await expect(
+        run(8, 1, { endTime: "17:00" }, false),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await active()).toEqual(before);
+      expect(await actions()).toEqual(queue);
+      expect(await balances()).toEqual(totals);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      await pool.end();
+    }
+  },
+  30000,
+);

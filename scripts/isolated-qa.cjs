@@ -108,6 +108,7 @@ async function main() {
         "server/modules/schedules/shift-corrections.integration.test.ts",
         "server/modules/schedules/shift-roster.integration.test.ts",
         "server/modules/schedules/shift-target.integration.test.ts",
+        "server/modules/schedules/bulk-save.integration.test.ts",
         "server/modules/schedules/rest-swap.integration.test.ts",
         "server/modules/shifts/early-closure.integration.test.ts",
         "server/modules/policies/late-punches.integration.test.ts",

@@ -261,7 +261,8 @@ export function ShiftBulkEdit({
       sending.current = false;
       setBusy(false);
       void utils.schedules.invalidate();
-      void utils.shifts.board.invalidate();
+      // Refresh the edited week via the board's incremental row query.
+      void utils.shifts.board.invalidate({ weekStart });
       void utils.policies.invalidate();
       void utils.operations.invalidate();
       void utils.overtime.list.invalidate();
