@@ -51,6 +51,7 @@ export type WorkerActions = {
 export type RosterActions = WorkerActions & {
   closures?: ReturnType<typeof import("./EarlyClosure").useClosures>;
   editWorkerId: number | null;
+  bulk?: {checked:(id:number)=>boolean; toggle:(id:number)=>void};
   quick?: ReturnType<typeof useShiftDrag> & {
     access: ShiftAccess;
     open: (request: QuickRequest) => void;
@@ -250,6 +251,16 @@ export function WorkerButton({
     </>
   );
   const openSummary = () => actions.openWorker(worker);
+  if (actions.bulk) return (
+    <div className="sv-worker-panel">
+      <label className="sv-worker sv-bulk-worker">
+        <input type="checkbox" checked={actions.bulk.checked(worker.id)}
+          aria-label={name+" · "+worker.employeeId} onChange={()=>actions.bulk?.toggle(worker.id)}/>
+        {identity}
+      </label>
+      <button type="button" className="sv-worker-summary" onClick={openSummary}>{progress}</button>
+    </div>
+  );
   if (!toggleWorker) {
     return (
       <button type="button" className="sv-worker" onClick={openSummary}>

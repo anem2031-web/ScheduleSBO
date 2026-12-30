@@ -94,6 +94,13 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
     });
 
     const ids = staff.map((worker) => worker.id);
+    it("previews the same department across pages as the shifts grid",async()=>{
+      const filters = {departmentId:2200,limit:100};
+      const grid = await getOperationalShiftsPage(actor,week,{...filters,language:"en"});
+      const preview = await getWeeklyBoardPage(actor,week,{...filters,bulkPreview:true,sortLanguage:"en",displayLanguage:"en"});
+      expect(preview.totalWorkers).toBe(3);
+      expect(preview.workers.map(w=>w.id)).toEqual(grid.workers.map(w=>w.id));
+    });
     it.each([
       { language: "ar" as const, expected: [2233, 2232, 2231, ...ids] },
       {

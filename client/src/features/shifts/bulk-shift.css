@@ -1,0 +1,201 @@
+.sv-bulk-btn[aria-pressed="true"] {
+  background: var(--gold);
+  border-color: #edcc55;
+}
+.sv-bulk-bar,
+.sv-bulk-bar label,
+.sv-bulk-worker,
+.sv-bulk-dialog footer,
+.sv-bulk-choices,
+.sv-bulk-times {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sv-bulk-bar {
+  justify-content: space-between;
+  background: #fffae4;
+  border: 1px solid #f2e3aa;
+  margin-bottom: 10px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  font-weight: 650;
+}
+.sv-bulk-bar button {
+  padding: 5px 10px;
+  text-decoration: underline;
+}
+.sv-bulk-worker,
+.sv-bulk-bar label {
+  cursor: pointer;
+}
+.sv-bulk-worker input,
+.sv-bulk-bar input {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: #302f2b;
+}
+.sv-bulk-worker .sv-id {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sv-worker-panel:has(.sv-bulk-worker input:checked) {
+  background: #fff7ce;
+  box-shadow: 0 0 0 4px #fff7ce;
+  border-radius: 8px;
+}
+.sv-bulk-dialog[data-slot="dialog-content"] {
+  width: min(94vw, 560px);
+  max-width: 560px;
+  max-height: 92dvh;
+  overflow: auto;
+  border-radius: 22px;
+  background: white;
+  padding: 22px;
+  gap: 16px;
+  color: #282a29;
+  font-size: 14px;
+}
+.sv-bulk-dialog [data-slot="dialog-description"] {
+  margin-top: 6px;
+  color: #616664;
+}
+.sv-bulk-fields {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+.sv-bulk-dialog button {
+  background: #f4f4f1;
+  padding: 8px 12px;
+  border-radius: 11px;
+  min-height: 39px;
+  font-weight: 650;
+}
+.sv-bulk-dialog :is(button:not(:disabled), summary) {
+  cursor: pointer;
+}
+.sv-bulk-dialog :is(button:disabled, fieldset:disabled) {
+  opacity: 0.55;
+}
+.sv-bulk-dialog button[aria-pressed="true"] {
+  color: white;
+  background: #292b2a;
+}
+.sv-bulk-dialog :is(button, input, summary):focus-visible {
+  outline: 2px solid #906410;
+  outline-offset: 2px;
+}
+.sv-bulk-choices {
+  flex-wrap: wrap;
+}
+.sv-bulk-choices button,
+.sv-bulk-times label {
+  flex: 1;
+  min-width: 0;
+}
+.sv-bulk-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.sv-bulk-days button {
+  padding: 7px 3px;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.sv-bulk-days button[aria-pressed="true"] {
+  background: #fff2b9;
+  color: #423818;
+  box-shadow: inset 0 0 0 1px #f1d669;
+}
+.sv-bulk-dialog label {
+  font-weight: 650;
+}
+.sv-bulk-dialog input {
+  display: block;
+  margin-top: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid #d8d9d1;
+  border-radius: 11px;
+  font-weight: 500;
+}
+.sv-bulk-dialog input[type="time"] {
+  font-size: 16px;
+  direction: ltr;
+}
+.sv-bulk-dialog small {
+  font-size: 12px;
+  color: #565c5a;
+  line-height: 1.65;
+}
+.sv-bulk-summary {
+  background: #f7f7f5;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.sv-bulk-summary summary {
+  font-weight: 700;
+}
+.sv-bulk-summary details > div {
+  max-height: 185px;
+  overflow: auto;
+  margin-block: 8px;
+}
+.sv-bulk-summary details > div > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+  border-top: 1px solid #e2e2db;
+  padding: 7px 0;
+}
+.sv-bulk-summary bdi {
+  color: #194e9c;
+  font-variant-numeric: tabular-nums;
+}
+.sv-bulk-dialog footer {
+  justify-content: flex-end;
+}
+.sv-bulk-dialog footer button:first-child {
+  min-width: 125px;
+  background: #fade73;
+}
+.sv-bulk-dialog [role="alert"] {
+  color: #9f3021;
+}
+.sv-bulk-dialog [role="alert"] button {
+  margin-inline-start: 8px;
+}
+@media (max-width: 760px) {
+  .sv-with-bulk .sv-find {
+    margin-inline-end: 145px;
+    min-width: 0;
+  }
+  .sv-with-bulk .sv-find input {
+    min-width: 0;
+  }
+  .sv-with-bulk .sv-bulk-btn {
+    grid-column: 1/-1;
+    margin-inline-end: 76px;
+    min-width: 40px;
+    gap: 2px;
+  }
+  .sv-bulk-btn span {
+    display: none;
+  }
+  .sv-bulk-dialog[data-slot="dialog-content"] {
+    padding: 16px;
+    font-size: 13px;
+  }
+  .sv-bulk-days {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .sv-bulk-dialog button {
+    padding-inline: 6px;
+  }
+}

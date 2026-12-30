@@ -80,6 +80,7 @@ export type WeeklyBoardPageInput = {
   limit?: number;
   workerIds?: number[];
   /** Optional operational-view filters, applied before pagination. */
+  bulkPreview?: boolean;
   locationId?: number;
   departmentId?: number;
 };
@@ -458,7 +459,7 @@ async function loadWeeklyBoard(
       orgBranches,
       weekStart,
       weekEnd,
-      operational ? "operational" : exporting ? "export" : "planning",
+      operational || input.bulkPreview ? "operational" : exporting ? "export" : "planning",
       !exporting && actor.role === "supervisor",
     ),
   );

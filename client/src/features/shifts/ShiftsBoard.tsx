@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  PencilLine,
   Users,
   UserCheck,
   UserX,
@@ -68,6 +69,8 @@ import { ShiftBreaks } from "./ShiftBreaks";
 import { useShiftEditRow } from "./useShiftEditRow";
 import { useShiftDrag } from "./useShiftDrag";
 import { ShiftQuickEdit } from "./ShiftQuickEdit";
+import { ShiftBulkEdit } from "./ShiftBulkEdit";
+import { selected, toggleSelected, type BulkSelection } from "./bulk-shift-model";
 import {
   canCopyFrom,
   isShiftDrop,
@@ -78,6 +81,7 @@ import {
 import "./shifts.css";
 import "./roster.css";
 import "./quick-shift.css";
+import "./bulk-shift.css";
 
 const Planner = lazy(() =>
   import("@/components/schedules/WeeklyBoard").then((m) => ({
@@ -172,6 +176,12 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
   const [profile, setProfile] = useState<number | null>(null);
   const [pane, setPane] = useState<Pane | null>(null);
   const [quick, setQuick] = useState<QuickSession | null>(null);
+  const [bulk,setBulk] = useState<BulkSelection | null>(null);
+  const [bulkCount,setBulkCount] = useState(0);
+  useEffect(()=>{
+    setBulk(null);
+    setBulkCount(0);
+  },[weekStart, user?.id, reports, filters, category, term, pane]);
   const [catalog, setCatalog] = useState<ShiftsBoardView["filters"]>({
     centers: [],
     departments: [],
@@ -218,7 +228,7 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
   } = useShiftsQuery(
     input,
     !pane || !!lockedDay,
-    !!lockedDay || !!selection || !!quick,
+    !!lockedDay || !!selection || !!quick || !!bulkCount,
   );
   const data = term === search.trim() ? response : undefined;
   const access: ShiftAccess = {
@@ -276,7 +286,14 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
     !reports && workers.length
       ? rosterTotals(workers, daily ? date : undefined)
       : undefined;
-  const rowEditing = edit && !data?.sources.pending && !reports && (!pane || !!lockedDay);
+  const canBulk = access.update && !reports && !pane;
+  const pageOnly = category !== "all" || !!filters.period;
+  const count = !bulk ? 0 : bulk.all ? Math.max(0,(data?.totalWorkers ?? 0)-bulk.ids.size) : bulk.ids.size;
+  const allChecked = bulk && (pageOnly
+    ? !!workers.length && workers.every(w=>selected(bulk,w.id))
+    : count>0 && count===data?.totalWorkers);
+  const toggleBulkWorker = (id:number) => setBulk(prev=>prev && toggleSelected(prev,id));
+  const rowEditing = !bulk && edit && !data?.sources.pending && !reports && (!pane || !!lockedDay);
   const { editWorkerId, toggleWorker, clear } = useShiftEditRow({
     userId: user?.id,
     weekStart,
@@ -449,6 +466,7 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
         detailed,
         attendance: visible,
         editWorkerId,
+        bulk: canBulk && bulk ? {checked:id=>selected(bulk,id),toggle:toggleBulkWorker} : undefined,
         quick:
           rowEditing && editWorkerId !== null
             ? { ...drag, access, open: beginQuick }
@@ -690,7 +708,7 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
           </p>
         )}
         <section className="sv-board" ref={boardRef}>
-          <div className="sv-control">
+          <div className={canBulk ? "sv-control sv-with-bulk" : "sv-control"}>
             <div className="sv-period">
               <button
                 aria-label={t("الأسبوع السابق", "Previous week", "پچھلا ہفتہ")}
@@ -747,6 +765,19 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
                 {t("تصفية", "Filters", "فلٹر")}
                 {activeFilters || ""}
               </button>
+              {canBulk && <button type="button" className="sv-btn sv-bulk-btn"
+                aria-pressed={!!bulk}
+                aria-label={bulk ? t(`تعديل المحددين (${count})`,`Edit selected (${count})`,`منتخب میں ترمیم (${count})`) : t("تعديل جماعي","Bulk edit","اجتماعی ترمیم")}
+                title={bulk ? t("تعديل المحددين","Edit selected","منتخب میں ترمیم") : t("تعديل جماعي","Bulk edit","اجتماعی ترمیم")}
+                disabled={!data || data.weekStart!==weekStart || !!data.sources.pending || (!!bulk && !count)}
+                onClick={()=>{
+                  if (bulk) setBulkCount(count);
+                  else { clear(); close(); setBulk({all:false,ids:new Set()}); }
+                }}>
+                <PencilLine size={16}/>
+                <span>{bulk ? t("تعديل المحددين","Edit selected","منتخب میں ترمیم") : t("تعديل جماعي","Bulk edit","اجتماعی ترمیم")}</span>
+                {!!bulk && <b>({count})</b>}
+              </button>}
               {!reports && (
                 <div className="sv-switch">
                   <button aria-pressed={!daily} onClick={() => setDaily(false)}>
@@ -807,6 +838,22 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
               </button>
             </div>
           )}
+          {canBulk && bulk && <div className="sv-bulk-bar">
+            <label><input type="checkbox" checked={!!allChecked} disabled={!data || !workers.length}
+              onChange={()=>{
+                if (!pageOnly) setBulk({all:!allChecked,ids:new Set()});
+                else {
+                  const ids = new Set(bulk.ids);
+                  for (const w of workers) if (allChecked) ids.delete(w.id); else ids.add(w.id);
+                  setBulk({all:false,ids});
+                }
+              }}/>
+              {pageOnly ? t("تحديد المعروض","Select visible","ظاہر ملازمین منتخب کریں")
+                : t("تحديد الكل عبر الصفحات","Select all pages","تمام صفحات منتخب کریں")}
+              {" "}({pageOnly ? workers.length : data?.totalWorkers ?? "…"})
+            </label>
+            <button type="button" onClick={()=>setBulk(null)}>{t("إلغاء","Cancel","منسوخ")}</button>
+          </div>}
           {!reports && (
             <div className="sv-guide">
               <span className="morning">{t("صباحي", "Morning", "صبح")}</span>
@@ -1088,6 +1135,11 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
           </div>
         )}
       </div>
+      {canBulk && bulk && bulkCount>0 && <ShiftBulkEdit
+        initialDay={daily ? date : undefined}
+        dates={dates} today={today} language={language} supervisorId={access.supervisorId}
+        selection={bulk} scope={filters} search={term} count={bulkCount}
+        close={saved=>{setBulkCount(0);if(saved)setBulk(null);}}/>}
       {quick && (
         <ShiftQuickEdit
           session={quick}
