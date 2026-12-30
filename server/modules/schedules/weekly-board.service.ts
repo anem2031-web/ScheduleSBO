@@ -1,4 +1,5 @@
 import { readStops, isStopped } from "../workers/inactivity";
+import { readEditSnapshot } from "./edit-snapshot";
 import { readRestPunches } from "../policies/rest-attendance";
 import { weeklyPlan } from "../../../shared/weekly-planning";
 import { readBreakBook } from "../policies/break-plans";
@@ -49,6 +50,7 @@ import { findConflict } from "./assignments.conflict";
 import * as rbac from "../../shared/rbac";
 import {
   approvedAbsenceForRange,
+  type ApprovedAbsence,
   approvedAbsencesForWorkers,
   assertNoPermissionOverlap,
   permissionOverlapMinutes,
@@ -316,6 +318,7 @@ async function persistWeeklyCells(
   correction?:CorrectionApproval,
   swap?: RestSwap & { retro: boolean; approve?: RestApproval },
 ) {
+  const started = performance.now();
   assertActor(actor, true);
   assertWeek(input.weekStart);
   input = {
@@ -402,6 +405,7 @@ async function persistWeeklyCells(
     input.changes.every(c => (bulk || c.workDate <= editDate) && c.expectedPeriods !== undefined) &&
     rbac.hasPermission(actor,rbac.SCHEDULE_UPDATE);
   const retro = swap?.retro;
+  const evidenceAt = performance.now();
   const punches = swap && retro && !swap.approve ? await Promise.all([
     readRestPunches(swap.workerId, swap.restDate, true),
     readRestPunches(swap.workerId, swap.workDate, true),
@@ -410,7 +414,10 @@ async function persistWeeklyCells(
     ? (sharedCopies.length ? await readStartEvidence(sharedCopies) : null) : input.quickEdit
     ? await readQuickEvidence(input.changes)
     : await readStartEvidence(input.changes);
+  const transactionAt = performance.now();
+  let entered = transactionAt;
   return db.transaction(async (tx) => {
+    entered = performance.now();
     const ids = Array.from(new Set(input.changes.map((c) => c.workerId))).sort(
       (a, b) => a - b,
     );
@@ -426,10 +433,14 @@ async function persistWeeklyCells(
       lockedWorkers.some((w) => !w.isActive || w.status !== "active")
     )
       fail("أحد العمال غير موجود أو غير نشط");
-    const stops=await readStops(tx,ids,input.weekStart,addCalendarDays(input.weekStart,6));
+    const context = !swap && !correction && !firstPlan && (bulk || input.changes.length === 1)
+      ? await readEditSnapshot(tx, ownerId, lockedWorkers, input.weekStart, weekEnd,
+          input.changes.flatMap(cell => cell.intervals.map(p => p.startTime)))
+      : undefined;
+    const stops = context?.stops ?? await readStops(tx,ids,input.weekStart,weekEnd);
     if(input.changes.some(c=>isStopped(stops.get(c.workerId),c.workDate)))
       fail("لا يمكن جدولة العامل خلال فترة إيقافه.");
-    const [owner] = await tx
+    const [owner] = context ? [context.owner] : await tx
       .select()
       .from(users)
       .where(and(eq(users.id, ownerId), eq(users.isActive, true)));
@@ -464,7 +475,7 @@ async function persistWeeklyCells(
           "FORBIDDEN",
         );
     }
-    const settings = await tx
+    const settings = context?.settings ?? await tx
       .select()
       .from(workerScheduleSettings)
       .where(inArray(workerScheduleSettings.workerId, ids));
@@ -475,7 +486,7 @@ async function persistWeeklyCells(
       orgJobTitles,
       orgBranchLocations,
       orgLocationDepartments,
-    ] = await Promise.all([
+    ] = context?.catalog ?? await Promise.all([
       tx.select().from(branches),
       tx.select().from(locations),
       tx.select().from(departments),
@@ -525,7 +536,7 @@ async function persistWeeklyCells(
           ),
         ),
     );
-    let calendar = retro ? [] : await readCalendar();
+    let calendar = context ? latestCalendar(context.calendar) : retro ? [] : await readCalendar();
     const all = await tx
       .select()
       .from(shiftAssignments)
@@ -630,7 +641,7 @@ async function persistWeeklyCells(
       weeklyRestDay:s.weeklyRestDay??null, breakMinutes:s.breakMinutes??null
     }));
     const weekDates=Array.from({length:7},(_,index)=>addCalendarDays(input.weekStart,index));
-    if (bulk) {
+    if (bulk || context) {
       // A version governs all dates back to its effective date. Cross a
       // midweek revision only by reading the earlier version under this tx.
       let version = await policyAt(weekEnd);
@@ -639,8 +650,8 @@ async function persistWeeklyCells(
         policyByDate.set(day, version);
       }
     }
-    const effective=await getWorkerSettingsByDate(tx,defaults,weekDates);
-    const book = await readBreakBook(tx, ids, input.weekStart, weekEnd);
+    const effective=await getWorkerSettingsByDate(tx,defaults,weekDates,context?.history);
+    const book = context?.book ?? await readBreakBook(tx, ids, input.weekStart, weekEnd);
     const breakMinutesByWorkerDate = new Map<string, number[]>();
     const slotsAt = async (workerId: number, workDate: string) => {
       const key = `${workerId}:${workDate}`;
@@ -874,11 +885,12 @@ async function persistWeeklyCells(
         startTime: a.startTime.slice(0, 5),
         endTime: a.endTime.slice(0, 5),
       }));
-    const templates = await tx
+    const templates = context?.templates ?? await tx
       .select()
       .from(shiftTemplates)
       .where(eq(shiftTemplates.isActive, true));
-    const weekAbsences = bulk
+    const noApprovals = context && !context.hasApprovals;
+    const weekAbsences = noApprovals ? new Map<number, ApprovedAbsence>() : bulk
       ? await approvedAbsencesForWorkers(ids, input.weekStart, weekEnd, tx)
       : undefined;
     const excessContext = new Map<
@@ -1118,7 +1130,11 @@ async function persistWeeklyCells(
         .where(eq(schedulePeriods.id, inserted.id));
     }
     // Keep history and reuse an owned unique slot when its start time stays unchanged.
-    if (old.length && (!correction || !input.changes[0].intervals.length))
+    const cancelled = context ? old.filter(row => !input.changes.some(cell =>
+      cell.workerId === row.workerId && cell.workDate === ds(row.workDate) &&
+      cell.intervals.some(p => p.startTime === row.startTime.slice(0, 5))
+    )) : old;
+    if (cancelled.length && (!correction || !input.changes[0].intervals.length))
       await tx
         .update(shiftAssignments)
         .set({
@@ -1129,7 +1145,7 @@ async function persistWeeklyCells(
         .where(
           inArray(
             shiftAssignments.id,
-            old.map((a) => a.id),
+            cancelled.map((a) => a.id),
           ),
         );
     const slotWrites: (typeof shiftAssignments.$inferInsert)[] = [];
@@ -1262,7 +1278,7 @@ async function persistWeeklyCells(
     if (bulk) await writeBulkSlots(tx, slotWrites);
     // Read back generated IDs once. Overtime covers the whole worker-day,
     // whereas balances include only rows belonging to the selected period.
-    const savedSlots = bulk ? await tx.select().from(shiftAssignments).where(and(
+    const savedSlots = bulk || context ? await tx.select().from(shiftAssignments).where(and(
       inArray(shiftAssignments.workerId, ids),
       inArray(shiftAssignments.status, [...activeStatuses]),
       or(eq(shiftAssignments.periodId, period.id), and(
@@ -1292,11 +1308,11 @@ async function persistWeeklyCells(
     const balanceBook = extended ? await readBreakBook(tx,ids,ds(period.startDate),ds(period.endDate)) : book;
     const balanceWrites: (typeof timeBalances.$inferInsert)[] = [];
     // Period-specific exemptions may reference the changed planned minutes.
-    const balanceAbsences = bulk
+    const balanceAbsences = noApprovals && !extended ? weekAbsences : bulk
       ? await approvedAbsencesForWorkers(ids, ds(period.startDate), ds(period.endDate), tx)
       : undefined;
     for (const workerId of ids) {
-      const periodCalendar = bulk && !extended ? calendar.filter(row => row.entry.workerId === workerId) : latestCalendar(
+      const periodCalendar = (bulk || context) && !extended ? calendar.filter(row => row.entry.workerId === workerId) : latestCalendar(
         await tx
           .select({ entry: workerCalendar, code: dayTypes.code })
           .from(workerCalendar)
@@ -1426,10 +1442,10 @@ async function persistWeeklyCells(
     if (bulk) await writeBulkBalances(tx, balanceWrites);
     const queuedActions: PolicyActionInput[] = [];
     const enqueue = async (action: PolicyActionInput) => {
-      if (bulk) queuedActions.push(action);
+      if (bulk || context) queuedActions.push(action);
       else await queuePolicyAction(action, tx);
     };
-    const affectedLinks = await tx
+    const affectedLinks = context ? context.relatedLinks.filter(link => link.supervisorId !== actor.id) : await tx
       .select()
       .from(supervisorAssignments)
       .where(
@@ -1630,5 +1646,15 @@ async function persistWeeklyCells(
       periodId: period.id,
       notifiedSupervisors: recipients.length,
     };
+  }).finally(() => {
+    const finished = performance.now();
+    if (finished - started >= 1000) console.info("[Shifts] slow save", {
+      mode: bulk ? "bulk" : swap ? "rest" : input.quickEdit ? "quick" : "editor",
+      cells: input.changes.length,
+      evidenceMs: Math.round(transactionAt - evidenceAt),
+      waitMs: Math.round(entered - transactionAt),
+      transactionMs: Math.round(finished - entered),
+      totalMs: Math.round(finished - started),
+    });
   });
 }

@@ -12,10 +12,11 @@ export async function compensationDates(
   ids: number[],
   first: string,
   last: string,
+  preloaded?: (typeof workPolicyRestMoves.$inferSelect)[],
 ) {
   const dates = new Map<number, Set<string>>();
   if (!ids.length) return dates;
-  const moves = await db
+  const moves = preloaded?.filter(move => ids.includes(move.workerId)) ?? await db
     .select()
     .from(workPolicyRestMoves)
     .where(
@@ -44,10 +45,11 @@ export async function overtimeHistory(
   db: Pick<PolicyClient, "select">,
   ids: number[],
   until?: string,
+  preloaded?: Revision[],
 ) {
   const byWorker = new Map<number, Revision[]>();
   if (!ids.length) return byWorker;
-  const rows = await db
+  const rows = preloaded ?? await db
     .select({
       workerId: table.workerId,
       effectiveFrom: table.effectiveFrom,

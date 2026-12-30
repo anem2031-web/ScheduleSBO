@@ -167,14 +167,17 @@ export function useShiftsQuery(
   const [preview, setPreview] = useState<{
     key: string;
     board: ShiftsBoardView;
+    signal: AbortSignal;
   }>();
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) =>
       requestShifts(signal, async (requestSignal) => {
-        // Preserve a previously loaded page while it refreshes. A transient
-        // plan is never committed to the query cache as a finished result.
-        const previous = cache.getQueryData<ShiftsBoardView>(queryKey);
+        // A save invalidates the schedule. Stream its confirmed plan before
+        // attendance finishes, even when the prior week view is cached.
+        // Ordinary polling still uses only changed rows.
+        const state = cache.getQueryState<ShiftsBoardView>(queryKey);
+        const previous = state?.isInvalidated ? undefined : state?.data;
         if (previous?.rowKeys?.length) {
           const updates = await client.shifts.changes.query(
             { page: input, known: previous.rowKeys },
@@ -190,10 +193,11 @@ export function useShiftsQuery(
         let full: ShiftsBoardView | undefined;
         for await (const board of stream) {
           if (requestSignal.aborted) break;
-          if (board.sources.pending) setPreview({ key, board });
+          if (board.sources.pending) setPreview({ key, board, signal: requestSignal });
           else full = board;
         }
         if (!full) throw new Error("Incomplete shifts response");
+        setPreview(current => current?.signal === requestSignal ? undefined : current);
         return full;
       }),
     enabled: canRead,
@@ -234,7 +238,8 @@ export function useShiftsQuery(
   const data: ShiftsBoardView | undefined =
     query.isError && !timedOut
       ? undefined
-      : (query.data ??
-        (query.isPending && preview?.key === key ? preview.board : undefined));
+      : query.isFetching && preview?.key === key && !preview.signal.aborted
+        ? preview.board
+        : query.data;
   return { query, timedOut, data: canRead ? data : undefined };
 }

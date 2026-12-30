@@ -35,6 +35,9 @@ vi.mock("../policies/break-plans", async (importOriginal) => {
   return {...actual, readBreakBook: async () => actual.breakBook(mocks.allowances()??[], [], [], true)};
 });
 vi.mock("../../shared/db", () => ({ getDb: mocks.getDb }));
+// These scripted transaction tests cover the legacy schema fallback.
+// bulk-save.integration.test exercises the combined read with real MySQL.
+vi.mock("./edit-snapshot", () => ({ readEditSnapshot: async () => undefined }));
 vi.mock("../policies/policy-rest", () => ({ swapPlannedRest: mocks.swapCalendar }));
 vi.mock("../policies/policy-storage", () => ({
   getPolicyForDate: mocks.policy,

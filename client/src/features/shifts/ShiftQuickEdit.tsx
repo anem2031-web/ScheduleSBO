@@ -259,7 +259,7 @@ export function ShiftQuickEdit({
       void utils.schedules.getPublishedWhatsAppTrialPreview.invalidate();
       void utils.policies.breakReport.invalidate();
       void utils.overtime.list.invalidate();
-      void utils.shifts.board.invalidate();
+      void utils.shifts.board.invalidate({ weekStart });
       if (pending.length === batch.length) {
         if (!dropping)
           toast.success(directEdit

@@ -6,6 +6,7 @@ import { DEFAULT_POLICY_RULES } from "../../../shared/work-policy";
 import { fixtureDb, seed } from "../../shared/isolated-qa";
 import { getWeeklyBoardPage } from "./weekly-board-page.service";
 import { planBulk } from "../../../client/src/features/shifts/bulk-shift-model";
+import { shiftDaySnapshot } from "../../../shared/shift-day-snapshot";
 import { saveWeeklyCells } from "./weekly-board.service";
 
 let db: Awaited<ReturnType<typeof fixtureDb>>["db"];
@@ -133,7 +134,7 @@ it.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
         });
         const ms = Math.round(performance.now() - t);
         expect(r.savedCells).toBe(nd * n);
-        if (weekly) expect(logs.length).toBeLessThanOrEqual(50);
+        if (weekly) expect(logs.length).toBeLessThanOrEqual(25);
         console.log("Bulk save", {
           workers: n,
           days: nd,
@@ -205,6 +206,135 @@ it.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
       expect(
         (await actions()).filter((r) => r.action === "refresh_worker_balances"),
       ).toHaveLength(44);
+      // Compare the two individual editors using the same published schedule.
+      for (const quickEdit of [true, false]) {
+        await db
+          .update(s.schedulePeriods)
+          .set({ status: "published" })
+          .where(eq(s.schedulePeriods.id, id));
+        const current = (await active()).filter(
+          (r) =>
+            r.workerId === id && r.workDate.toISOString().slice(0, 10) === week,
+        );
+        const endTime = quickEdit ? "17:00" : "16:30";
+        const input = {
+          weekStart: week,
+          supervisorId: id,
+          quickEdit,
+          reason: "تعديل نهاية الفترة",
+          changes: [
+            {
+              workerId: id,
+              workDate: week,
+              targetPeriodId: current[0].id,
+              expectedPeriods: shiftDaySnapshot(current),
+              intervals: [
+                {
+                  startTime: "07:00",
+                  endTime,
+                  breakMinutes: 30,
+                  locationId: id,
+                  departmentId: id,
+                  costCenterId: id,
+                  jobTitleId: null,
+                },
+              ],
+            },
+          ],
+        };
+        logs.length = 0;
+        const t = performance.now();
+        await saveWeeklyCells(actor, input);
+        console.log("Individual save", {
+          quickEdit,
+          sql: logs.length,
+          ms: Math.round(performance.now() - t),
+        });
+        expect(logs.length).toBeLessThanOrEqual(20);
+        expect(
+          (await active()).find((r) => r.id === current[0].id)?.endTime,
+        ).toBe(endTime + ":00");
+        expect((await balances()).find((r) => r.workerId === id)).toMatchObject(
+          { executedMinutes: 135, scheduledMinutes: quickEdit ? 2310 : 2280 },
+        );
+        // A second tab must not overwrite the edit with its old day snapshot.
+        await expect(saveWeeklyCells(actor, input)).rejects.toMatchObject({
+          code: "CONFLICT",
+        });
+      }
+      {
+        const current = (await active()).filter(
+          (r) =>
+            r.workerId === id && r.workDate.toISOString().slice(0, 10) === week,
+        );
+        const input = {
+          weekStart: week,
+          supervisorId: id,
+          quickEdit: true,
+          reason: "تعديل نهاية الفترة",
+          changes: [
+            {
+              workerId: id,
+              workDate: week,
+              targetPeriodId: current[0].id,
+              expectedPeriods: shiftDaySnapshot(current),
+              intervals: [
+                {
+                  startTime: "07:00",
+                  endTime: "17:00",
+                  breakMinutes: 30,
+                  locationId: id,
+                  departmentId: id,
+                  costCenterId: id,
+                  jobTitleId: null,
+                },
+              ],
+            },
+          ],
+        };
+        const request = {
+          workerId: id,
+          requestDate: new Date(week),
+          assignmentId: current[0].id,
+          submittedBy: id,
+          reason: "QA",
+          startDate: new Date(week),
+          endDate: new Date(week),
+        };
+        await db
+          .insert(s.requests)
+          .values({
+            ...request,
+            requestType: "leave",
+            leaveKind: "permission",
+            leaveScope: "period",
+            startTime: "07:00",
+            endTime: "16:30",
+            status: "approved",
+          });
+        await expect(saveWeeklyCells(actor, input)).rejects.toMatchObject({
+          code: "CONFLICT",
+          message: expect.stringContaining("استئذان"),
+        });
+        await db
+          .update(s.requests)
+          .set({ status: "cancelled" })
+          .where(eq(s.requests.assignmentId, current[0].id));
+        await db
+          .insert(s.requests)
+          .values({ ...request, requestType: "correction", status: "pending" });
+        await expect(saveWeeklyCells(actor, input)).rejects.toMatchObject({
+          code: "CONFLICT",
+          message: expect.stringContaining("طلب تصحيح"),
+        });
+        await db
+          .update(s.requests)
+          .set({ status: "cancelled" })
+          .where(eq(s.requests.assignmentId, current[0].id));
+        expect((await active()).find((r) => r.id === current[0].id)).toEqual(
+          current[0],
+        );
+      }
       // Different cards must not require one template write per worker or reuse another worker's hours.
       for (let i = 0; i < 7; i++)
         await db

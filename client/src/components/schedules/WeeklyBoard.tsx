@@ -367,7 +367,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
       );
       utils.schedules.getWeeklyBoard.invalidate();
       void utils.policies.breakReport.invalidate();
-      void utils.shifts.board.invalidate();
+      void utils.shifts.board.invalidate({ weekStart: input.weekStart });
       utils.schedules.getWeeklyBoardPage.invalidate(undefined, {
         refetchType: "none",
       });

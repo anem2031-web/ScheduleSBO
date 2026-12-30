@@ -1,5 +1,6 @@
 import { visibleDuring } from "../workers/inactivity";
 import { compensationDates, overtimeHistory, policyForWeek } from "./worker-overtime";
+import type { workerOvertimePolicies, workPolicyRestMoves } from "../../../drizzle/schema";
 import type { WorkerOvertimePolicy } from "../../../shared/worker-duty";
 import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
@@ -99,6 +100,11 @@ export async function getWorkerSettingsByDate(
   db: Pick<PolicyClient, "select">,
   defaults: WorkerDefaults[],
   dates: string[],
+  preloaded?: {
+    hours: (typeof workerPolicyHours.$inferSelect)[];
+    overtime: (typeof workerOvertimePolicies.$inferSelect)[];
+    moves: (typeof workPolicyRestMoves.$inferSelect)[];
+  },
 ) {
   const result = new Map<number, {
     overtime: Map<string, WorkerOvertimePolicy>;
@@ -113,7 +119,7 @@ export async function getWorkerSettingsByDate(
   type Revision = WorkerDefaults & { effectiveFrom: string };
   const byWorker = new Map<number, Revision[]>();
   try {
-    const rows = await db.select({
+    const rows = preloaded?.hours ?? await db.select({
       workerId: workerPolicyHours.workerId,
       effectiveFrom: workerPolicyHours.effectiveFrom,
       requiredMinutes: workerPolicyHours.requiredMinutes,
@@ -135,9 +141,9 @@ export async function getWorkerSettingsByDate(
       message: "سجل ساعات العامل المؤرخ غير مهيأ رغم وجود سياسة نافذة",
     });
   }
-  const policies = await overtimeHistory(db,defaults.map(row=>row.workerId),lastDay);
+  const policies = await overtimeHistory(db,defaults.map(row=>row.workerId),lastDay,preloaded?.overtime);
   const weeklyIds = [...policies].filter(([,rows])=>rows.some(r=>r.mode==="weekly")).map(([id])=>id);
-  const compensation = await compensationDates(db,weeklyIds,days[0],lastDay);
+  const compensation = await compensationDates(db,weeklyIds,days[0],lastDay,preloaded?.moves);
   for (const fallback of defaults) {
     const overtime = new Map<string,WorkerOvertimePolicy>();
     const required = new Map<string, number>();
