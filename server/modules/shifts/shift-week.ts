@@ -75,7 +75,7 @@ type WeekInput = {
 };
 
 // Use the whole authorized week, before narrowing the visible cells by site.
-// A single movement covers the approved work date, never a second copy of a
+// A single movement covers the scheduled work date, never a second copy of a
 // period. No operational value is passed to settlement or stored as attendance.
 function operationalBalance(
   { days, compensation, evaluations, sources, now, policy }: WeekInput,
@@ -85,6 +85,7 @@ function operationalBalance(
     scheduledDays = 0,
     reviewDays = 0;
   let remainingScheduledMinutes = 0;
+  let provisional = false;
   let partial =
     days.length !== 7 ||
     sources.biometric !== "ready" ||
@@ -104,6 +105,7 @@ function operationalBalance(
     if (day.kind !== "work" || calendar?.rest) continue;
     const periods = day.periods.filter(isOperationalPeriod);
     if (!periods.length) continue;
+    if (periods.some(p => p.status === "planned")) provisional = true;
     scheduledDays++;
     const started = day.date <= today;
     const punched =
@@ -150,6 +152,7 @@ function operationalBalance(
   return {
     attendedDays,
     scheduledDays,
+    ...(provisional && { provisional: true }),
     creditedMinutes: total.total,
     remainingMinutes: total.deficit,
     remainingScheduledMinutes,

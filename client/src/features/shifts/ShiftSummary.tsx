@@ -292,9 +292,9 @@ export function WorkerSummary({
               <Progress worker={worker} language={language} />
               <p>
                 {t(
-                  "أول بصمة تُحتسب معها كل فترات اليوم المعتمدة مرة واحدة. يشمل الرصيد الإجازة المدفوعة والراحة التعويضية. تبقى ساعات الحضور والإضافي حسب البصمات والسياسات.",
-                  "One punch counts the full approved workday once. Paid leave and compensatory days count toward the target. Attendance and overtime still use actual punches and policies.",
-                  "پہلی پنچ سے دن کی تمام منظور شدہ شفٹیں ایک بار شمار ہوتی ہیں۔ تنخواہ سمیت چھٹی اور متبادل آرام بھی شامل ہیں۔ حاضری اور اوور ٹائم اصل پنچ اور پالیسی کے مطابق ہیں۔",
+                  "تُحتسب فترات يوم العمل مرة واحدة عند أول بصمة، ويبقى الرصيد مبدئيًا حتى اعتماد المسودة. يشمل الرصيد الإجازة المدفوعة والراحة التعويضية. تُحسب ساعات الحضور والإضافي حسب البصمات والسياسات.",
+                  "One punch counts the scheduled workday once. Draft shifts make this balance provisional until approval. Paid leave and compensatory days count toward the target. Attendance and overtime still use actual punches and policies.",
+                  "پہلی پنچ سے دن کی تمام شفٹیں ایک بار شمار ہوتی ہیں۔ مسودے کی منظوری تک بیلنس عارضی ہے۔ تنخواہ سمیت چھٹی اور متبادل آرام بھی شامل ہیں۔ حاضری اور اوور ٹائم اصل پنچ اور پالیسی کے مطابق ہیں۔",
                 )}
               </p>
             </section>

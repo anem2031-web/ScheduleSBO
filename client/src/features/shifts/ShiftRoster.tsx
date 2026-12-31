@@ -102,7 +102,9 @@ export function Progress({
     return (
       <span className={"sv-balance sv-operational " + x.tone}>
         <span>
-          <span>{t("حسب الجدول", "Schedule", "شیڈول")}</span>
+          <span>{op.provisional
+            ? t("رصيد مبدئي", "Provisional", "عارضی بیلنس")
+            : t("حسب الجدول", "Schedule", "شیڈول")}</span>
           <bdi dir="ltr">
             <b>{balanceTime(op.creditedMinutes)}</b> /{" "}
             {balanceTime(wk.targetMinutes)}
@@ -129,6 +131,11 @@ export function Progress({
           <span className="sv-op-more">
             {t("باقي الجدول", "Shifts left", "شیڈول میں باقی")}{" "}
             <bdi dir="ltr">{balanceTime(op.remainingScheduledMinutes)}</bdi>
+          </span>
+        )}
+        {op.provisional && (
+          <span className="sv-op-review">
+            {t("بانتظار اعتماد الجدول", "Awaiting schedule approval", "شیڈول کی منظوری کا انتظار")}
           </span>
         )}
         {op.partial && (

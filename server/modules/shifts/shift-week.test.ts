@@ -110,7 +110,7 @@ function week(duties: Duty[], now = closed) {
             breakMinutes: p.expectedBreakMinutes,
             status: input.periods.find((q) => q.id === p.id)?.approvedSchedule
               ? "confirmed"
-              : "draft",
+              : "planned",
             attendance: p,
           }) as ShiftPeriodView,
       ),
@@ -240,7 +240,7 @@ describe("operational roster credit from raw movements", () => {
     },
   );
 
-  it("counts both approved periods on the first punch, excluding gaps and drafts", () => {
+  it("counts mixed approved and planned periods once for provisional progress, excluding gaps", () => {
     const periods = [
       { id: 1, startTime: "06:00", endTime: "09:00", approvedSchedule: true },
       {
@@ -257,9 +257,23 @@ describe("operational roster credit from raw movements", () => {
       Date.parse(timestamp(sunday, "06:05")),
     );
     expect(shiftWeek(input)).toMatchObject({
-      operational: { attendedDays: 1, scheduledDays: 1, creditedMinutes: 600 },
+      operational: { attendedDays: 1, scheduledDays: 1, creditedMinutes: 720, provisional: true },
       actualMinutes: 5,
     });
+  });
+
+  it("shows draft progress without altering attendance or settlement values", () => {
+    const input = week([...Array(6).fill(shift), { ...shift, rest: true }]);
+    input.policy.weeklyMinutes = 3600;
+    const confirmed = shiftWeek(input);
+    for (const day of input.days) for (const period of day.periods) period.status = "planned";
+    const provisional = shiftWeek(input);
+    expect(provisional.operational).toMatchObject({
+      provisional: true, attendedDays: 6, scheduledDays: 6, creditedMinutes: 3600, remainingMinutes: 0,
+    });
+    expect({...provisional,operational:undefined}).toEqual({...confirmed,operational:undefined});
+    input.days[5].movements = [];
+    expect(shiftWeek(input).operational).toMatchObject({attendedDays:5, remainingMinutes:600});
   });
 
   it("does not treat a manual record, a rest day or a future punch as a worked day", () => {

@@ -74,6 +74,17 @@ it("shows the approved-day balance while the separate attendance report is incom
   expect(report).not.toContain("52:00");
 });
 
+it("labels draft progress without hiding the count or target", () => {
+  const draft = structuredClone(worker) as ShiftsWorkerView;
+  draft.weekly!.operational!.provisional = true;
+  const progress = render(draft);
+  expect(progress).toContain("رصيد مبدئي");
+  expect(progress).toContain("بانتظار اعتماد الجدول");
+  expect(progress).toContain("5 / 6");
+  expect(progress).toContain("52:00 / 63:00");
+  expect(render(worker)).not.toContain("رصيد مبدئي");
+});
+
 it("shows the upcoming schedule separately and avoids inventing zero when loading", () => {
   const value = structuredClone(worker) as ShiftsWorkerView;
   const op = value.weekly!.operational!;

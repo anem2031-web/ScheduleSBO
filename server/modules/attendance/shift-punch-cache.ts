@@ -7,7 +7,7 @@ import {
 import { operationalDayBounds } from "../../../shared/operational-day";
 import { getDb } from "../../shared/db";
 import { listBiometricWorkerLinks } from "./attendance.repository";
-import { readBiometricSourcePage } from "./biometric-source-reader";
+import { BiometricSourceReaderError, readBiometricSourcePage } from "./biometric-source-reader";
 import type { ShiftsBiometricEvidence } from "./attendance.read-model";
 
 type Link = Awaited<ReturnType<typeof listBiometricWorkerLinks>>[number];
@@ -29,19 +29,45 @@ const precise = (utc: string) =>
   );
 const interval = 15_000;
 const maxAge = 45_000;
+const reconcileInterval = 6 * 60 * 60_000;
+
+// Avoid logging raw driver errors, source payloads, identities or credentials.
+function failureCode(error: unknown) {
+  if (error instanceof BiometricSourceReaderError) return error.code;
+  if (error instanceof Error) {
+    if (error.message === "Source event changed") return "EVENT_CONFLICT";
+    if (error.message === "Source binding changed") return "LINK_CONFLICT";
+    if (error.message === "Ambiguous source event") return "AMBIGUOUS_EVENT";
+    const code = (error.cause as {code?: string} | undefined)?.code;
+    if (code && /^(ER_[A-Z_]+|ETIMEDOUT|ECONNRESET)$/.test(code)) return code;
+  }
+  return "SYNC_ERROR";
+}
 
 /** One cursor per source across all weeks, languages, filters and roster pages.
  * Only persist matched clock events. No sensor templates, PINs, names or credentials. */
 export async function syncShiftPunches() {
+  return (await syncBatch())?.hasMore ?? false;
+}
+
+// A source cursor records arrival order, not historical completeness. An
+// older event may become readable after that cursor has already passed it.
+// Reconcile in bounded slices without moving the live cursor or freshness.
+export async function reconcileShiftPunches(afterId: string) {
+  return syncBatch(afterId);
+}
+
+async function syncBatch(replayAfter?: string) {
+  const replay = replayAfter !== undefined;
   const streamId = process.env.BIOMETRIC_SOURCE_STREAM_ID?.toLowerCase();
-  if (!streamId || !process.env.BIOMETRIC_SOURCE_API_TOKEN) return false;
+  if (!streamId || !process.env.BIOMETRIC_SOURCE_API_TOKEN) return;
   const db = await getDb();
-  if (!db) return false;
+  if (!db) return;
   const [[previous], links] = await Promise.all([
     db.select().from(sync).where(eq(sync.streamId, streamId)),
     listBiometricWorkerLinks(streamId),
   ]);
-  if (!links.length) return false;
+  if (!links.length) return;
   const bindings = new Map(
     links.map((link) => [
       link.identityId,
@@ -55,18 +81,22 @@ export async function syncShiftPunches() {
   // Newly linked identities need historical movements, including late enrolments.
   const known = new Set(previous?.linkSet);
   const restart = linkSet.some((key) => !known.has(key));
+  if (replay && (restart || !previous?.complete)) return;
   const matched = new Map<string, string>();
+  const afterId = replayAfter ?? (restart ? "0" : (previous?.cursor ?? "0"));
+  let scanned = 0;
   const page = await readBiometricSourcePage(
-    { afterId: restart ? "0" : (previous?.cursor ?? "0") },
+    { afterId },
     {
       resolveLinks: async (id) => (id === streamId ? links : []),
       collectPages: true,
-      maxScanPages: 12,
+      maxScanPages: replay ? 4 : 12,
       timeoutMs: 8_000,
       onMatch: (id, identity) => matched.set(id, identity),
+      onPageSize: count => { scanned += count; },
     },
   );
-  if (!page.configured) return false;
+  if (!page.configured) return;
   const batch = new Map<string, typeof events.$inferInsert>();
   for (const item of page.items) {
     const link = bindings.get(matched.get(item.id) ?? "");
@@ -89,8 +119,12 @@ export async function syncShiftPunches() {
   };
   // Never hold a transaction open during the external read. A second instance
   // must win the revision check before it can write any part of this batch.
-  await db.transaction(async (tx) => {
-    if (previous) {
+  const inserted = await db.transaction(async (tx) => {
+    if (replay) {
+      const [current] = await tx.select({revision:sync.revision}).from(sync)
+        .where(eq(sync.streamId, streamId)).for("update");
+      if (!current || current.revision !== previous?.revision) return;
+    } else if (previous) {
       const [result] = await tx
         .update(sync)
         .set(state)
@@ -104,7 +138,7 @@ export async function syncShiftPunches() {
     } else {
       await tx.insert(sync).values(state);
     }
-    if (!batch.size) return;
+    if (!batch.size) return 0;
     const existing = await tx
       .select()
       .from(events)
@@ -128,8 +162,16 @@ export async function syncShiftPunches() {
       batch.delete(old.eventId);
     }
     if (batch.size) await tx.insert(events).values([...batch.values()]);
+    return batch.size;
   });
-  return page.hasMore;
+  if (inserted === undefined) return;
+  if (replay || afterId !== page.nextCursor) {
+    console.info("[shifts] Clock batch", {
+      mode: replay ? "replay" : "live", afterId, nextCursor: page.nextCursor,
+      scanned, matched: page.items.length, inserted, complete: !page.hasMore,
+    });
+  }
+  return { hasMore: page.hasMore, nextCursor: page.nextCursor, inserted };
 }
 
 /** Display only. Approval and correction guards still consult the live source. */
@@ -220,16 +262,46 @@ export function startShiftPunchSync() {
     process.env.NODE_ENV === "test"
   )
     return;
+  let reconcileAt = Date.now() + interval;
+  let replayCursor = "0";
+  let recovered = 0;
+  let offlineSince: number | undefined;
   const run = async () => {
+    const started = Date.now();
     let delay = interval;
     try {
-      if (await syncShiftPunches()) delay = 1000;
-    } catch {
+      const live = await syncBatch();
+      if (live && offlineSince !== undefined) {
+        // Check history after a prolonged outage without waiting six hours.
+        if (Date.now() - offlineSince >= maxAge) reconcileAt = Date.now();
+        offlineSince = undefined;
+      }
+      if (live?.hasMore) delay = 1000;
+      else if (live && Date.now() >= reconcileAt) {
+        try {
+          const page = await reconcileShiftPunches(replayCursor);
+          if (page) {
+            recovered += page.inserted;
+            replayCursor = page.hasMore ? page.nextCursor : "0";
+            if (!page.hasMore) {
+              console.info("[shifts] Historical replay complete", { recovered });
+              recovered = 0;
+              reconcileAt = Date.now() + reconcileInterval;
+            }
+          }
+        } catch (error) {
+          reconcileAt = Date.now() + 5 * 60_000;
+          console.warn("[shifts] Historical replay paused", { replayCursor, code: failureCode(error) });
+        }
+      }
+    } catch (error) {
+      offlineSince ??= started;
       console.warn(
         "[shifts] Clock synchronization failed. Retaining the last committed cursor.",
+        { code: failureCode(error) },
       );
     }
-    setTimeout(run, delay).unref();
+    setTimeout(run, Math.max(1000, delay - (Date.now() - started))).unref();
   };
   void run();
 }

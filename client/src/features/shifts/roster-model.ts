@@ -31,7 +31,7 @@ export function weekProgress(week?: ShiftWeekView) {
     return null;
   const percent = (100 * credited) / week.targetMinutes;
   const pending = op
-    ? op.partial || op.reviewDays > 0
+    ? op.partial || op.provisional || op.reviewDays > 0
     : week.status === "partial";
   return {
     percent: Math.min(percent, 100),
@@ -126,7 +126,7 @@ export function facts(day: ShiftDayView, sources: Sources, now: number) {
   const real = (value?: string | null) => !!value && Date.parse(value) <= now;
   const checkedIn =
     observed && day.periods.some((p) => real(p.attendance.checkInUtc));
-  // Any linked punch on an approved workday counts once for the roster.
+  // Any linked punch on a scheduled workday counts once for the roster.
   // It is not an entry time or evidence that the worker is still on site.
   const punched =
     observed &&

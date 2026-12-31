@@ -105,9 +105,10 @@ export interface ShiftDayView {
   recordedDayStates?: { id: number; status: "absent" | "excused" }[];
 }
 
+/** Roster display only. Planned shifts do not become approved attendance. */
 export function isOperationalPeriod(period: ShiftPeriodView): boolean {
   return (
-    (period.status === "confirmed" || period.status === "completed") &&
+    (period.status === "confirmed" || period.status === "completed" || period.status === "planned") &&
     !period.attendance.excluded &&
     !period.attendance.isTakeoverBackup
   );
@@ -121,6 +122,8 @@ export function hasOperationalPunch(day: ShiftDayView, now: number): boolean {
 
 /** Schedule progress only. These hours are never attendance or overtime evidence. */
 export interface ShiftOperationalBalance {
+  /** At least one counted shift is awaiting schedule approval. */
+  provisional?: boolean;
   attendedDays: number;
   scheduledDays: number;
   creditedMinutes: number;

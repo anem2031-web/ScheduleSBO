@@ -309,7 +309,8 @@ describe("supervisor attendance flags", () => {
     ] as const)
       expect(facts({ ...d, kind }, sources, now).present).toBe(false);
     const draft = { ...d, periods: [{ ...p, status: "planned" }] };
-    expect(facts(draft, sources, now).present).toBe(false);
+    expect(facts(draft, sources, now).present).toBe(true);
+    expect(facts({ ...draft, movements: [] }, sources, now).present).toBe(false);
   });
 
   it("estimates late arrival for open attendance only and respects a settled zero", () => {

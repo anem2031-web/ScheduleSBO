@@ -7,7 +7,7 @@ import {
   workerBiometricLinks,
   workers,
 } from "../../../drizzle/schema";
-import { syncShiftPunches, cachedShiftPunches } from "./shift-punch-cache";
+import { syncShiftPunches, cachedShiftPunches, reconcileShiftPunches } from "./shift-punch-cache";
 
 let fx: Awaited<ReturnType<typeof fixtureDb>>;
 vi.mock("../../shared/db", () => ({ getDb: async () => fx.db }));
@@ -110,6 +110,35 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
       ]);
       expect(await position()).toBe("6");
     });
+    it("can replay from zero to fill historical gaps without copying existing events twice", async () => {
+      const before = await fx.db.select().from(shiftPunchSync);
+      await fx.db.update(shiftPunchSync).set({
+        cursor: "0", complete: false, revision: before[0].revision + 1,
+      }).where(eq(shiftPunchSync.streamId, streamId));
+      expect((await read(4600)).state).toBe("partial");
+      respond([punch("a"), punch("9", "1", "2031-01-06T09:00:00Z")], "6");
+      await syncShiftPunches();
+      expect(String(fetchSource.mock.calls.at(-1)![0])).toContain("after_id=0");
+      expect(await position()).toBe("6");
+      expect((await read(4600)).state).toBe("ready");
+      expect((await read(4600)).items).toHaveLength(3);
+      expect((await cachedShiftPunches([4600], "2031-01-06", "2031-01-06")).items).toHaveLength(2);
+    });
+    it("recovers late visibility behind the cursor without advancing live state", async () => {
+      const before = await fx.db.select().from(shiftPunchSync);
+      const missing = punch("7", "2", date + "T09:00:00Z");
+      for (const inserted of [1, 0]) {
+        respond([punch("b", "2"), missing], "5");
+        expect(await reconcileShiftPunches("0")).toEqual({
+          hasMore: false, nextCursor: "5", inserted,
+        });
+        expect(await fx.db.select().from(shiftPunchSync)).toEqual(before);
+        expect((await read(4601)).items).toHaveLength(2);
+      }
+      respond([punch("b", "2", date + "T10:00:00Z")], "5");
+      await expect(reconcileShiftPunches("0")).rejects.toThrow("Source event changed");
+      expect(await fx.db.select().from(shiftPunchSync)).toEqual(before);
+    });
     it("rolls back conflicting batches and marks old evidence provisional on outage", async () => {
       respond([punch("a", "1", date + "T09:00:00Z")], "7");
       await expect(syncShiftPunches()).rejects.toThrow("Source event changed");
@@ -141,7 +170,7 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
       await syncShiftPunches();
       expect(String(fetchSource.mock.calls.at(-1)![0])).toContain("after_id=0");
       expect((await read(4602)).items).toHaveLength(0);
-      expect((await read(4601)).items).toHaveLength(1);
+      expect((await read(4601)).items).toHaveLength(2);
     });
   },
 );
