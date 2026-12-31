@@ -29,7 +29,7 @@ const precise = (utc: string) =>
   );
 const interval = 15_000;
 const maxAge = 45_000;
-const reconcileInterval = 6 * 60 * 60_000;
+const reconcileInterval = 60 * 60_000;
 
 // Avoid logging raw driver errors, source payloads, identities or credentials.
 function failureCode(error: unknown) {
@@ -272,7 +272,7 @@ export function startShiftPunchSync() {
     try {
       const live = await syncBatch();
       if (live && offlineSince !== undefined) {
-        // Check history after a prolonged outage without waiting six hours.
+        // Check history after a prolonged outage without waiting for the next hourly scan.
         if (Date.now() - offlineSince >= maxAge) reconcileAt = Date.now();
         offlineSince = undefined;
       }
