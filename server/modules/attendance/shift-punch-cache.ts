@@ -3,12 +3,17 @@ import { and, eq, gte, inArray, lt } from "drizzle-orm";
 import {
   shiftPunchCache as events,
   shiftPunchSync as sync,
+  systemSettings,
 } from "../../../drizzle/schema";
 import { operationalDayBounds } from "../../../shared/operational-day";
 import { getDb } from "../../shared/db";
 import { listBiometricWorkerLinks } from "./attendance.repository";
 import { BiometricSourceReaderError, readBiometricSourcePage } from "./biometric-source-reader";
 import type { ShiftsBiometricEvidence } from "./attendance.read-model";
+import {
+  advanceReplay, indexReplayPage, initialReplayState, nextReplayAt, planReplay,
+  replayStart, type ReplayState, type PunchReplay,
+} from "./shift-punch-replay";
 
 type Link = Awaited<ReturnType<typeof listBiometricWorkerLinks>>[number];
 const binding = (link: Link) =>
@@ -29,7 +34,6 @@ const precise = (utc: string) =>
   );
 const interval = 15_000;
 const maxAge = 45_000;
-const reconcileInterval = 60 * 60_000;
 
 // Avoid logging raw driver errors, source payloads, identities or credentials.
 function failureCode(error: unknown) {
@@ -57,7 +61,7 @@ export async function reconcileShiftPunches(afterId: string) {
   return syncBatch(afterId);
 }
 
-async function syncBatch(replayAfter?: string) {
+async function syncBatch(replayAfter?: string, scheduled?: { job: PunchReplay; state: ReplayState }) {
   const replay = replayAfter !== undefined;
   const streamId = process.env.BIOMETRIC_SOURCE_STREAM_ID?.toLowerCase();
   if (!streamId || !process.env.BIOMETRIC_SOURCE_API_TOKEN) return;
@@ -84,6 +88,7 @@ async function syncBatch(replayAfter?: string) {
   if (replay && (restart || !previous?.complete)) return;
   const matched = new Map<string, string>();
   const afterId = replayAfter ?? (restart ? "0" : (previous?.cursor ?? "0"));
+  const from = scheduled && replayStart(scheduled.job.scope, scheduled.job.started);
   let scanned = 0;
   const page = await readBiometricSourcePage(
     { afterId },
@@ -93,12 +98,19 @@ async function syncBatch(replayAfter?: string) {
       maxScanPages: replay ? 4 : 12,
       timeoutMs: 8_000,
       onMatch: (id, identity) => matched.set(id, identity),
-      onPageSize: count => { scanned += count; },
+      onPage: (count, cursor, latest) => {
+        scanned += count;
+        if (scheduled) indexReplayPage(scheduled.state, scheduled.job.started, cursor, latest);
+      },
     },
   );
   if (!page.configured) return;
   const batch = new Map<string, typeof events.$inferInsert>();
   for (const item of page.items) {
+    if (from !== undefined && scheduled) {
+      const time = Date.parse(item.eventTimeUtc);
+      if (time < from || time > scheduled.job.started) continue;
+    }
     const link = bindings.get(matched.get(item.id) ?? "");
     if (!link || batch.has(item.id)) throw new Error("Ambiguous source event");
     batch.set(item.id, {
@@ -167,7 +179,7 @@ async function syncBatch(replayAfter?: string) {
   if (inserted === undefined) return;
   if (replay || afterId !== page.nextCursor) {
     console.info("[shifts] Clock batch", {
-      mode: replay ? "replay" : "live", afterId, nextCursor: page.nextCursor,
+      mode: scheduled?.job.scope ?? (replay ? "replay" : "live"), afterId, nextCursor: page.nextCursor,
       scanned, matched: page.items.length, inserted, complete: !page.hasMore,
     });
   }
@@ -255,6 +267,38 @@ export async function cachedShiftPunches(
   };
 }
 
+// Persist progress only after the punch transaction commits. A crash between
+// the two writes repeats a deduplicated slice instead of skipping movements.
+export async function runScheduledReplay(now: number, recoveredConnection = false) {
+  const stream = process.env.BIOMETRIC_SOURCE_STREAM_ID?.toLowerCase();
+  if (!stream || !process.env.BIOMETRIC_SOURCE_API_TOKEN) return 0;
+  const db = await getDb();
+  if (!db) return 0;
+  const settingKey = "wardia.shifts.replay." + stream;
+  const [saved] = await db.select({ value: systemSettings.settingValue })
+    .from(systemSettings).where(eq(systemSettings.settingKey, settingKey));
+  const state: ReplayState = saved ? JSON.parse(saved.value) : initialReplayState(now);
+  const job = planReplay(state, now, recoveredConnection);
+  if (!job) return nextReplayAt(state);
+  const page = await syncBatch(job.cursor, { job, state });
+  if (!page) return 0;
+  const recovered = advanceReplay(state, job, page, Date.now());
+  const settingValue = JSON.stringify(state);
+  if (saved) {
+    const [result] = await db.update(systemSettings).set({ settingValue }).where(and(
+      eq(systemSettings.settingKey, settingKey), eq(systemSettings.settingValue, saved.value),
+    ));
+    if (!result.affectedRows) return 0;
+  } else {
+    await db.insert(systemSettings).values({ settingKey, settingValue, dataType: "json" })
+      .onDuplicateKeyUpdate({ set: { settingKey } });
+  }
+  if (recovered !== undefined) {
+    console.info("[shifts] Historical replay complete", { scope: job.scope, recovered });
+  }
+  return nextReplayAt(state);
+}
+
 export function startShiftPunchSync() {
   if (
     !process.env.BIOMETRIC_SOURCE_STREAM_ID ||
@@ -263,8 +307,7 @@ export function startShiftPunchSync() {
   )
     return;
   let reconcileAt = Date.now() + interval;
-  let replayCursor = "0";
-  let recovered = 0;
+  let recoveredConnection = false;
   let offlineSince: number | undefined;
   const run = async () => {
     const started = Date.now();
@@ -272,26 +315,20 @@ export function startShiftPunchSync() {
     try {
       const live = await syncBatch();
       if (live && offlineSince !== undefined) {
-        // Check history after a prolonged outage without waiting for the next hourly scan.
-        if (Date.now() - offlineSince >= maxAge) reconcileAt = Date.now();
+        if (Date.now() - offlineSince >= maxAge) {
+          recoveredConnection = true;
+          reconcileAt = Date.now();
+        }
         offlineSince = undefined;
       }
       if (live?.hasMore) delay = 1000;
       else if (live && Date.now() >= reconcileAt) {
         try {
-          const page = await reconcileShiftPunches(replayCursor);
-          if (page) {
-            recovered += page.inserted;
-            replayCursor = page.hasMore ? page.nextCursor : "0";
-            if (!page.hasMore) {
-              console.info("[shifts] Historical replay complete", { recovered });
-              recovered = 0;
-              reconcileAt = Date.now() + reconcileInterval;
-            }
-          }
+          reconcileAt = await runScheduledReplay(Date.now(), recoveredConnection);
+          if (reconcileAt) recoveredConnection = false;
         } catch (error) {
           reconcileAt = Date.now() + 5 * 60_000;
-          console.warn("[shifts] Historical replay paused", { replayCursor, code: failureCode(error) });
+          console.warn("[shifts] Historical replay paused", { code: failureCode(error) });
         }
       }
     } catch (error) {

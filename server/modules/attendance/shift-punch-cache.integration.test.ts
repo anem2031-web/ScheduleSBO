@@ -7,7 +7,7 @@ import {
   workerBiometricLinks,
   workers,
 } from "../../../drizzle/schema";
-import { syncShiftPunches, cachedShiftPunches, reconcileShiftPunches } from "./shift-punch-cache";
+import { syncShiftPunches, cachedShiftPunches, reconcileShiftPunches, runScheduledReplay } from "./shift-punch-cache";
 
 let fx: Awaited<ReturnType<typeof fixtureDb>>;
 vi.mock("../../shared/db", () => ({ getDb: async () => fx.db }));
@@ -33,14 +33,14 @@ const punch = (hex: string, pin = "1", time = date + "T07:00:00Z") => ({
   rawState: "0",
   eventTimeUtc: time,
 });
-const respond = (items: ReturnType<typeof punch>[], nextCursor: string) =>
+const respond = (items: ReturnType<typeof punch>[], nextCursor: string, hasMore = false) =>
   fetchSource.mockResolvedValueOnce(
     Response.json({
       schemaVersion: 1,
       streamId,
       nextCursor,
       items,
-      hasMore: false,
+      hasMore,
     }),
   );
 const read = (id: number) => cachedShiftPunches([id], date, date);
@@ -171,6 +171,55 @@ describe.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
       expect(String(fetchSource.mock.calls.at(-1)![0])).toContain("after_id=0");
       expect((await read(4602)).items).toHaveLength(0);
       expect((await read(4601)).items).toHaveLength(2);
+    });
+    it("limits repairs by punch time, reuses indexed pages and leaves the live cursor alone", async () => {
+      const before = await fx.db.select().from(shiftPunchSync);
+      const now = Date.parse("2031-01-15T00:00:00Z"); // 03:00 in Riyadh
+      const hour = 3600_000;
+      const row = (id: string, age: number) => punch(id, "2", new Date(now - age).toISOString());
+      const old = row("0", 192 * hour);
+      const daily = row("1", 191 * hour);
+      const border = row("2", 48 * hour);
+      const outside = row("3", 48 * hour + 1);
+      const recent = row("4", hour);
+      const saved = async () => (await fx.db.select().from(shiftPunchCache))
+        .map(event => event.eventId[0]).filter(id => "012345".includes(id)).sort();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      try {
+        respond([old], "1", true);
+        respond([daily], "2", true);
+        respond([border, outside], "4", true);
+        respond([recent], "5");
+        expect(await runScheduledReplay(now)).toBe(now + hour);
+        expect(await saved()).toEqual(["2", "4"]);
+        expect(fetchSource.mock.calls.at(-1)?.[0].toString()).toContain("after_id=4");
+        clock.mockReturnValue(now + hour);
+        // Read one boundary hour of overlap, but repair only the last eight days.
+        respond([old], "1", true);
+        respond([daily], "2", true);
+        respond([border, outside], "4", true);
+        respond([recent], "5");
+        await runScheduledReplay(now + hour);
+        expect(String(fetchSource.mock.calls.at(-4)![0])).toContain("after_id=0");
+        expect(await saved()).toEqual(["1", "2", "3", "4"]);
+        const calls = fetchSource.mock.calls.length;
+        await runScheduledReplay(now + hour);
+        expect(fetchSource).toHaveBeenCalledTimes(calls);
+        clock.mockReturnValue(now + 2 * hour);
+        respond([recent, row("5", 2 * hour)], "6");
+        await runScheduledReplay(now + 2 * hour);
+        expect(String(fetchSource.mock.calls.at(-1)![0])).toContain("after_id=4");
+        expect(await saved()).toEqual(["1", "2", "3", "4", "5"]);
+        const first = Date.parse("2031-02-01T01:00:00Z");
+        clock.mockReturnValue(first);
+        respond([old, daily, border, outside, recent], "6");
+        await runScheduledReplay(first);
+        expect(String(fetchSource.mock.calls.at(-1)![0])).toContain("after_id=0");
+        expect(await saved()).toEqual(["0", "1", "2", "3", "4", "5"]);
+        expect(await fx.db.select().from(shiftPunchSync)).toEqual(before);
+      } finally {
+        clock.mockRestore();
+      }
     });
   },
 );

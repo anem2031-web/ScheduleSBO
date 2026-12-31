@@ -306,7 +306,7 @@ export async function readBiometricSourcePage(
   input: z.infer<typeof biometricSourcePageInput>,
   options: BiometricSourceOptions & { resolveLinks: (streamId: string) => Promise<BiometricWorkerLink[]>; maxScanPages?: number; collectPages?: boolean;
     onMatch?: (eventId: string, identityId: string) => void;
-    onPageSize?: (count: number) => void },
+    onPage?: (count: number, afterId: string, latestUtcMs: number) => void },
 ): Promise<BiometricSourcePage> {
   const parsed = biometricSourcePageInput.safeParse(input);
   if (!parsed.success) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
@@ -329,7 +329,10 @@ export async function readBiometricSourcePage(
       if (!punchResult.success) throw new BiometricSourceReaderError("SOURCE_RESPONSE_INVALID");
       const page = punchResult.data;
       assertPage(page, streamId, nextCursor);
-      options.onPageSize?.(page.items.length);
+      if (options.onPage) {
+        const latest = page.items.reduce((max, item) => Math.max(max, Date.parse(item.eventTimeUtc)), -Infinity);
+        options.onPage(page.items.length, nextCursor, latest);
+      }
       const seen = new Set<string>();
       for (const punch of page.items) {
         if (seen.has(punch.sourceEventId) || eventTypes.indexOf(punch.eventType) !== Number(punch.rawState)) {
