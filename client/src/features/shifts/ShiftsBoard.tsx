@@ -487,7 +487,8 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
     target && worker
       ? () => enter({ kind: "plan", workerId: worker.id, ...target })
       : undefined;
-  const planNext = () => enter({ kind: "plan", date: next });
+  const planningWeek = weekStart > next ? weekStart : next;
+  const planNext = () => enter({ kind: "plan", date: planningWeek });
   const saturday = addCalendarDays(today, 1) === next;
   const weeklyTitle = t("الجدول الأسبوعي", "Weekly schedule", "ہفتہ وار شیڈول");
   const timeLabel = t("آخر تحديث", "Updated", "تازہ کاری");
@@ -596,7 +597,7 @@ export function ShiftsBoard({ access: baseAccess }: { access: ShiftAccess }) {
             {supervisor && !reports && edit && (
               <button className="sv-btn sv-next" onClick={planNext}>
                 <CalendarPlus size={16} />
-                {t(
+                {planningWeek > next ? t("إعداد الأسبوع المعروض", "Plan displayed week", "منتخب ہفتے کا شیڈول") : t(
                   "إعداد الأسبوع القادم",
                   "Plan next week",
                   "اگلے ہفتے کا شیڈول",

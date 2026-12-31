@@ -7,7 +7,7 @@ import { fixtureDb, seed } from "../../shared/isolated-qa";
 import { getWeeklyBoardPage } from "./weekly-board-page.service";
 import { planBulk } from "../../../client/src/features/shifts/bulk-shift-model";
 import { shiftDaySnapshot } from "../../../shared/shift-day-snapshot";
-import { saveWeeklyCells } from "./weekly-board.service";
+import { saveWeeklyCells, swapWeeklyRest } from "./weekly-board.service";
 
 let db: Awaited<ReturnType<typeof fixtureDb>>["db"];
 vi.mock("../../shared/db", () => ({ getDb: async () => db }));
@@ -416,6 +416,43 @@ it.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
       const next = await active();
       expect(next.find(r => r.id === sunday[0].id)).toMatchObject({status:"planned",endTime:"17:45:00"});
       expect(next.filter(r => r.id !== sunday[0].id)).toEqual(before.filter(r => r.id !== sunday[0].id));
+
+      // Weeks beyond next Sunday may mix planned and confirmed assignments.
+      vi.setSystemTime(new Date("2032-03-12T10:00:00Z"));
+      const workerId = people[1];
+      const forWorker = async () => (await active()).filter(r => r.workerId === workerId);
+      await db.update(s.shiftAssignments).set({status:"confirmed"})
+        .where(inArray(s.shiftAssignments.id, (await forWorker()).map(r => r.id)));
+      const [source, monday, tuesday, wednesday] = await forWorker();
+      expect([monday.status, tuesday.status, wednesday.status]).toEqual(["confirmed","confirmed","confirmed"]);
+      const copy = {
+        weekStart: week, quickEdit: true, reason: "نسخ الفترة بالسحب",
+        quickSource: { workDate: week, period: shiftDaySnapshot([source])[0] },
+        changes: [monday, tuesday].map((target, i) => ({
+          workerId, workDate: dates[i+1], targetPeriodId: target.id,
+          expectedPeriods: shiftDaySnapshot([target]),
+          intervals: [{startTime: source.startTime.slice(0,5), endTime: source.endTime.slice(0,5),
+            breakMinutes: source.breakMinutes, costCenterId:id, locationId:id, departmentId:id,
+            jobTitleId: source.jobTitleId}],
+        })),
+      };
+      await expect(saveWeeklyCells(actor,copy)).resolves.toMatchObject({savedCells:2,directEdit:false});
+      const filled = await forWorker();
+      expect(filled[0]).toEqual(source);
+      expect(filled.slice(1,3)).toMatchObject([1,2].map(()=>({status:"planned",endTime:source.endTime})));
+      await expect(saveWeeklyCells(actor,copy)).rejects.toMatchObject({code:"CONFLICT"});
+      await db.update(s.schedulePeriods).set({status:"published"}).where(period);
+      const restDate = "2032-04-10";
+      await expect(swapWeeklyRest(actor,{
+        workerId, workDate:dates[3], restDate, periods:shiftDaySnapshot([wednesday]),
+      })).resolves.toMatchObject({savedCells:2,pendingReview:false});
+      expect(await db.select().from(s.schedulePeriods).where(period)).toMatchObject([{status:"draft"}]);
+      const swapped = await forWorker();
+      expect(swapped).toHaveLength(4);
+      expect(swapped.some(r=>r.workDate.toISOString().startsWith(dates[3]))).toBe(false);
+      expect(swapped.find(r=>r.workDate.toISOString().startsWith(restDate))).toMatchObject({
+        status:"planned", startTime:wednesday.startTime, endTime:wednesday.endTime, supervisorId:id,
+      });
     } finally {
       vi.useRealTimers();
       vi.unstubAllEnvs();

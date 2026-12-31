@@ -194,7 +194,6 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
   measureRow,
   destinations,
   actorRole,
-  draftWeek,
   initialWeek,
   temporaryPunchEdit,
   today,
@@ -214,7 +213,6 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
   measureRow: (workerId: number, node: HTMLTableRowElement | null) => void;
   destinations: DestinationCatalog;
   actorRole?: string;
-  draftWeek: boolean;
   initialWeek: boolean;
   temporaryPunchEdit?: boolean;
   today: string;
@@ -285,7 +283,6 @@ export const WeeklyRosterRow = memo(function WeeklyRosterRow({
                 workDate: date,
                 today,
                 existing: cells.get(date)!.hasSavedMine,
-                draft: draftWeek && !cells.get(date)!.hasApprovedMine,
                 initialWeek: initialWeek && !cells.get(date)!.rest && !cells.get(date)!.others.length,
                 temporaryPunchEdit,
                 reason: "تصحيح إداري",

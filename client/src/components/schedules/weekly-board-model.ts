@@ -38,7 +38,6 @@ export type RosterCellModel = {
   editPolicyActive: boolean;
   allowRestWork: boolean;
   hasSavedMine: boolean;
-  hasApprovedMine: boolean;
   backupMineIndexes: number[];
   backupOtherIds: number[];
 };
@@ -296,7 +295,6 @@ function calculateCell(
     editPolicyActive,
     allowRestWork,
     hasSavedMine: original.some((item) => item.supervisorId === ownerId),
-    hasApprovedMine: original.some(item => item.supervisorId === ownerId && item.status !== "planned"),
     backupMineIndexes,
     backupOtherIds,
     planned: source.independent ? 0 : (draft ? currentMine : savedMine) + savedOthers,

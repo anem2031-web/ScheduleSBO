@@ -825,7 +825,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
         { ...quick, changes: [{ ...target(other), targetPeriodId: null }] }))
         .rejects.toMatchObject({ code: "FORBIDDEN" });
     });
-    it("does not bypass current-week supervisor limits or edit an existing future-day cell by appending", async () => {
+    it("keeps current-week limits and rejects appending an overlapping future shift", async () => {
       const changes = [add("2026-12-03"), add("2026-12-04")];
       prepare(changes);
       await expect(saveWeeklyCells(owner, { ...quick, changes })).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -833,7 +833,28 @@ describe("effective policy enforcement in actual weekly saves", () => {
       prepare([target(future)], [future], [], future.workDate);
       await expect(saveWeeklyCells(owner, {
         ...quick, weekStart: future.workDate, changes: [{ ...target(future), targetPeriodId: null }],
-      })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      })).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("تداخل") });
+    });
+    it.each(["draft", "published", "locked"] as const)("checks a multi-day future fill against the %s week under lock", async status => {
+      const weekStart = "2026-12-20";
+      const original = {...previous(weekStart), endTime:"10:00"};
+      const first = previous("2026-12-21",12,10);
+      const second = {...previous("2026-12-22",12,11), status:"planned"};
+      const changes = [target(first),target(second)];
+      const fixture = prepare(changes,[original,first,second],[],weekStart,settings,undefined,undefined,status);
+      const saved = writes(fixture.tx);
+      const result = saveWeeklyCells(owner, {
+        ...quick,weekStart,changes,reason:"نسخ الفترة بالسحب",
+        quickSource:{workDate:weekStart,period:shiftDaySnapshot([original])[0]},
+      });
+      if (status === "locked") {
+        await expect(result).rejects.toMatchObject({code:"PRECONDITION_FAILED"});
+        expect(saved).toHaveLength(0);
+        return;
+      }
+      await expect(result).resolves.toMatchObject({savedCells:2,directEdit:false});
+      expect(saved.filter(w=>w.table==="shift_assignments" && w.values.status==="planned")).toHaveLength(2);
+      expect(saved.some(w=>w.table==="schedule_periods" && w.values.status==="draft")).toBe(status==="published");
     });
     it("requires explicit agreement for the specific rest date and always respects approved leave", async () => {
       const changes = [add("2026-12-04")];
@@ -1210,7 +1231,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(fixture.tx.insert).not.toHaveBeenCalled();
   });
-  it("rejects changing a confirmed assignment even when other work in the future week is still draft", async () => {
+  it("rejects a blind overwrite of a confirmed future assignment without the original snapshot", async () => {
     const target = cell("2026-12-06"),
       fixture = prepare(
         [target],
@@ -1233,7 +1254,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
         { id: 12, role: "supervisor" },
         { weekStart: "2026-12-06", changes: [target] },
       ),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(fixture.tx.update).not.toHaveBeenCalled();
   });
   it("requires one selected date per supervisor save in the current week", async () => {
@@ -1280,9 +1301,14 @@ describe("effective policy enforcement in actual weekly saves", () => {
     expect(() => swapWeeklyRest(actor, swap)).toThrow(/إشراف/);
     expect(() => swapWeeklyRest(actor, {...swap,workDate:"2026-12-06"})).toThrow(/الأسبوع/);
   });
-  it.each([false, true])("relocates the workday in the calendar transaction and rejects stale work (stale %s)", async stale => {
+  it.each([
+    {status:"draft",assignment:"planned",stale:false},
+    {status:"draft",assignment:"confirmed",stale:false},
+    {status:"published",assignment:"confirmed",stale:false},
+    {status:"published",assignment:"confirmed",stale:true},
+  ] as const)("swaps $assignment work in a future $status week (stale $stale)", async ({status,assignment,stale}) => {
     const workDate = "2026-12-07", restDate = "2026-12-12";
-    const prior = { id: 91, periodId: 30, workerId: 7, workDate, status: "planned",
+    const prior = { id: 91, periodId: 30, workerId: 7, workDate, status: assignment,
       supervisorId: 12, ...cell().intervals[0], breakMinutes: 0, costCenterId: 1,
       locationId: 11, departmentId: 1, jobTitleId: 21 };
     const swap = {workerId:7, workDate, restDate, periods:shiftDaySnapshot([prior])};
@@ -1290,7 +1316,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
       {entry:{id:12,workerId:7,date:restDate},code:"WORKDAY_OVERRIDE"},
       {entry:{id:13,workerId:7,date:workDate},code:"REST"},
     ];
-    const fixture = prepare([cell(restDate)], [stale ? {...prior, endTime:"11:00"} : prior], calendar, "2026-12-06");
+    const fixture = prepare([cell(restDate)], [stale ? {...prior, endTime:"11:00"} : prior], calendar, "2026-12-06",settings,undefined,undefined,status);
     const saved = writes(fixture.tx);
     const submit = swapWeeklyRest(owner, swap);
     if (stale) {
@@ -1299,6 +1325,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
       expect(saved).toHaveLength(0);
     } else {
       await expect(submit).resolves.toMatchObject({savedCells:2});
+      expect(saved.some(w=>w.table==="schedule_periods" && w.values.status==="draft")).toBe(status==="published");
       expect(saved.filter(w => w.table === "shift_assignments").map(w => w.values)).toMatchObject([
         {status:"cancelled"}, {status:"planned", workDate:new Date(restDate), startTime:"06:00", endTime:"10:00",
           breakMinutes:0, supervisorId:12, locationId:11, departmentId:1, jobTitleId:21},
@@ -1530,7 +1557,12 @@ describe("effective policy enforcement in actual weekly saves", () => {
     expect(audit.reason).toBe("تصحيح وقت البداية بعد التحقق");
     expect(target.intervals[0].endTime).toBe("10:00");
   });
-  it.each(["draft","published"])("uses in-app notifications and limits shared-worker WhatsApp to published changes (%s)", async (status) => {
+  it.each([
+    {status:"draft",future:false},
+    {status:"published",future:false},
+    {status:"published",future:true},
+  ])("keeps shared-worker WhatsApp out of future drafts ($status, future=$future)", async ({status,future}) => {
+    if (future) vi.setSystemTime(new Date("2026-11-09T12:00:00Z"));
     const target = cell(),
       fixture = transactionFixture([
         [worker],
@@ -1571,7 +1603,7 @@ describe("effective policy enforcement in actual weekly saves", () => {
     expect(
       saved.find((write) => write.table === "notifications")!.values[0].userId,
     ).toBe(99);
-    if (status === "draft") {
+    if (status === "draft" || future) {
       expect(mocks.queue).not.toHaveBeenCalledWith(expect.objectContaining({action:"notify_supervisor"}), fixture.tx);
       return;
     }

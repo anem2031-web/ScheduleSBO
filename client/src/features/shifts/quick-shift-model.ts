@@ -101,7 +101,6 @@ export function quickTimeAllowed(
 }
 
 type QuickPlanInput = {
-  draftWeek?: boolean;
   session: QuickSession;
   person: BoardWorker;
   assignments: BoardAssignment[];
@@ -203,9 +202,7 @@ export function quickPlan(input: QuickPlanInput) {
     if ((!retro && (work.movementCount || target.movementCount || work.periods.some(p => guardedPeriod(p)))) ||
         work.periods.some(p => !canCopyFrom(access, p)) || workPeriods.some(p => p.takeoverBackup))
       throw new Error(unavailable);
-    if (!access.update || !access.copyCreate || workPeriods.some(p => p.supervisorId !== ownerId) ||
-        (dates[0] > sundayOf(today) && (!input.draftWeek ||
-          (access.supervisor && workPeriods.some(p => p.status !== "planned")))))
+    if (!access.update || !access.copyCreate || workPeriods.some(p => p.supervisorId !== ownerId))
       throw new Error(unavailable);
     swap = { workerId: worker.id, restDate: target.date, workDate: work.date, periods: shiftDaySnapshot(workPeriods) };
   }
@@ -276,8 +273,6 @@ export function quickPlan(input: QuickPlanInput) {
         workDate: date,
         today,
         existing: cell.hasSavedMine,
-        draft: input.draftWeek && !cell.hasApprovedMine,
-        selectedConfirmedPeriod: editing && prior?.status === "confirmed",
         temporaryPunchEdit: access.temporaryPunchEdit,
         reason: "preview",
       })

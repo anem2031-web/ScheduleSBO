@@ -95,7 +95,6 @@ export function ShiftQuickEdit({
           session,
           person,
           assignments: data.assignments,
-          draftWeek: data.periods.some(p => p.status === "draft"),
           dates,
           selected,
           times,
@@ -290,6 +289,13 @@ export function ShiftQuickEdit({
             .join(language === "en" ? ", " : "، ")
         : "";
     const warning = rows?.find((row) => row.warning)?.warning;
+    const draftNotice = weekStart > sundayOf(today) && data?.periods.some(p => p.status === "published")
+      ? t(
+          "سيعود الأسبوع إلى مسودة تتطلب الاعتماد مجددًا.",
+          "This week will return to draft and require approval again.",
+          "یہ ہفتہ دوبارہ مسودہ بن جائے گا اور دوبارہ منظوری درکار ہوگی۔",
+        )
+      : "";
     const question = plan?.swap
       ? t(
           `هل توافق على نقل الراحة إلى ${dateLabel(plan.swap.workDate)} ونقل الدوام كاملًا إلى ${dateLabel(plan.swap.restDate)}؟`,
@@ -311,7 +317,7 @@ export function ShiftQuickEdit({
         <span id="sv-drop-question" aria-live="polite">
           {!plan
             ? t("جارٍ التحقق…", "Checking…", "جانچ جاری ہے…")
-            : [datesText, warning, question].filter(Boolean).join(" · ")}
+            : [datesText, warning, draftNotice, question].filter(Boolean).join(" · ")}
         </span>
         {retro && (
           <label>

@@ -568,13 +568,20 @@ async function persistWeeklyCells(
         fail("تغيّرت الفترة الأصلية بعد معاينتها. حدّث شفتات وأعد النسخ.", "CONFLICT");
     }
     const targets = new Map<string, number | null>();
-    const existingDays = new Map<string, boolean>();
     for (const cell of input.changes) {
       const { targetPeriodId } = cell;
       if (!bulk && !input.quickEdit && targetPeriodId !== undefined &&
           (input.changes.length !== 1 || !cell.expectedPeriods || correction))
         fail("اختر فترة واحدة من يوم العامل المحدد فقط.");
-      if (!cell.expectedPeriods) continue;
+      if (!cell.expectedPeriods) {
+        // Existing confirmed shifts must be compared with the supervisor's
+        // preview before a future week can be returned to draft.
+        if (actor.role === "supervisor" && input.weekStart > sundayOf(editDate) &&
+            all.some(a => a.workerId === cell.workerId && ds(a.workDate) === cell.workDate &&
+              a.supervisorId === ownerId && a.status === "confirmed"))
+          fail("حدّث الجدول وراجع الفترات المعتمدة قبل تعديلها.", "CONFLICT");
+        continue;
+      }
       const current = all.filter(a =>
         a.workerId === cell.workerId && ds(a.workDate) === cell.workDate &&
         activeStatuses.includes(a.status as (typeof activeStatuses)[number]),
@@ -588,7 +595,6 @@ async function persistWeeklyCells(
       const key = `${cell.workerId}:${cell.workDate}`;
       targets.set(key, targetPeriodId);
       const mine = snapshot.filter(p => p.supervisorId === ownerId);
-      if (mine.length) existingDays.set(key, mine.every(p => p.status === "planned"));
       if (targetPeriodId === null) {
         if (!input.quickEdit && (snapshot.length || cell.intervals.length !== 1))
           fail("اليوم لم يعد فارغًا، راجع الجدول قبل الإضافة.", "CONFLICT");
@@ -677,9 +683,7 @@ async function persistWeeklyCells(
           !(override && a.status === "cancelled" && a.supervisorId === ownerId))))
       fail("سبق تسجيل دوام لأحد الأيام أو تغيّر الأسبوع. حدّث الجدول واستخدم مسار التعديل.", "CONFLICT");
     const controlPolicy = await policyAt(today);
-    // Recheck the week status under the period lock before writing.
     const futureWeek = input.weekStart > sundayOf(today);
-    let requiresDraft = !!swap && futureWeek;
     const policyChanges = [] as WeeklyCellChange[];
     for (const cell of input.changes) {
       const policy = await policyAt(cell.workDate);
@@ -692,20 +696,11 @@ async function persistWeeklyCells(
         .sort((a, b) => a.startTime.localeCompare(b.startTime));
       if (policy || controlPolicy) {
         policyChanges.push(cell);
-        const plannedDay = existingDays.get(`${cell.workerId}:${cell.workDate}`);
-        const existing = prior.length > 0 || plannedDay !== undefined;
-        const draft = futureWeek && existing && (plannedDay ?? prior.every(a => a.status === "planned"));
-        if (actor.role === "supervisor" && draft) requiresDraft = true;
         const problem = scheduleEditProblem({
           role: actor.role,
           workDate: cell.workDate,
           today,
-          existing, draft, initialWeek: firstPlan, temporaryPunchEdit: override,
-          // Only an explicit replacement of an owned, locked row qualifies.
-          // Appending, copying, cancelling and swapping rest days keep their own rules.
-          selectedConfirmedPeriod: !source && !swap && !cell.copiedWeek &&
-            cell.intervals.length === 1 && prior.length === 1 &&
-            prior[0].id === cell.targetPeriodId && prior[0].status === "confirmed",
+          existing: prior.length > 0, initialWeek: firstPlan, temporaryPunchEdit: override,
           reason: input.reason,
         });
         if (problem && !retro) fail(problem, "FORBIDDEN");
@@ -743,15 +738,10 @@ async function persistWeeklyCells(
     }
     if (
       actor.role === "supervisor" &&
-      !bulk && !swap && !firstPlan && new Set(policyChanges.map((cell) => cell.workDate)).size > 1
+      !futureWeek && !bulk && !swap && !firstPlan &&
+      new Set(policyChanges.map((cell) => cell.workDate)).size > 1
     ) {
-      const initialFutureWeek =
-        futureWeek && old.every(assignment => assignment.status === "planned");
-      if (!initialFutureWeek)
-        fail(
-          "تعديل المشرف يخص يومًا مختارًا واحدًا في كل عملية حفظ",
-          "FORBIDDEN",
-        );
+      fail("تعديل المشرف يخص يومًا مختارًا واحدًا في كل عملية حفظ", "FORBIDDEN");
     }
     // A linked supervisor may schedule their shared worker into an allowed center,
     // even when the worker's primary employment belongs to another center.
@@ -1105,8 +1095,6 @@ async function persistWeeklyCells(
     if (bulk && (!period || bulk.expectedPublished !== (period.status === "published")))
       fail("تغيّرت حالة نشر الأسبوع. حدّث المعاينة.", "CONFLICT");
     if (correction && !period) fail("لم يعد الجدول متاحًا لاعتماد الطلب","CONFLICT");
-    if (requiresDraft && period?.status !== "draft")
-      fail("لم يعد الأسبوع مسودة قابلة للتعديل. حدّث شفتات.", "CONFLICT");
     if (firstPlan && period && period.status !== "draft")
       fail("سبق اعتماد الأسبوع. استخدم مسار تعديل الجدول المعتمد.", "CONFLICT");
     const directEdit = !!override && period?.status === "published" &&
@@ -1517,9 +1505,9 @@ async function persistWeeklyCells(
         })),
       );
     // Draft preparation only notifies linked supervisors inside Wardia.
-    // Preserve operational notices for changes to an already published week.
+    // A published future week has just returned to draft. Keep its notices in-app.
     for (const cell of input.changes) {
-      if (period.status !== "published" || !policyByDate.get(cell.workDate)) continue;
+      if (futureWeek || period.status !== "published" || !policyByDate.get(cell.workDate)) continue;
       const prior = old.filter(
         (assignment) =>
           assignment.workerId === cell.workerId &&

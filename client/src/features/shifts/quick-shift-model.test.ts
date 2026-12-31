@@ -440,13 +440,20 @@ describe("targeted quick shift preview", () => {
     expect(plan.swap).toBeUndefined();
     expect(plan.changes.map(c => c.workDate)).toEqual([dates[1], dates[2], dates[4], dates[5]]);
   });
-  it("allows replacing a saved planned future shift only in draft", () => {
-    const input = fixture({...assignment(3, 3, "16:00"),status:"planned"});
-    input.today = "2026-12-12";
+  it.each(["planned","confirmed"] as const)("copies onto a %s future shift without replacing the source", status => {
+    const input = fixture({...assignment(3, 3, "16:00"),status});
+    input.today = "2026-11-12";
     input.selected = [dates[3]];
     input.session.request.targetDate = dates[3];
-    expect(quickPlan(input).changes).toHaveLength(0);
-    expect(quickPlan({...input, draftWeek:true}).changes[0].targetPeriodId).toBe(3);
+    expect(quickPlan(input).changes).toMatchObject([{workDate:dates[3],targetPeriodId:3}]);
+  });
+  it("swaps confirmed future work and rest but rejects a day with punches", () => {
+    const input = fixture();
+    input.today = "2026-11-12";
+    input.session.request.targetDate = dates[6];
+    expect(quickPlan(input).swap).toMatchObject({workDate:dates[0],restDate:dates[6]});
+    input.session.worker.days[6].movementCount = 1;
+    expect(() => quickPlan(input)).toThrow(/editing scope/);
   });
   it("previews a 15-minute extension of a confirmed shift next week", () => {
     const input = fixture();
@@ -458,9 +465,9 @@ describe("targeted quick shift preview", () => {
     expect(quickPlan(input).changes).toMatchObject([{
       targetPeriodId:1, intervals:[{startTime:"13:30",endTime:"23:15",breakMinutes:30}],
     }]);
-    expect(quickPlan({...input,today:"2026-12-05"}).changes).toHaveLength(0);
+    expect(quickPlan({...input,today:"2026-12-05"}).changes).toHaveLength(1);
   });
-  it("limits current supervisor saves to one day and protects confirmed future shifts from drag-fill", () => {
+  it("limits current supervisor saves to one day and includes confirmed future shifts in drag-fill", () => {
     const input = fixture(assignment(3, 3, "16:00"));
     input.session.request.mode = "fill";
     input.selected = dates.slice(1, 4);
@@ -468,7 +475,7 @@ describe("targeted quick shift preview", () => {
     expect(quickPlan({ ...input, access: admin }).perDay).toBe(false);
     const future = quickPlan({ ...input, today: "2026-12-12" });
     expect(future.perDay).toBe(false);
-    expect(future.changes.map((c) => c.workDate)).toEqual(dates.slice(1, 3));
-    expect(future.rows.find((r) => r.date === dates[3])?.blocked).toBeTruthy();
+    expect(future.changes.map((c) => c.workDate)).toEqual(dates.slice(1, 4));
+    expect(future.changes[2].targetPeriodId).toBe(3);
   });
 });

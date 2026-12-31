@@ -37,6 +37,7 @@ import { ScheduleError } from "./schedules.service";
 import { assertCostCenterScope } from "../../shared/worker-scope";
 import { getPolicyForDate } from "../policies/policy-storage";
 import { operationalDate } from "../../../shared/operational-day";
+import { sundayOf } from "../../../shared/weekly-schedule";
 import { administrativeRole, scheduleEditProblem } from "../../../shared/policy-scheduling";
 
 async function assertPrimaryWorkerWrite(user: rbac.AuthorizedUser, workerId: number) {
@@ -104,10 +105,9 @@ async function assertAssignmentWrite(
       : String(assignment.workDate);
   if(await getPolicyForDate(operationalDate())||await getPolicyForDate(workDate)){
     if(workDate<operationalDate()&&!administrativeRole(user.role))throw new TRPCError({code:"FORBIDDEN",message:"تعديل الأيام المنتهية للشؤون الإدارية فقط"});
-    if(user.role==="supervisor"){
-      const problem=scheduleEditProblem({role:user.role,workDate,today:operationalDate(),existing:true});
-      if(problem)throw new TRPCError({code:"FORBIDDEN",message:problem});
-    }
+    // Legacy single-assignment writes cannot return the published week to draft.
+    if (user.role === "supervisor" && sundayOf(workDate) > sundayOf(operationalDate()))
+      throw new TRPCError({code:"FORBIDDEN",message:"استخدم شفتات أو الجدول الأسبوعي لتعديل الأسابيع القادمة وحفظها مسودة."});
   }
   await workerScope.assertScheduleWorkerRead(
     user,

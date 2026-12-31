@@ -1,4 +1,4 @@
-import { addCalendarDays, isCalendarDate, sundayOf } from "./weekly-schedule";
+import { isCalendarDate, sundayOf } from "./weekly-schedule";
 import { operationalClockMinutes } from "./operational-day";
 
 export const administrativeRole = (role: string) => role === "admin" || role === "hr_admin";
@@ -11,10 +11,9 @@ export function latestDatedEntries<T>(rows: T[], key: (row:T)=>string, id:(row:T
 
 /** Date restrictions apply to a dated assignment, never to a worker's permanent card. */
 export function scheduleEditProblem(input: {
-  role: string; workDate: string; today: string; existing: boolean; draft?: boolean; reason?: string;
+  role: string; workDate: string; today: string; existing: boolean; reason?: string;
   initialWeek?: boolean;
   temporaryPunchEdit?: boolean;
-  selectedConfirmedPeriod?: boolean;
 }): string | null {
   if (!isCalendarDate(input.workDate) || !isCalendarDate(input.today)) return "تاريخ الدوام غير صحيح";
   if (input.workDate < input.today) {
@@ -24,12 +23,6 @@ export function scheduleEditProblem(input: {
         sundayOf(input.workDate) === sundayOf(input.today)) return null;
     if (!administrativeRole(input.role)) return "تصحيح جدول يوم انتهى متاح للشؤون الإدارية فقط";
     if ((input.reason?.trim().length ?? 0) < 3) return "اكتب سبب تصحيح جدول اليوم المنتهي";
-  }
-  if (input.role === "supervisor" && input.existing && !input.draft) {
-    const currentWeek = sundayOf(input.today);
-    if (sundayOf(input.workDate) > currentWeek &&
-        !(input.selectedConfirmedPeriod && sundayOf(input.workDate) === addCalendarDays(currentWeek, 7)))
-      return "بعد الأسبوع الحالي يمكنك تعديل فترة محددة من فتراتك في الأسبوع القادم فقط";
   }
   return null;
 }
