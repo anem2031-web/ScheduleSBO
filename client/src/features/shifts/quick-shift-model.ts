@@ -277,6 +277,7 @@ export function quickPlan(input: QuickPlanInput) {
         today,
         existing: cell.hasSavedMine,
         draft: input.draftWeek && !cell.hasApprovedMine,
+        selectedConfirmedPeriod: editing && prior?.status === "confirmed",
         temporaryPunchEdit: access.temporaryPunchEdit,
         reason: "preview",
       })

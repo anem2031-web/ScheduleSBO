@@ -460,6 +460,8 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
         today,
         existing: model.get(worker.id)?.cells.get(date)?.hasSavedMine ?? false,
         draft: period?.status === "draft" && !model.get(worker.id)?.cells.get(date)?.hasApprovedMine,
+        selectedConfirmedPeriod: dayEdit?.workerId === worker.id && dayEdit.date === date &&
+          dayEdit.expectedPeriods.some(p => p.id === dayEdit.periodId && p.status === "confirmed"),
         initialWeek: initialWeek && emptyWorkday(worker.id,date),
         temporaryPunchEdit: data?.temporaryPunchEdit,
         reason: "تصحيح إداري",

@@ -2,9 +2,16 @@ import { describe, it, expect } from "vitest";
 import { advanceScheduledStart, policyCalendarRest, scheduleEditProblem } from "../../../shared/policy-scheduling";
 
 describe("dated scheduling policy", () => {
-  it("allows a supervisor to prepare a new week but not alter its existing assignments early", () => {
+  it("allows preparation but protects untargeted replacements next week", () => {
     expect(scheduleEditProblem({role:"supervisor",today:"2026-12-03",workDate:"2026-12-07",existing:false})).toBeNull();
     expect(scheduleEditProblem({role:"supervisor",today:"2026-12-03",workDate:"2026-12-07",existing:true})).toContain("الأسبوع الحالي");
+  });
+  it("allows selected shifts only through the end of next week, including across New Year", () => {
+    const base = {role:"supervisor",today:"2026-12-30",existing:true,selectedConfirmedPeriod:true};
+    expect(scheduleEditProblem({...base,workDate:"2027-01-03"})).toBeNull();
+    expect(scheduleEditProblem({...base,workDate:"2027-01-09"})).toBeNull();
+    expect(scheduleEditProblem({...base,workDate:"2027-01-10"})).not.toBeNull();
+    expect(scheduleEditProblem({...base,workDate:"2026-12-29"})).not.toBeNull();
   });
   it("requires administration and a reason for a historical correction", () => {
     expect(scheduleEditProblem({role:"supervisor",today:"2026-12-03",workDate:"2026-12-02",existing:true})).toContain("الإدارية");

@@ -95,6 +95,7 @@ export function planBulk(
           today,
           existing: true,
           draft: !source.published && p.status === "planned",
+          selectedConfirmedPeriod: p.status === "confirmed",
           temporaryPunchEdit: source.override,
           reason: "تعديل جماعي",
         })

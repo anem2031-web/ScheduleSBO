@@ -701,6 +701,11 @@ async function persistWeeklyCells(
           workDate: cell.workDate,
           today,
           existing, draft, initialWeek: firstPlan, temporaryPunchEdit: override,
+          // Only an explicit replacement of an owned, locked row qualifies.
+          // Appending, copying, cancelling and swapping rest days keep their own rules.
+          selectedConfirmedPeriod: !source && !swap && !cell.copiedWeek &&
+            cell.intervals.length === 1 && prior.length === 1 &&
+            prior[0].id === cell.targetPeriodId && prior[0].status === "confirmed",
           reason: input.reason,
         });
         if (problem && !retro) fail(problem, "FORBIDDEN");

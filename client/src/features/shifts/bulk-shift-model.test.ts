@@ -47,6 +47,11 @@ function source() {
 const preview = (s: BulkSource, period = "") =>
   planBulk(s, [date], { startTime: "14:00" }, { ...scope, period }, date, 2)[0];
 describe("bulk shifts", () => {
+  it("allows targeted edits next week and protects later confirmed weeks", () => {
+    const edit = (today:string) => planBulk(source(), [date], {endTime:"00:15"}, scope, today, 2)[0];
+    expect(edit("2026-12-16")).toMatchObject({skip:null,change:{targetPeriodId:3}});
+    expect(edit("2026-12-12")).toMatchObject({skip:"protected"});
+  });
   it("selects across pages with exclusions, without mutating the previous selection", () => {
     const all = { all: true, ids: new Set<number>() };
     const some = toggleSelected(all, 16);

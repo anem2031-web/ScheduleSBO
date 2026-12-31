@@ -386,6 +386,36 @@ it.skipIf(process.env.WARDIA_LOCAL_QA !== "1")(
       expect(await active()).toEqual(before);
       expect(await actions()).toEqual(queue);
       expect(await balances()).toEqual(totals);
+
+      // A supervisor editing next Sunday's confirmed shift gets a draft,
+      // even when the temporary post-punch override is disabled.
+      vi.setSystemTime(new Date("2032-03-31T10:00:00Z"));
+      vi.stubEnv("SUPERVISOR_PUNCH_EDIT_OVERRIDE", "false");
+      const sunday = before.filter(
+        r => r.workerId === id && r.workDate.toISOString().slice(0, 10) === week,
+      );
+      expect(sunday).toMatchObject([{status:"confirmed", endTime:"17:30:00"}]);
+      const edit = {
+        weekStart: week, quickEdit: true, reason: "تمديد ربع ساعة",
+        changes: [{
+          workerId: id, workDate: week, targetPeriodId: sunday[0].id,
+          expectedPeriods: shiftDaySnapshot(sunday),
+          intervals: [{
+            startTime: "07:00", endTime: "17:45", breakMinutes: 30,
+            costCenterId: id, departmentId: id, locationId: id, jobTitleId: null,
+          }],
+        }],
+      };
+      const period = eq(s.schedulePeriods.id, id);
+      await db.update(s.schedulePeriods).set({status:"locked"}).where(period);
+      await expect(saveWeeklyCells(actor,edit)).rejects.toMatchObject({code:"PRECONDITION_FAILED"});
+      expect(await active()).toEqual(before);
+      await db.update(s.schedulePeriods).set({status:"published"}).where(period);
+      await expect(saveWeeklyCells(actor,edit)).resolves.toMatchObject({savedCells:1,directEdit:false});
+      expect(await db.select().from(s.schedulePeriods).where(period)).toMatchObject([{status:"draft"}]);
+      const next = await active();
+      expect(next.find(r => r.id === sunday[0].id)).toMatchObject({status:"planned",endTime:"17:45:00"});
+      expect(next.filter(r => r.id !== sunday[0].id)).toEqual(before.filter(r => r.id !== sunday[0].id));
     } finally {
       vi.useRealTimers();
       vi.unstubAllEnvs();

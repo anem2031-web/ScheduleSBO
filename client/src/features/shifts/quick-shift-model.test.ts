@@ -448,7 +448,19 @@ describe("targeted quick shift preview", () => {
     expect(quickPlan(input).changes).toHaveLength(0);
     expect(quickPlan({...input, draftWeek:true}).changes[0].targetPeriodId).toBe(3);
   });
-  it("limits current supervisor saves to one day and protects confirmed future shifts", () => {
+  it("previews a 15-minute extension of a confirmed shift next week", () => {
+    const input = fixture();
+    input.today = "2026-12-09";
+    input.session.request.mode = "edit";
+    Object.assign(input.assignments[0], {startTime:"13:30",endTime:"23:00"});
+    Object.assign(input.session.period, {startTime:"13:30",endTime:"23:00"});
+    input.times = {startTime:"13:30",endTime:"23:15"};
+    expect(quickPlan(input).changes).toMatchObject([{
+      targetPeriodId:1, intervals:[{startTime:"13:30",endTime:"23:15",breakMinutes:30}],
+    }]);
+    expect(quickPlan({...input,today:"2026-12-05"}).changes).toHaveLength(0);
+  });
+  it("limits current supervisor saves to one day and protects confirmed future shifts from drag-fill", () => {
     const input = fixture(assignment(3, 3, "16:00"));
     input.session.request.mode = "fill";
     input.selected = dates.slice(1, 4);

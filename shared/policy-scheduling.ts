@@ -14,6 +14,7 @@ export function scheduleEditProblem(input: {
   role: string; workDate: string; today: string; existing: boolean; draft?: boolean; reason?: string;
   initialWeek?: boolean;
   temporaryPunchEdit?: boolean;
+  selectedConfirmedPeriod?: boolean;
 }): string | null {
   if (!isCalendarDate(input.workDate) || !isCalendarDate(input.today)) return "تاريخ الدوام غير صحيح";
   if (input.workDate < input.today) {
@@ -24,9 +25,12 @@ export function scheduleEditProblem(input: {
     if (!administrativeRole(input.role)) return "تصحيح جدول يوم انتهى متاح للشؤون الإدارية فقط";
     if ((input.reason?.trim().length ?? 0) < 3) return "اكتب سبب تصحيح جدول اليوم المنتهي";
   }
-  if (input.role === "supervisor" && input.existing && !input.draft &&
-      (input.workDate < input.today || input.workDate > addCalendarDays(sundayOf(input.today), 6)))
-    return "تعديل المشرف يخص اليوم الحالي أو يومًا قادمًا داخل الأسبوع الحالي فقط";
+  if (input.role === "supervisor" && input.existing && !input.draft) {
+    const currentWeek = sundayOf(input.today);
+    if (sundayOf(input.workDate) > currentWeek &&
+        !(input.selectedConfirmedPeriod && sundayOf(input.workDate) === addCalendarDays(currentWeek, 7)))
+      return "بعد الأسبوع الحالي يمكنك تعديل فترة محددة من فتراتك في الأسبوع القادم فقط";
+  }
   return null;
 }
 
