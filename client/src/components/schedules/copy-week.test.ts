@@ -44,6 +44,70 @@ describe("copy regular days into the new week", () => {
   });
 });
 
+describe("weekly copy modes", () => {
+  const base = { ...input, previousWorker: worker };
+  it("keeps short and extended shifts across midnight only when copying as is", () => {
+    const previous = [shift(0, { endTime: "23:00" }), shift(2, { endTime: "02:00" })];
+    const exact = copyWeekForWorker({ ...base, previous, mode: "as-is" });
+    expect(exact.map(c => c.intervals[0].endTime)).toEqual(["23:00", "02:00"]);
+    const normalized = copyWeekForWorker({ ...base, previous, mode: "card" });
+    expect(normalized.map(c => c.intervals[0].endTime)).toEqual(["00:30", "00:30"]);
+    for (const day of [...exact, ...normalized]) {
+      expect(day.intervals[0].startTime).toBe("15:00");
+      expect(day.copiedDuty).toEqual({ requiredMinutes: 540, includedBreak: 30 });
+    }
+  });
+
+  it.each(["card", "as-is"] as const)("uses new rest, leave and breaks in %s mode", mode => {
+    const destination = {
+      ...worker,
+      calendar: [{ date: dates[4], code: "ANNUAL_LEAVE", label: "Leave" }] as BoardWorker["calendar"],
+      policyBreakSlotsByDate: { [dates[0]]: [], [dates[2]]: [20], [dates[3]]: [30] },
+    };
+    const previousWorker = {
+      ...input.previousWorker,
+      calendar: [{ date: addCalendarDays(dates[5], -7), code: "ANNUAL_LEAVE", label: "Leave" }] as BoardWorker["calendar"],
+    };
+    const copies = copyWeekForWorker({
+      ...input, mode, worker: destination, previousWorker,
+      previous: [shift(0), shift(1, { startTime: "13:00", breakMinutes: 0 }), shift(2),
+        shift(3, { startTime: "07:00" }), shift(4), shift(5), shift(6)],
+      saved: [shift(6, { workDate: dates[6] })],
+    });
+    expect(copies.map(c => c.workDate)).toEqual([dates[0], dates[2], dates[3]]);
+    expect(copies.map(c => c.intervals[0].breakMinutes)).toEqual([0, 20, 30]);
+    expect(copies[2].intervals[0]).toMatchObject({
+      startTime: "13:00", endTime: mode === "as-is" ? "00:30" : "22:30",
+    });
+  });
+
+  it.each(["card", "as-is"] as const)("allocates the new break once across supervisors in %s mode", mode => {
+    const morning = shift(0, { id: 8, startTime: "07:00", endTime: "14:00", supervisorId: 99 });
+    const night = shift(0, { startTime: "17:30", endTime: "00:00", breakMinutes: 0 });
+    const previous = [night, morning];
+    const [am] = copyWeekForWorker({ ...base, previous, mode, ownerId: 99 });
+    expect(am.intervals[0]).toMatchObject({ startTime: "07:00", endTime: "14:00", breakMinutes: 0 });
+    const saved = [{ ...morning, ...am.intervals[0], workDate: dates[0] }];
+    const [pm] = copyWeekForWorker({ ...base, previous, mode, saved });
+    expect(pm.intervals[0]).toMatchObject({
+      startTime: "17:30", endTime: mode === "as-is" ? "00:00" : "20:00", breakMinutes: 30,
+    });
+    expect(morning.breakMinutes).toBe(30);
+    expect(night.breakMinutes).toBe(0);
+  });
+
+  it("reports a conflicting saved shift in as-is mode without dropping valid days", () => {
+    const issues: CopyIssue[] = [];
+    const copies = copyWeekForWorker({
+      ...base, mode: "as-is", previous: [shift(0), shift(2)],
+      saved: [shift(0, { supervisorId: 99, workDate: dates[0], startTime: "07:00", endTime: "16:00" })],
+      onIssue: (_, issue) => issues.push(issue),
+    });
+    expect(issues).toEqual(["overlap"]);
+    expect(copies.map(c => c.workDate)).toEqual([dates[2]]);
+  });
+});
+
 describe("fit copies to the destination card", () => {
   const base = {...input,previousWorker:worker};
   const am=shift(0,{startTime:"07:00",endTime:"14:00",breakMinutes:0,supervisorId:99,id:30});
@@ -128,6 +192,11 @@ describe("copy across all supervisor pages", () => {
     expect(copy.changes["1:2026-12-21"].intervals[0].endTime).toBe("23:00");
     expect(copy.changes["41:2026-12-21"].intervals[0].endTime).toBe("00:00");
     expect(groupWeekChanges(Object.values(copy.changes))).toHaveLength(1);
+  });
+  it("propagates the as-is choice to every page", () => {
+    const copy = prepareWeekCopy({ ...inputs, mode: "as-is" });
+    expect(Object.keys(copy.changes)).toHaveLength(246);
+    expect(Object.values(copy.changes).every(c => c.intervals[0].endTime === "00:00")).toBe(true);
   });
   it("keeps saved hours on any page and reports the saved days", () => {
     const saved = shift(2, { workerId: 16, workDate: dates[2], id: 450, endTime: "02:00" });

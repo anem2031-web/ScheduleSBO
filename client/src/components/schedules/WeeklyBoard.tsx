@@ -46,7 +46,8 @@ import {
   type RosterDraft,
 } from "./weekly-board-model";
 import { useRosterModel } from "./useRosterModel";
-import { groupWeekChanges, prepareWeekCopy, type CopyIssue, type WeekCopy } from "./copy-week";
+import { groupWeekChanges, prepareWeekCopy, type CopyIssue, type WeekCopy, type WeekCopyMode } from "./copy-week";
+import { WeekCopyDialog } from "./WeekCopyDialog";
 import { shiftDaySnapshot } from "@shared/shift-day-snapshot";
 import { WeeklyRosterRow } from "./WeeklyRosterRow";
 import { useVirtualRoster } from "./useVirtualRoster";
@@ -135,6 +136,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
   const [error, setError] = useState("");
   const [correctionReason, setCorrectionReason] = useState("");
   const [copying, setCopying] = useState(false);
+  const [choosingCopy, setChoosingCopy] = useState(false);
   const [copyReport, setCopyReport] = useState<Omit<WeekCopy, "changes">>();
   const [savingWeek, setSavingWeek] = useState(false);
   // Changing sort order must never hide a draft or retarget a bulk selection.
@@ -647,8 +649,10 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
       ),
     );
   };
-  const copyLastWeek = async () => {
-    if (!ownerId || !canCreate) return;
+  const sourceWeek = addCalendarDays(weekStart, -7);
+  const copyLastWeek = async (mode: WeekCopyMode) => {
+    setChoosingCopy(false);
+    if (!ownerId || !canCreate || copying || saving || weekLocked || approve.isPending) return;
     setCopying(true);
     setError("");
     setMessage("");
@@ -656,7 +660,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
     try {
       const [current, previous] = await Promise.all([
         utils.schedules.getWeeklyBoard.fetch({ weekStart }, { staleTime: 0 }),
-        utils.schedules.getWeeklyBoard.fetch({ weekStart: addCalendarDays(weekStart, -7) }, { staleTime: 0 }),
+        utils.schedules.getWeeklyBoard.fetch({ weekStart: sourceWeek }, { staleTime: 0 }),
       ]);
       if (current.periods.some(period => period.status !== "draft")) {
         setError(text("اختر أسبوعًا غير معتمد للنسخ.", "Choose a draft week for copying.", "نقل کرنے کے لیے غیر منظور شدہ ہفتہ منتخب کریں۔"));
@@ -664,6 +668,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
       }
       const scopedCenters = new Set(current.destinations.centers.map(item => item.id));
       const { changes, ...report } = prepareWeekCopy({
+        mode,
         current,
         previous,
         dates,
@@ -1209,6 +1214,15 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
           </div>
         </div>
       )}
+      {choosingCopy && (
+        <WeekCopyDialog
+          language={language}
+          sourceWeek={sourceWeek}
+          targetWeek={weekStart}
+          onCancel={() => setChoosingCopy(false)}
+          onCopy={copyLastWeek}
+        />
+      )}
       <Dialog open={showWhatsAppPreview} onOpenChange={setShowWhatsAppPreview}>
         <DialogContent
           dir="rtl"
@@ -1483,7 +1497,7 @@ export function WeeklyBoard({ initial, onReturn, lockedDay }: {
               <div className="flex flex-wrap gap-2">
                 <Button
                   variant="outline"
-                  onClick={copyLastWeek}
+                  onClick={() => setChoosingCopy(true)}
                   disabled={
                     !ownerId ||
                     !canCreate ||

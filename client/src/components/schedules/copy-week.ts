@@ -16,6 +16,7 @@ function weeklyRest(worker: BoardWorker, date: string) {
     worker.calendar.find(entry => entry.date === date)?.code);
 }
 
+export type WeekCopyMode = "as-is" | "card";
 export type CopyIssue =
   | "card" | "duration" | "boundary" | "overlap" | "break" | "saved" | "blocked"
   | "alreadyScheduled" | "noPreviousShift" | "calendar" | "destination" | "permission" | "inactive";
@@ -28,7 +29,7 @@ function clock(minutes: number) {
 // Use the full workday across supervisors, but emit only this supervisor's
 // shifts. A saved sibling supersedes its old hours, regardless of copy order.
 function fitDay(worker: BoardWorker, workDate: string, ownerId: number,
-  source: BoardAssignment[], target: BoardAssignment[]): CopyIssue | {
+  source: BoardAssignment[], target: BoardAssignment[], mode: WeekCopyMode): CopyIssue | {
     draft: RosterDraft; pendingSibling: boolean;
   } {
   const requiredMinutes = worker.requiredMinutesByDate?.[workDate] ?? worker.requiredDailyMinutes;
@@ -45,11 +46,15 @@ function fitDay(worker: BoardWorker, workDate: string, ownerId: number,
   const last = day[day.length - 1];
   const slots = worker.policyBreakSlotsByDate?.[workDate] ??
     [worker.policyBreakMinutesByDate?.[workDate] ?? includedBreak ?? 30];
-  const breaks = day.filter(p => p.interval.breakMinutes);
-  // Keep the designated shift for the break. Never move a saved break.
-  if (breaks.length === 1 && !breaks[0].saved)
-    breaks[0].interval.breakMinutes = slots[0] ?? 0;
-  if (!remainingBreaks(slots,day.map(p => p.interval))) return "break";
+  // Use the new week's allowances, never last week's exceptions. Assign the
+  // default break to the final shift, accounting for other supervisors first.
+  const available = remainingBreaks(slots, day.filter(p => p.saved).map(p => p.interval));
+  if (!available) return "break";
+  const unsaved = day.filter(p => !p.saved);
+  const startIndex = Math.max(0, unsaved.length - available.length);
+  unsaved.forEach(({ interval }, i) => {
+    interval.breakMinutes = i < startIndex ? 0 : available[i - startIndex];
+  });
   const targetMinutes = requiredMinutes + (includedBreak ??
     day.reduce((sum,p) => sum + (p.interval.breakMinutes ?? 0),0));
   let earlier = 0;
@@ -60,12 +65,12 @@ function fitDay(worker: BoardWorker, workDate: string, ownerId: number,
     if (start + span > day[i+1].start) return "overlap";
     earlier += span;
   }
-  const remaining = targetMinutes - earlier;
-  if (remaining <= (last.interval.breakMinutes ?? 0)) return "duration";
-  const end = last.start + remaining;
-  if (end > 1440 + OPERATIONAL_DAY_START_MINUTES || remaining >= 1440) return "boundary";
-  if (last.saved && directIntervalMinutes(last.interval) !== remaining) return "saved";
-  if (last.mine) last.interval.endTime = clock(end);
+  const lastSpan = mode === "card" ? targetMinutes - earlier : directIntervalMinutes(last.interval);
+  if (lastSpan <= (last.interval.breakMinutes ?? 0)) return mode === "card" ? "duration" : "break";
+  const end = last.start + lastSpan;
+  if (end > 1440 + OPERATIONAL_DAY_START_MINUTES || lastSpan >= 1440) return "boundary";
+  if (mode === "card" && last.saved && directIntervalMinutes(last.interval) !== lastSpan) return "saved";
+  if (mode === "card" && last.mine) last.interval.endTime = clock(end);
   return {
     pendingSibling: day.some(p => !p.mine && !p.saved),
     draft: {
@@ -79,6 +84,7 @@ function fitDay(worker: BoardWorker, workDate: string, ownerId: number,
 /** Match regular workdays. When the one weekly rest changes, the displaced
  * workday goes to the vacated weekday. Never infer a second compensatory swap. */
 export function copyWeekForWorker(input: {
+  mode?: WeekCopyMode;
   worker: BoardWorker; previousWorker: BoardWorker; dates: string[]; ownerId: number;
   previous: BoardAssignment[]; saved: BoardAssignment[]; drafts: Record<string, RosterDraft>;
   onIssue?: (date: string, issue: CopyIssue) => void;
@@ -117,7 +123,7 @@ export function copyWeekForWorker(input: {
       input.onSkip?.(workDate, "noPreviousShift");
       continue;
     }
-    const result = fitDay(worker,workDate,ownerId,periods,target);
+    const result = fitDay(worker, workDate, ownerId, periods, target, input.mode ?? "card");
     if (typeof result === "string") {
       input.onIssue?.(workDate,result);
       continue;
@@ -152,8 +158,9 @@ function groupByWorker(assignments: BoardAssignment[]) {
 
 /** The planning board passed here is authorization-scoped and unpaginated. */
 export function prepareWeekCopy({
-  current, previous, dates, ownerId, drafts, canCopy,
+  current, previous, dates, ownerId, drafts, canCopy, mode = "card",
 }: {
+  mode?: WeekCopyMode;
   current: CopyBoard;
   previous: CopyBoard;
   dates: string[];
@@ -190,7 +197,7 @@ export function prepareWeekCopy({
     }
     const pending = new Set<string>();
     const workerCopies = copyWeekForWorker({
-      worker, previousWorker, dates, ownerId, drafts,
+      worker, previousWorker, dates, ownerId, drafts, mode,
       previous: sources.get(worker.id) ?? [],
       saved: targets.get(worker.id) ?? [],
       onIssue: (date, reason) => add(report.issues, date, reason),
